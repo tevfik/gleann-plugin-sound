@@ -8,6 +8,12 @@ on:
 permissions:
   contents: write
 
+# Oldest glibc a Linux release asset may require (Ubuntu 22.04 = 2.35). Linux
+# build jobs run on ubuntu-22.04 runners and scripts/check-glibc-floor.sh fails
+# the job if any binary or bundled .so references a newer GLIBC_ version.
+env:
+  GLIBC_FLOOR: "2.35"
+
 jobs:
   test:
     name: Test before release
@@ -38,14 +44,14 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: ubuntu-latest
+          - runner: ubuntu-22.04
             goos: linux
             goarch: amd64
             os-label: linux-amd64
             ext: ""
             archive: tar.gz
             generate_notes: true
-          - runner: ubuntu-24.04-arm
+          - runner: ubuntu-22.04-arm
             goos: linux
             goarch: arm64
             os-label: linux-arm64
@@ -96,6 +102,14 @@ jobs:
           LDFLAGS="-s -w -X main.version=${{ steps.version.outputs.version }}"
           go build -trimpath -ldflags "$LDFLAGS" -o "$BINARY" ./cmd/gleann-plugin-sound/
 
+      - name: Check glibc floor and smoke test
+        if: matrix.goos == 'linux'
+        shell: bash
+        run: |
+          BIN="gleann-plugin-sound-stub-${{ steps.version.outputs.version }}-${{ matrix.os-label }}"
+          scripts/check-glibc-floor.sh "$GLIBC_FLOOR" "$BIN"
+          HOME="$RUNNER_TEMP/smoke-home" "./$BIN" version
+
       - name: Compress binary (tar.gz)
         if: matrix.archive == 'tar.gz'
         shell: bash
@@ -130,14 +144,14 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: ubuntu-latest
+          - runner: ubuntu-22.04
             goos: linux
             goarch: amd64
             os-label: linux-amd64
             ext: ""
             archive: tar.gz
             cmake-extra: "-DGGML_NATIVE=OFF -DGGML_AVX=ON -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_F16C=ON -DGGML_AVX512=OFF"
-          - runner: ubuntu-24.04-arm
+          - runner: ubuntu-22.04-arm
             goos: linux
             goarch: arm64
             os-label: linux-arm64
@@ -277,6 +291,14 @@ jobs:
           echo "zmm instructions: $n"
           [ "$n" -eq 0 ] || { echo "::error::binary contains AVX-512 instructions"; exit 1; }
 
+      - name: Check glibc floor and smoke test
+        if: matrix.goos == 'linux'
+        shell: bash
+        run: |
+          BIN="gleann-plugin-sound-${{ steps.version.outputs.version }}-${{ matrix.os-label }}"
+          scripts/check-glibc-floor.sh "$GLIBC_FLOOR" "$BIN"
+          HOME="$RUNNER_TEMP/smoke-home" "./$BIN" version
+
       - name: Compress binary (tar.gz)
         if: matrix.archive == 'tar.gz'
         shell: bash
@@ -308,10 +330,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: ubuntu-latest
+          - runner: ubuntu-22.04
             arch: amd64
             ort-arch: x64
-          - runner: ubuntu-24.04-arm
+          - runner: ubuntu-22.04-arm
             arch: arm64
             ort-arch: aarch64
 
@@ -351,6 +373,12 @@ jobs:
           LDFLAGS="-s -w -X main.version=${{ steps.version.outputs.version }}"
           go build -trimpath -tags onnx -ldflags "$LDFLAGS" -o "$BINARY" ./cmd/gleann-plugin-sound/
 
+      - name: Check glibc floor and smoke test
+        run: |
+          BIN="gleann-plugin-sound-onnx-${{ steps.version.outputs.version }}-linux-${{ matrix.arch }}"
+          scripts/check-glibc-floor.sh "$GLIBC_FLOOR" "$BIN" /usr/local/lib/libonnxruntime.so.1.22.0
+          HOME="$RUNNER_TEMP/smoke-home" "./$BIN" version
+
       - name: Compress binary
         run: |
           mkdir -p dist
@@ -374,10 +402,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: ubuntu-latest
+          - runner: ubuntu-22.04
             arch: amd64
             ort-arch: x64
-          - runner: ubuntu-24.04-arm
+          - runner: ubuntu-22.04-arm
             arch: arm64
             ort-arch: aarch64
 
@@ -439,6 +467,12 @@ jobs:
           echo "zmm instructions: $n"
           [ "$n" -eq 0 ] || { echo "::error::binary contains AVX-512 instructions"; exit 1; }
 
+      - name: Check glibc floor and smoke test
+        run: |
+          BIN="gleann-plugin-sound-whisper-onnx-${{ steps.version.outputs.version }}-linux-${{ matrix.arch }}"
+          scripts/check-glibc-floor.sh "$GLIBC_FLOOR" "$BIN" /usr/local/lib/libonnxruntime.so.1.22.0
+          HOME="$RUNNER_TEMP/smoke-home" "./$BIN" version
+
       - name: Compress binary
         run: |
           mkdir -p dist
@@ -462,10 +496,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: ubuntu-latest
+          - runner: ubuntu-22.04
             arch: amd64
             cmake-extra: "-DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_F16C=ON -DGGML_AVX512=OFF"
-          - runner: ubuntu-24.04-arm
+          - runner: ubuntu-22.04-arm
             arch: arm64
             cmake-extra: ""
     steps:
@@ -493,6 +527,9 @@ jobs:
             readelf -d out/gleann-asr-helper | grep NEEDED
             echo "::error::gleann-asr-helper links a shared BLAS library"; exit 1
           fi
+
+      - name: Check glibc floor
+        run: scripts/check-glibc-floor.sh "$GLIBC_FLOOR" out/gleann-asr-helper
 
       - name: Compress binary
         run: |
