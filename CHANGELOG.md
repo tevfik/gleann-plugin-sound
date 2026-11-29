@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [v1.2.3] — 2026-11-29
+
 ### Fixed
 
 - the gleann-asr-helper release build works again (v1.2.2 shipped without it): the transcribe.cpp source is fetched
