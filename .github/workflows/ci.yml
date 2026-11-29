@@ -97,7 +97,7 @@ jobs:
 
       - name: Build and smoke-test gleann-asr-helper
         run: |
-          sudo apt-get install -y cmake build-essential libopenblas-dev python3-pip
+          sudo apt-get install -y cmake build-essential libopenblas-dev
           GGML_NATIVE=OFF native/asr-helper/build.sh "$PWD/out"
           file out/gleann-asr-helper
           out/gleann-asr-helper 2>&1 | head -3 || true

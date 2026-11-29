@@ -508,7 +508,7 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y cmake build-essential libopenblas-dev python3-pip
+          sudo apt-get install -y cmake build-essential libopenblas-dev
 
       - name: Determine version
         id: version

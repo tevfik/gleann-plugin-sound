@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- the gleann-asr-helper release build works again (v1.2.2 shipped without it): the transcribe.cpp source is fetched
+  straight from PyPI instead of through `pip download`, whose build-dependency step failed on Ubuntu 22.04.
+
 ## [v1.2.2] — 2026-11-29
 
 ### Fixed

@@ -18,9 +18,21 @@ src="${TRANSCRIBE_SRC:-$cache/transcribe.cpp}"
 if [ ! -f "$src/include/transcribe.h" ]; then
   echo "==> fetching transcribe.cpp source (PyPI sdist) into $src"
   tmp="$(mktemp -d)"
-  python3 -m pip download --no-binary :all: --no-deps -d "$tmp" transcribe-cpp-native >/dev/null
+  # Not `pip download`: that builds the sdist's metadata, and the pyproject's
+  # build requirements (hatchling) fail on the system pip of Ubuntu 22.04.
+  # Only the tarball is needed, so fetch it from the PyPI JSON API, checking
+  # the digest PyPI publishes.
+  python3 -I - "$tmp/sdist.tar.gz" <<'PY'
+import hashlib, json, sys, urllib.request
+meta = json.load(urllib.request.urlopen("https://pypi.org/pypi/transcribe-cpp-native/json", timeout=60))
+sd = next(u for u in meta["urls"] if u["packagetype"] == "sdist")
+data = urllib.request.urlopen(sd["url"], timeout=300).read()
+if hashlib.sha256(data).hexdigest() != sd["digests"]["sha256"]:
+    sys.exit("transcribe-cpp-native sdist: sha256 mismatch")
+open(sys.argv[1], "wb").write(data)
+PY
   mkdir -p "$src"
-  tar xzf "$tmp"/transcribe_cpp_native-*.tar.gz -C "$src" --strip-components=1
+  tar xzf "$tmp/sdist.tar.gz" -C "$src" --strip-components=1
   rm -rf "$tmp"
 fi
 
