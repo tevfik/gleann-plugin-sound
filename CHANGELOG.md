@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [v1.3.0] — 2026-12-03
+
 ### Added
 
 - `openai` backend: transcribe through any server that implements OpenAI's `POST /v1/audio/transcriptions`
