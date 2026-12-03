@@ -88,6 +88,10 @@ type LiveEvent struct {
 	// Start and End are positions on the session's audio clock. End is the
 	// audio consumed so far (the utterance end on Final events).
 	Start, End time.Duration
+	// Err is set on an event that only reports that the utterance could not be
+	// transcribed (a remote server failed); the session goes on. All other
+	// fields except Seq, Start and End are empty.
+	Err string
 }
 
 // OnLive receives LiveEvents. It runs on the pipeline goroutine, so a slow
@@ -353,6 +357,9 @@ func RunLive(ctx context.Context, stream core.LiveStream, vad core.VADProvider,
 		u, err := stream.Flush(c)
 		if err != nil {
 			return err
+		}
+		if u.Err != nil {
+			on(LiveEvent{Seq: seq, Err: u.Err.Error(), Start: dur(uttStart), End: dur(clock)})
 		}
 		hasText := strings.TrimSpace(u.Delta) != "" || strings.TrimSpace(text.String()) != ""
 		// The live model sometimes returns nothing for a short utterance the

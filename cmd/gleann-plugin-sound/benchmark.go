@@ -7,7 +7,6 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/tevfik/gleann-plugin-sound/internal/config"
-	"github.com/tevfik/gleann-plugin-sound/internal/core"
 )
 
 // newBenchmarkCmd creates the "benchmark" subcommand.
@@ -67,7 +66,7 @@ If RTF < 1.0, transcription is faster than real-time (can decode live microphone
 			// ── 2. Load model and measure initialization time ──
 			fmt.Printf("[2/3] Loading model (%s - %s)...\n", backend, modelPath)
 			startInit := time.Now()
-			engine, err := core.NewTranscriber(backend, modelPath)
+			engine, err := newEngine(cmd, backend, modelPath)
 			if err != nil {
 				return fmt.Errorf("failed to load model: %w", err)
 			}

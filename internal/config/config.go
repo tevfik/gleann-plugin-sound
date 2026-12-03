@@ -7,6 +7,8 @@ package config
 import (
 	"encoding/json"
 	"fmt"
+	"log"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -26,7 +28,14 @@ type Config struct {
 	Models []ModelEntry `json:"models,omitempty"`
 
 	// Backend selection.
-	Backend string `json:"backend,omitempty"` // "whisper" (default), "onnx", "nemotron" or "tc"
+	Backend string `json:"backend,omitempty"` // "whisper" (default), "onnx", "nemotron", "tc" or "openai"
+
+	// Remote engine (Backend "openai"): any server implementing OpenAI's
+	// POST /v1/audio/transcriptions. Environment variables GLEANN_SOUND_REMOTE_URL,
+	// _MODEL and _API_KEY override these; the key is a secret.
+	RemoteURL    string `json:"remote_url,omitempty"`     // e.g. "http://localhost:8000"
+	RemoteModel  string `json:"remote_model,omitempty"`   // model name on that server
+	RemoteAPIKey string `json:"remote_api_key,omitempty"` // optional bearer token
 
 	// Execution provider for ONNX backend: "auto" (default), "cuda", "cpu".
 	// "auto" tries CUDA first, falls back to CPU.
@@ -290,6 +299,22 @@ func ConfigPath() string {
 
 // Load reads the config from disk. Returns nil if not found.
 func Load() *Config {
+	cfg := loadFile()
+	if cfg == nil {
+		return nil
+	}
+	cfg.expandPaths()
+	if cfg.RemoteAPIKey != "" {
+		// A hand-edited file may be group/world readable; it holds a secret.
+		if fi, err := os.Stat(ConfigPath()); err == nil && fi.Mode().Perm()&0o077 != 0 {
+			_ = os.Chmod(ConfigPath(), 0o600)
+		}
+	}
+	return cfg
+}
+
+// loadFile reads sound.json as it is, without expanding paths.
+func loadFile() *Config {
 	data, err := os.ReadFile(ConfigPath())
 	if err != nil {
 		return nil
@@ -298,6 +323,11 @@ func Load() *Config {
 	if err := json.Unmarshal(data, &cfg); err != nil {
 		return nil
 	}
+	return &cfg
+}
+
+// expandPaths expands ~ in the path settings.
+func (cfg *Config) expandPaths() {
 	// Expand paths.
 	if cfg.DefaultModel != "" {
 		cfg.DefaultModel = ExpandPath(cfg.DefaultModel)
@@ -310,20 +340,62 @@ func Load() *Config {
 			cfg.Models[i].Path = ExpandPath(cfg.Models[i].Path)
 		}
 	}
-	return &cfg
+}
+
+// NormalizeRemoteURL reduces a server URL to what identifies the server, so a
+// cosmetic edit (case of scheme/host, trailing "/", "/v1") is not mistaken for
+// pointing the engine somewhere else.
+func NormalizeRemoteURL(raw string) string {
+	raw = strings.TrimSpace(raw)
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return strings.ToLower(strings.TrimRight(raw, "/"))
+	}
+	p := strings.TrimRight(u.Path, "/")
+	p = strings.TrimSuffix(p, "/audio/transcriptions")
+	p = strings.TrimSuffix(p, "/v1")
+	return strings.ToLower(u.Scheme) + "://" + strings.ToLower(u.Host) + p
 }
 
 // Save persists the configuration to disk.
+//
+// The stored remote API key belongs to one server: when remote_url changes and
+// the caller did not supply a different key, the key is dropped (cfg is
+// updated), so changing the URL can never send the old key somewhere new.
+// The file is written through a 0600 temp file and renamed, so it is never
+// readable by others, not even for a moment.
 func Save(cfg *Config) error {
 	dir := DefaultDir()
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
+	if old := loadFile(); old != nil && old.RemoteAPIKey != "" && cfg.RemoteAPIKey == old.RemoteAPIKey &&
+		old.RemoteURL != "" && NormalizeRemoteURL(old.RemoteURL) != NormalizeRemoteURL(cfg.RemoteURL) {
+		cfg.RemoteAPIKey = ""
+		log.Printf("[config] remote_url changed: the stored remote API key was cleared; set it again for the new server")
+	}
 	data, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(ConfigPath(), data, 0o644)
+	tmp, err := os.CreateTemp(dir, "sound.json.tmp-*") // created 0600
+	if err != nil {
+		return err
+	}
+	name := tmp.Name()
+	_, werr := tmp.Write(data)
+	if cerr := tmp.Close(); werr == nil {
+		werr = cerr
+	}
+	if werr != nil {
+		_ = os.Remove(name)
+		return werr
+	}
+	if err := os.Rename(name, ConfigPath()); err != nil {
+		_ = os.Remove(name)
+		return err
+	}
+	return nil
 }
 
 // ExpandPath expands ~ prefix to the user's home directory.

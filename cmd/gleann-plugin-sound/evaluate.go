@@ -12,7 +12,6 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/tevfik/gleann-plugin-sound/internal/audio"
 	"github.com/tevfik/gleann-plugin-sound/internal/config"
-	"github.com/tevfik/gleann-plugin-sound/internal/core"
 	"github.com/tevfik/gleann-plugin-sound/internal/evaluate"
 )
 
@@ -44,14 +43,14 @@ The tool transcribes your speech and calculates the Word Error Rate (WER) and Ch
 				lang = cfg.Language
 			}
 
-			if modelPath == "" {
+			if modelPath == "" && !isRemoteBackend(backend) {
 				return fmt.Errorf("model path not specified")
 			}
 
 			fmt.Println("=== GLEANN SOUND INTERACTIVE EVALUATION ===")
 			fmt.Printf("Loading model: %s (backend: %s)\n", modelPath, backend)
 
-			engine, err := core.NewTranscriber(backend, modelPath)
+			engine, err := newEngine(cmd, backend, modelPath)
 			if err != nil {
 				return fmt.Errorf("failed to load model: %w", err)
 			}

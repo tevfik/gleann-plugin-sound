@@ -1,0 +1,452 @@
+// Package remote is the "openai" transcription backend: it sends audio to any
+// server that implements OpenAI's POST {url}/v1/audio/transcriptions (vLLM,
+// Speaches, OpenVINO model server, OpenAI itself).
+//
+// Only the basic form fields are used (file, model, language, response_format)
+// so every compatible server accepts them. Voice activity detection, chunking,
+// duration caps and /live endpointing stay in the plugin: the server receives
+// the same utterance-sized pieces a local engine would transcribe.
+package remote
+
+import (
+	"bytes"
+	"context"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"mime/multipart"
+	"net/http"
+	"net/url"
+	"os"
+	"regexp"
+	"strings"
+	"time"
+	"unicode"
+
+	"github.com/tevfik/gleann-plugin-sound/internal/audio"
+	"github.com/tevfik/gleann-plugin-sound/internal/config"
+	"github.com/tevfik/gleann-plugin-sound/internal/core"
+	"github.com/tevfik/gleann-plugin-sound/internal/pipeline"
+)
+
+// BackendName is the --backend value and sound.json "backend" for this engine.
+const BackendName = "openai"
+
+// Environment variables that configure the engine (they override sound.json;
+// the --remote-url and --remote-model flags override both).
+const (
+	EnvURL    = "GLEANN_SOUND_REMOTE_URL"
+	EnvModel  = "GLEANN_SOUND_REMOTE_MODEL"
+	EnvAPIKey = "GLEANN_SOUND_REMOTE_API_KEY"
+)
+
+const (
+	// DefaultTimeout bounds one request (a piece is at most about 25 s of audio).
+	DefaultTimeout = 2 * time.Minute
+	// MaxResponseBytes bounds a successful answer; a transcript is far smaller.
+	MaxResponseBytes = 1 << 20
+	// errExcerptBytes bounds the part of an error body shown in an error.
+	errExcerptBytes = 300
+
+	sampleRate = 16000
+	// directPiece is the longest PCM TranscribeStream sends in one request;
+	// longer audio is split at pauses first, like a file.
+	directPiece = 60 * time.Second
+	// maxLiveBuffer bounds the audio a live stream buffers for one utterance.
+	maxLiveBuffer = 5 * time.Minute
+)
+
+// Options configures an Engine.
+type Options struct {
+	URL      string // server base URL, e.g. http://localhost:8000
+	Model    string // model name the server knows
+	APIKey   string // optional bearer token; never logged
+	Language string // ISO code; empty or "auto" omits the field
+
+	Timeout     time.Duration // per request; default DefaultTimeout
+	MaxResponse int64         // default MaxResponseBytes
+	HTTPClient  *http.Client  // default: a private client with no overall timeout
+}
+
+// Resolve merges the sources in order of precedence: flags, environment,
+// sound.json. cfg may be nil.
+func Resolve(cfg *config.Config, flagURL, flagModel string) Options {
+	var o Options
+	if cfg != nil {
+		o.URL, o.Model, o.APIKey = cfg.RemoteURL, cfg.RemoteModel, cfg.RemoteAPIKey
+	}
+	if v := os.Getenv(EnvURL); v != "" {
+		o.URL = v
+	}
+	if v := os.Getenv(EnvModel); v != "" {
+		o.Model = v
+	}
+	if v := os.Getenv(EnvAPIKey); v != "" {
+		o.APIKey = v
+	}
+	if flagURL != "" {
+		o.URL = flagURL
+	}
+	if flagModel != "" {
+		o.Model = flagModel
+	}
+	return o
+}
+
+func init() {
+	core.RegisterBackend(BackendName, func(string) (core.Transcriber, error) {
+		return New(Resolve(config.Load(), "", ""))
+	})
+}
+
+// Endpoint returns the transcription URL for a base URL, or an error when the
+// base is not a plain http(s) URL. A trailing "/" or "/v1" on the base is
+// accepted. URLs that carry credentials are refused: the key has its own setting
+// and a password in the URL would end up in logs.
+func Endpoint(base string) (string, error) {
+	base = strings.TrimSpace(base)
+	if base == "" {
+		return "", errors.New("server URL is not set (remote_url, --remote-url or " + EnvURL + ")")
+	}
+	u, err := url.Parse(base)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return "", fmt.Errorf("server URL %q must look like http://host:port", Redact(base))
+	}
+	if u.User != nil {
+		return "", errors.New("server URL must not contain credentials; use the API key setting")
+	}
+	u.RawQuery, u.Fragment = "", ""
+	p := strings.TrimRight(u.Path, "/")
+	p = strings.TrimSuffix(p, "/audio/transcriptions") // a pasted full endpoint
+	p = strings.TrimSuffix(p, "/v1")
+	u.Path = p + "/v1/audio/transcriptions"
+	return u.String(), nil
+}
+
+// Redact removes credentials from a URL for logging.
+func Redact(raw string) string {
+	if u, err := url.Parse(raw); err == nil {
+		return u.Redacted()
+	}
+	return "(unparsable URL)"
+}
+
+// Engine implements core.Transcriber (and core.LanguageLiveTranscriber) on top
+// of a remote server. It holds no per-request state, so concurrent calls are safe
+// apart from SetLanguage, which callers do before use.
+type Engine struct {
+	endpoint string
+	model    string
+	apiKey   string
+	timeout  time.Duration
+	maxResp  int64
+	client   *http.Client
+	lang     string
+}
+
+var (
+	_ core.Transcriber             = (*Engine)(nil)
+	_ core.Refiner                 = (*Engine)(nil)
+	_ core.LanguageLiveTranscriber = (*Engine)(nil)
+)
+
+// New validates the options. It does not contact the server.
+func New(o Options) (*Engine, error) {
+	ep, err := Endpoint(o.URL)
+	if err != nil {
+		return nil, fmt.Errorf("openai backend: %w", err)
+	}
+	if strings.TrimSpace(o.Model) == "" {
+		return nil, errors.New("openai backend: model name is not set (remote_model, --remote-model or " + EnvModel + ")")
+	}
+	e := &Engine{
+		endpoint: ep, model: strings.TrimSpace(o.Model), apiKey: strings.TrimSpace(o.APIKey),
+		timeout: o.Timeout, maxResp: o.MaxResponse, client: o.HTTPClient,
+	}
+	e.SetLanguage(o.Language)
+	if e.timeout <= 0 {
+		e.timeout = DefaultTimeout
+	}
+	if e.maxResp <= 0 {
+		e.maxResp = MaxResponseBytes
+	}
+	// Redirects are never followed: the key and the audio go to the configured
+	// URL and nowhere else (Go would re-send both to a same-host redirect).
+	if o.HTTPClient == nil {
+		e.client = &http.Client{}
+	} else {
+		c := *o.HTTPClient
+		e.client = &c
+	}
+	e.client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return e, nil
+}
+
+// SetLanguage sets the language field; "" and "auto" omit it.
+func (e *Engine) SetLanguage(lang string) {
+	lang = strings.TrimSpace(lang)
+	if strings.EqualFold(lang, "auto") {
+		lang = ""
+	}
+	e.lang = strings.ToLower(lang)
+}
+
+// Close is a no-op; the engine owns no process or model.
+func (e *Engine) Close() error {
+	e.client.CloseIdleConnections()
+	return nil
+}
+
+// Refine transcribes one piece of audio (core.Refiner).
+func (e *Engine) Refine(ctx context.Context, pcm []int16) (string, error) {
+	return e.transcribe(ctx, pcm)
+}
+
+// TranscribeStream returns the text of pcm (16 kHz mono).
+func (e *Engine) TranscribeStream(ctx context.Context, pcm []int16) (string, error) {
+	segs, err := e.TranscribeStreamSegments(ctx, pcm)
+	if err != nil {
+		return "", err
+	}
+	parts := make([]string, 0, len(segs))
+	for _, s := range segs {
+		parts = append(parts, s.Text)
+	}
+	return strings.Join(parts, " "), nil
+}
+
+// TranscribeStreamSegments sends short audio as one piece. Longer audio is cut
+// at pauses by the plugin's VAD first, so the server never gets a whole file.
+func (e *Engine) TranscribeStreamSegments(ctx context.Context, pcm []int16) ([]core.Segment, error) {
+	if len(pcm) == 0 {
+		return nil, nil
+	}
+	if len(pcm) <= int(directPiece/time.Second)*sampleRate {
+		text, err := e.transcribe(ctx, pcm)
+		if err != nil {
+			return nil, err
+		}
+		if text == "" {
+			return nil, nil
+		}
+		return []core.Segment{{End: time.Duration(len(pcm)) * time.Second / sampleRate, Text: text}}, nil
+	}
+	vad, closeVAD := audio.OpenVAD()
+	defer closeVAD()
+	return pipeline.TranscribeFile(ctx, pcm, vad, e, pipeline.FileConfig{})
+}
+
+// TranscribeFile decodes the file (honouring the duration cap carried by ctx),
+// finds speech with the VAD and sends each stretch as its own request.
+func (e *Engine) TranscribeFile(ctx context.Context, path string) ([]core.Segment, error) {
+	pcm, err := core.DecodeFile(ctx, path)
+	if err != nil {
+		return nil, fmt.Errorf("openai backend: %w", err)
+	}
+	vad, closeVAD := audio.OpenVAD()
+	defer closeVAD()
+	return pipeline.TranscribeFile(ctx, pcm, vad, e, pipeline.FileConfig{})
+}
+
+// NewLiveStream starts a buffering session (see liveStream).
+func (e *Engine) NewLiveStream() (core.LiveStream, error) { return e.NewLiveStreamLang(e.lang) }
+
+// NewLiveStreamLang starts a session with its own language.
+func (e *Engine) NewLiveStreamLang(lang string) (core.LiveStream, error) {
+	c := *e
+	c.SetLanguage(lang)
+	return &liveStream{e: &c}, nil
+}
+
+// liveStream suits a server that cannot stream: audio is buffered while the
+// speaker talks (the plugin's VAD decides where an utterance ends) and one
+// request is made when the utterance is flushed. Words therefore appear after
+// each pause rather than while speaking, and Pending is always empty.
+type liveStream struct {
+	e   *Engine
+	pcm []int16
+}
+
+func (s *liveStream) Accept(_ context.Context, pcm []int16) (core.LiveUpdate, error) {
+	if len(s.pcm)+len(pcm) > int(maxLiveBuffer/time.Second)*sampleRate {
+		return core.LiveUpdate{}, errors.New("openai backend: utterance exceeds the live buffer limit")
+	}
+	s.pcm = append(s.pcm, pcm...)
+	return core.LiveUpdate{Audio: s.audio()}, nil
+}
+
+func (s *liveStream) Flush(ctx context.Context) (core.LiveUpdate, error) {
+	pcm := s.pcm
+	s.pcm = nil
+	u := core.LiveUpdate{Audio: time.Duration(len(pcm)) * time.Second / sampleRate}
+	if len(pcm) < sampleRate/4 {
+		return u, nil
+	}
+	// The request has the same per-request limit as any other, so the longest
+	// utterance the VAD can produce still fits.
+	text, err := s.e.transcribe(ctx, pcm)
+	if err != nil {
+		if ctx.Err() != nil {
+			return u, err
+		}
+		// A busy or restarting server must not end the session: report this
+		// utterance as failed and take the next one.
+		u.Err = err
+		return u, nil
+	}
+	u.Delta = text
+	return u, nil
+}
+
+func (s *liveStream) audio() time.Duration {
+	return time.Duration(len(s.pcm)) * time.Second / sampleRate
+}
+
+func (s *liveStream) Reset()       { s.pcm = nil }
+func (s *liveStream) Close() error { s.pcm = nil; return nil }
+
+// transcribe performs one request for one piece of audio.
+func (e *Engine) transcribe(ctx context.Context, pcm []int16) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	var body bytes.Buffer
+	mw := multipart.NewWriter(&body)
+	fw, err := mw.CreateFormFile("file", "audio.wav")
+	if err != nil {
+		return "", fmt.Errorf("openai backend: build request: %w", err)
+	}
+	if err := writeWAV(fw, pcm); err != nil {
+		return "", fmt.Errorf("openai backend: build request: %w", err)
+	}
+	_ = mw.WriteField("model", e.model)
+	if e.lang != "" {
+		_ = mw.WriteField("language", e.lang)
+	}
+	_ = mw.WriteField("response_format", "json")
+	if err := mw.Close(); err != nil {
+		return "", fmt.Errorf("openai backend: build request: %w", err)
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, e.timeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, e.endpoint, &body)
+	if err != nil {
+		return "", fmt.Errorf("openai backend: build request: %w", err)
+	}
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	req.Header.Set("Accept", "application/json")
+	if e.apiKey != "" {
+		req.Header.Set("Authorization", "Bearer "+e.apiKey)
+	}
+
+	resp, err := e.client.Do(req)
+	if err != nil {
+		return "", e.requestError(ctx, err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode >= 300 && resp.StatusCode <= 399 {
+		to := resp.Header.Get("Location")
+		if to == "" {
+			to = "(no Location header)"
+		}
+		return "", fmt.Errorf("openai backend: the server redirected (%s) to %s; set remote_url to the final address (redirects are not followed, so the key and audio are not sent elsewhere)",
+			resp.Status, Redact(to))
+	}
+	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		excerpt, _ := io.ReadAll(io.LimitReader(resp.Body, errExcerptBytes*4))
+		return "", fmt.Errorf("openai backend: server answered %s: %s", resp.Status, e.excerpt(excerpt))
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, e.maxResp+1))
+	if err != nil {
+		return "", e.requestError(ctx, err)
+	}
+	if int64(len(data)) > e.maxResp {
+		return "", fmt.Errorf("openai backend: response larger than %d bytes", e.maxResp)
+	}
+	var out struct {
+		Text *string `json:"text"`
+	}
+	if err := json.Unmarshal(data, &out); err != nil || out.Text == nil {
+		return "", fmt.Errorf("openai backend: unexpected answer (want {\"text\": ...}): %s", e.excerpt(data))
+	}
+	return strings.TrimSpace(*out.Text), nil
+}
+
+// requestError names the cause of a failed round trip. The URL error text is
+// dropped in favour of the context's: it would repeat the URL, which is fine,
+// but for a cancelled call "context canceled" is the useful part.
+func (e *Engine) requestError(ctx context.Context, err error) error {
+	if cerr := ctx.Err(); cerr != nil {
+		return fmt.Errorf("openai backend: request aborted: %w", cerr)
+	}
+	var ue *url.Error
+	if errors.As(err, &ue) {
+		err = ue.Err
+	}
+	return fmt.Errorf("openai backend: request to %s failed: %w", Redact(e.endpoint), err)
+}
+
+// excerpt makes a short single-line, key-free piece of a response body.
+func (e *Engine) excerpt(b []byte) string {
+	s := string(b)
+	s = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || unicode.IsSpace(r) {
+			return ' '
+		}
+		return r
+	}, s)
+	s = strings.Join(strings.Fields(s), " ")
+	s = e.maskKey(s)
+	if len(s) > errExcerptBytes {
+		s = strings.ToValidUTF8(s[:errExcerptBytes], "") + "..."
+	}
+	if s == "" {
+		return "(empty body)"
+	}
+	return s
+}
+
+// writeWAV writes pcm as a 16 kHz mono 16-bit PCM WAV file.
+func writeWAV(w io.Writer, pcm []int16) error {
+	dataLen := uint32(len(pcm) * 2)
+	hdr := make([]byte, 44)
+	copy(hdr[0:], "RIFF")
+	binary.LittleEndian.PutUint32(hdr[4:], 36+dataLen)
+	copy(hdr[8:], "WAVEfmt ")
+	binary.LittleEndian.PutUint32(hdr[16:], 16)
+	binary.LittleEndian.PutUint16(hdr[20:], 1) // PCM
+	binary.LittleEndian.PutUint16(hdr[22:], 1) // mono
+	binary.LittleEndian.PutUint32(hdr[24:], sampleRate)
+	binary.LittleEndian.PutUint32(hdr[28:], sampleRate*2)
+	binary.LittleEndian.PutUint16(hdr[32:], 2)
+	binary.LittleEndian.PutUint16(hdr[34:], 16)
+	copy(hdr[36:], "data")
+	binary.LittleEndian.PutUint32(hdr[40:], dataLen)
+	if _, err := w.Write(hdr); err != nil {
+		return err
+	}
+	buf := make([]byte, len(pcm)*2)
+	for i, v := range pcm {
+		binary.LittleEndian.PutUint16(buf[i*2:], uint16(v))
+	}
+	_, err := w.Write(buf)
+	return err
+}
+
+// maskKey hides the key in s: the whole key, and any token that starts with the
+// key's first characters (servers often echo a shortened key such as
+// "sk-ab***cd").
+func (e *Engine) maskKey(s string) string {
+	if e.apiKey == "" {
+		return s
+	}
+	s = strings.ReplaceAll(s, e.apiKey, "***")
+	if len(e.apiKey) >= 12 {
+		s = regexp.MustCompile(regexp.QuoteMeta(e.apiKey[:8])+`[A-Za-z0-9_*.\-]*`).ReplaceAllString(s, "***")
+	}
+	return s
+}

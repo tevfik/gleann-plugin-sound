@@ -93,14 +93,17 @@ Press Ctrl+C to exit.`,
 				log.Printf("[dictate] config loaded from %s", config.ConfigPath())
 			}
 
-			if modelPath == "" {
-				return fmt.Errorf("no model specified: use --model flag or run TUI setup")
+			backend, _ := cmd.Flags().GetString("backend")
+			if err := requireModelArg(backend, modelPath); err != nil {
+				return err
 			}
-			resolved, err := resolveModelPath(modelPath)
-			if err != nil {
-				return fmt.Errorf("model not found: %w (check ~/.gleann/models or run 'gleann-plugin-sound setup')", err)
+			if !isRemoteBackend(backend) {
+				resolved, err := resolveModelPath(modelPath)
+				if err != nil {
+					return fmt.Errorf("model not found: %w (check ~/.gleann/models or run 'gleann-plugin-sound setup')", err)
+				}
+				modelPath = resolved
 			}
-			modelPath = resolved
 
 			releaseLock, lockErr := acquireDictateLock()
 			if lockErr != nil {
@@ -118,9 +121,8 @@ Press Ctrl+C to exit.`,
 			log.Printf("[dictate] hotkey parsed: %s", hotkeyStr)
 
 			// ── Initialise transcription engine ──────────────────
-			backend, _ := cmd.Flags().GetString("backend")
-			log.Printf("[dictate] loading model: %s (backend: %s)", modelPath, backend)
-			engine, err := core.NewTranscriber(backend, modelPath)
+			log.Printf("[dictate] loading engine: %s (backend: %s)", engineDescription(cmd, backend, modelPath), backend)
+			engine, err := newEngine(cmd, backend, modelPath)
 			if err != nil {
 				return fmt.Errorf("failed to load model: %w", err)
 			}
@@ -319,7 +321,7 @@ func dictateLoopLive(
 			gate.reset()
 		}
 
-		audioCh := make(chan []int16, 256)
+		audioCh := make(chan []int16, liveAudioBuffer(engine))
 		captureCtx, captureCancel := context.WithCancel(ctx)
 		var meter levelMeter
 		var stats pipeline.LiveStats
@@ -347,6 +349,10 @@ func dictateLoopLive(
 		go func() {
 			defer close(done)
 			runErr = pipeline.RunLive(ctx, stream, vad, audioCh, sessionCfg, func(ev pipeline.LiveEvent) {
+				if ev.Err != "" {
+					log.Printf("[dictate] utterance not transcribed: %s", ev.Err)
+					return
+				}
 				if typer != nil {
 					typer.Handle(ev)
 					return

@@ -16,6 +16,11 @@ type LiveUpdate struct {
 	Pending string
 	// Audio is the total amount of audio consumed by the stream so far.
 	Audio time.Duration
+	// Err reports that this update could not be produced (a remote server
+	// failed on an utterance) without ending the session: the caller reports
+	// it and carries on with the next utterance. Fatal errors are returned
+	// from Accept/Flush instead.
+	Err error
 }
 
 // LiveStream is an incremental recognition session. Audio goes in as it is

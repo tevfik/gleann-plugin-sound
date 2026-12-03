@@ -58,18 +58,20 @@ Press Ctrl+C to stop.`,
 				}
 			}
 
-			resolved, err := resolveModelPath(modelPath)
-			if err != nil {
-				return fmt.Errorf("model not found: %w (check ~/.gleann/models or run 'gleann-plugin-sound setup')", err)
+			backend, _ := cmd.Flags().GetString("backend")
+			if !isRemoteBackend(backend) {
+				resolved, err := resolveModelPath(modelPath)
+				if err != nil {
+					return fmt.Errorf("model not found: %w (check ~/.gleann/models or run 'gleann-plugin-sound setup')", err)
+				}
+				modelPath = resolved
 			}
-			modelPath = resolved
 
 			log.Println("[listen] initialising...")
 
 			// ── Initialise transcription engine ───────────────────
-			backend, _ := cmd.Flags().GetString("backend")
-			log.Printf("[listen] loading model: %s (backend: %s)", modelPath, backend)
-			engine, err := core.NewTranscriber(backend, modelPath)
+			log.Printf("[listen] loading engine: %s (backend: %s)", engineDescription(cmd, backend, modelPath), backend)
+			engine, err := newEngine(cmd, backend, modelPath)
 			if err != nil {
 				return fmt.Errorf("failed to load model: %w", err)
 			}
@@ -235,6 +237,10 @@ Press Ctrl+C to stop.`,
 					log.Println("[listen] refinement on: finished utterances are re-transcribed in the background")
 				}
 				err = pipeline.RunLive(ctx, stream, vad, audioCh, liveCfg, func(ev pipeline.LiveEvent) {
+					if ev.Err != "" {
+						log.Printf("[listen] utterance %d not transcribed: %s", ev.Seq+1, ev.Err)
+						return
+					}
 					if ev.Refined {
 						_ = stdoutEnc.Encode(jsonSegment{
 							StartMs: ev.Start.Milliseconds(), EndMs: ev.End.Milliseconds(),

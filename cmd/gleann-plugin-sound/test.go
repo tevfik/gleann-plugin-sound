@@ -222,6 +222,10 @@ func testHotkey(hotkeyStr string) bool {
 }
 
 func testTranscriptionBackend(backend, modelPath, lang string, pcm []int16) bool {
+	if isRemoteBackend(backend) {
+		fmt.Println("  - skipped: the test command checks local models; try 'transcribe --backend openai' on a short file instead")
+		return true
+	}
 	if modelPath == "" {
 		fmt.Println("  ✗ No model path specified (use --model or run setup)")
 		return false

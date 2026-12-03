@@ -104,7 +104,10 @@ func (m SettingsModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if typed(f) {
 			m.editing, m.notice, m.err = true, "", nil
 			m.input.SetValue("")
-			if f.Type != settings.Secret {
+			m.input.EchoMode = textinput.EchoNormal
+			if f.Type == settings.Secret {
+				m.input.EchoMode = textinput.EchoPassword // never show a key while it is typed
+			} else {
 				m.input.SetValue(fmt.Sprint(m.reg.Value(m.cfg, cur)))
 			}
 			m.input.CursorEnd()
@@ -124,6 +127,14 @@ func (m SettingsModel) updateEditing(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case "enter":
 		v := m.input.Value()
+		if f := m.field(cur); f.Type == settings.Secret && v == "" && !isEmptyValue(m.cfg, m.reg, cur) {
+			// Enter on an empty box must not wipe a stored secret (Backspace
+			// on the row clears it on purpose).
+			m.editing = false
+			m.input.Blur()
+			m.notice = "Kept the stored value (press Backspace on the row to clear it)."
+			return m, nil
+		}
 		m.change(cur, func(c *config.Config) error { return m.reg.Set(c, cur, v) })
 		if m.err == nil {
 			m.editing = false
@@ -169,7 +180,9 @@ func typed(f *settings.Field[config.Config]) bool {
 // meanwhile from the web are kept) and saves it.
 func (m *SettingsModel) change(key string, edit func(*config.Config) error) {
 	cfg, err := m.reg.Load()
+	prevKey := ""
 	if err == nil {
+		prevKey = cfg.RemoteAPIKey
 		err = edit(cfg)
 	}
 	if err == nil && m.reg.Validate != nil {
@@ -185,6 +198,9 @@ func (m *SettingsModel) change(key string, edit func(*config.Config) error) {
 	m.cfg, m.err, m.notice = cfg, nil, "Saved."
 	if m.reg.NeedsRestart([]string{key}) {
 		m.notice = m.reg.Note
+	}
+	if key != "remote_api_key" && prevKey != "" && cfg.RemoteAPIKey == "" {
+		m.notice = "The API key was cleared because the server URL changed; enter it again. " + m.notice
 	}
 	if n := len(m.rows()); m.cursor >= n {
 		m.cursor = n - 1
@@ -266,4 +282,9 @@ func (m SettingsModel) hint(key string) string {
 		h += " • del reset"
 	}
 	return h + " • esc back"
+}
+
+// isEmptyValue reports whether the setting has no stored value.
+func isEmptyValue(c *config.Config, reg *settings.Registry[config.Config], key string) bool {
+	return fmt.Sprint(reg.Value(c, key)) == "" || reg.Value(c, key) == nil
 }

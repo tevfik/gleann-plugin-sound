@@ -2,6 +2,21 @@
 
 ## [Unreleased]
 
+### Added
+
+- `openai` backend: transcribe through any server that implements OpenAI's `POST /v1/audio/transcriptions`
+  (vLLM, Speaches, OpenVINO, OpenAI). Settings `remote_url`, `remote_model` and `remote_api_key` (secret) in
+  `sound.json` and the settings form/TUI, env `GLEANN_SOUND_REMOTE_URL`, `_MODEL`, `_API_KEY`, flags
+  `--remote-url` and `--remote-model`. VAD, chunking, the duration cap and `/live` endpointing stay in the
+  plugin; errors carry the status and a short body excerpt, responses are size-limited and the API key is never
+  logged. Redirects are not followed; changing `remote_url` clears the stored key and, over HTTP, needs an access
+  token; a failed request loses one utterance, not the `/live` session. See "Remote server" in the README.
+- `/live` sends `{"type":"warning"}` when one utterance could not be transcribed.
+
+### Changed
+
+- `sound.json` is written with mode 0600 (it can hold the remote API key).
+
 ## [v1.2.3] — 2026-11-29
 
 ### Fixed

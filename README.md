@@ -5,11 +5,12 @@
 
 Audio processing companion daemon/plugin for the [gleann](https://github.com/tevfik/gleann) vector database. Captures audio, runs local speech recognition ([whisper.cpp](https://github.com/ggerganov/whisper.cpp), [ONNX Runtime](https://onnxruntime.ai/) or the Nemotron 3.5 streaming model), and delivers transcriptions — as CLI output, injected keystrokes for voice dictation, or over HTTP/WebSocket.
 
-All audio is processed **locally** — no cloud APIs required.
+Audio is processed **locally** by default — no cloud APIs required. The optional `openai` backend sends audio to a server you choose (see [Remote server](#remote-server-openai-compatible-api)).
 
 ## Key Features
 
 - **Four Backends** — `whisper` (whisper.cpp, CPU), `onnx` (Whisper on ONNX Runtime, CPU/GPU), `nemotron` (Nemotron 3.5 streaming, int4 ONNX) and `tc` (Nemotron 3.5 streaming, GGUF Q8 through the `gleann-asr-helper` sidecar — best live accuracy), selectable via `--backend`, `sound.json` or the TUI
+- **Remote Server Backend** — `openai` sends VAD-cut speech to any server with `POST /v1/audio/transcriptions` (vLLM, Speaches, OpenVINO model server, OpenAI); the only backend that sends audio off the machine
 - **Local Whisper Inference** — CGO-backed whisper.cpp, CPU-only (no GPU required)
 - **ONNX Runtime Backend** — GPU-accelerated inference via CUDA/DirectML/CoreML when available
 - **Execution Modes** — File transcription, live streaming, voice dictation, plugin server (HTTP + live WebSocket), speaker enrolment, interactive TUI, diagnostic test
@@ -380,6 +381,65 @@ gleann-plugin-sound transcribe --file meeting.mp3 --refine-model ~/.gleann/model
 with speaker names in the markdown (`[00:07 - 00:14] Ayşe: ...`). A one-hour recording
 takes roughly 35 minutes on a laptop CPU.
 
+### Remote server (OpenAI-compatible API)
+
+The `openai` backend sends audio to a server that implements OpenAI's
+`POST {url}/v1/audio/transcriptions` (vLLM, Speaches, an OpenVINO model server, OpenAI itself)
+instead of running a model here. **Audio leaves this machine**, so point it only at a server you
+trust. Silence detection, splitting at pauses, the duration cap, `/live` endpointing, corrections
+and cancellation stay in the plugin: the server receives the same VAD-cut pieces a local engine
+would decode, as 16 kHz mono WAV. A recording is cut into pieces of at most 25 s; a live
+utterance is one request (up to the 2 minute utterance limit).
+
+| What | Flag | Environment | `sound.json` |
+|------|------|-------------|--------------|
+| Server URL | `--remote-url` | `GLEANN_SOUND_REMOTE_URL` | `remote_url` |
+| Model name | `--remote-model` | `GLEANN_SOUND_REMOTE_MODEL` | `remote_model` |
+| API key (optional) | none, to keep it out of `ps` | `GLEANN_SOUND_REMOTE_API_KEY` | `remote_api_key` |
+| Language | `--language` | | `language` (empty or `auto` sends none) |
+
+Flags override the environment, which overrides `sound.json`. The URL is the server's base
+(`http://localhost:8000`; a trailing `/v1` is fine) and must not contain credentials. The key is
+sent as `Authorization: Bearer ...`; it is a secret in the settings form and TUI (only "set / not
+set" is shown, and it is masked while typed), never logged. `sound.json` is written with mode 0600
+on Linux and macOS (on Windows it relies on the profile directory's permissions). The key belongs to
+one server: **changing `remote_url` to a different server clears the stored key** (a cosmetic edit
+such as a trailing `/` or `/v1` keeps it) and says so; send a new key together with the new URL to
+keep one. Over HTTP (`PUT /settings`) `remote_url` and `remote_api_key` can be changed only when the
+plugin runs with an access token; without one use the TUI or edit `sound.json`. Redirects are never
+followed: a 3xx answer is an error naming the `Location`, so the key and audio go only to the
+configured URL.
+
+Example with a local [Speaches](https://github.com/speaches-ai/speaches) or vLLM server:
+
+```bash
+export GLEANN_SOUND_REMOTE_URL=http://localhost:8000
+export GLEANN_SOUND_REMOTE_MODEL=Systran/faster-whisper-small
+
+gleann-plugin-sound transcribe --backend openai --file meeting.mp3 --language en
+gleann-plugin-sound plugin-serve --backend openai          # /convert and /live
+gleann-plugin-sound dictate --backend openai               # needs no local --model
+```
+
+or in `sound.json`: `{"backend": "openai", "remote_url": "http://localhost:8000", "remote_model": "Systran/faster-whisper-small"}`
+(`backend: openai` is honoured without `completed: true`). A missing URL or model is reported with the
+flag and variable to set. If `plugin-serve enable` or `install` saved `--backend` into the service or
+plugin entry, run them again after switching backends: the saved argument wins.
+
+Behaviour to know:
+
+- Only `file`, `model`, `language` and `response_format=json` are sent; the answer is read from
+  `{"text": ...}`. Segment timestamps come from the plugin's own cuts, not from the server.
+- `/live` works, but words appear after each pause (one request per utterance), not while speaking.
+  A failed request (busy server, timeout) loses only that utterance: `/live` sends
+  `{"type":"warning",...}`, `listen` and `dictate` log it, and the session goes on. `dictate` keeps
+  about two minutes of audio buffered while a request is in flight.
+- A non-2xx answer becomes an error with the status and a short excerpt of the body; a response over
+  1 MiB is refused. Each request has a 2 minute deadline and is aborted when the caller cancels.
+- `--refine-model` (or `refine_model`) takes precedence over this backend for `transcribe` and
+  `plugin-serve`. Speaker names in `/convert` and `transcribe` come with the refine path only.
+  `evaluate` and `benchmark` accept the same flags; `test` skips this backend.
+
 ### Voice activity detection
 
 `listen`, `dictate` and `/live` use **Silero VAD v5** when
@@ -600,7 +660,7 @@ Protocol (`ws://host:8767/live?token=...&lang=tr`):
 | server → client | `{"type":"ready","sample_rate":16000,"format":"pcm_s16le"}` |
 | server → client | `{"type":"partial","seq":0,"text":"...","start":1.2,"end":3.4}` — the utterance so far; replaces the previous partial |
 | server → client | `{"type":"final","seq":0,"text":"...","start":1.2,"end":5.0}` — the utterance ended |
-| server → client | `{"type":"done"}` then a normal close; `{"type":"error","message":"..."}` on failure |
+| server → client | `{"type":"warning","seq":N,"message":"..."}` when one utterance could not be transcribed (remote engine failed) and the session goes on; `{"type":"done"}` then a normal close; `{"type":"error","message":"..."}` on failure |
 
 Options: `lang` (default: the server's language, `auto` detects), `partials=0` to
 drop partial events, `Authorization: Bearer <token>` instead of `token=`. Times

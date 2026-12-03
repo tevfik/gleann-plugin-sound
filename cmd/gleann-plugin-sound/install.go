@@ -109,7 +109,9 @@ func installPlugin(cmd *cobra.Command, port int) error {
 		command = replaceFlag(command, "--backend", f.Value.String())
 	}
 
-	if model := flagValue(command, "--model"); model == "" {
+	if isRemoteBackend(flagValue(command, "--backend")) {
+		// a remote server needs no model file; its settings are checked at startup
+	} else if model := flagValue(command, "--model"); model == "" {
 		fmt.Fprintln(os.Stderr, "Warning: no model configured; plugin-serve will use its default. Set one with --model or 'gleann-plugin-sound tui'.")
 	} else if _, err := os.Stat(model); err != nil {
 		fmt.Fprintf(os.Stderr, "Warning: model %s not found; download it with 'gleann-plugin-sound models download'.\n", model)

@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"net/url"
 	"os"
 	"regexp"
 	"strings"
@@ -54,9 +55,10 @@ func Settings() *settings.Registry[Config] {
 					return v, nil
 				}},
 			{Key: "backend", Label: "Backend", Type: settings.Select, Group: "Recognition", Default: "whisper",
-				Help:    "tc is the most accurate live backend (needs gleann-asr-helper); whisper and onnx are offline.",
-				Options: settings.Opts("whisper", "whisper.cpp", "onnx", "Whisper on ONNX Runtime", "nemotron", "Nemotron int4 (ONNX)", "tc", "Nemotron Q8 (GGUF, via helper)"),
-				Bind:    func(c *Config) any { return &c.Backend }},
+				Help: "tc is the most accurate live backend (needs gleann-asr-helper); whisper and onnx are offline; openai sends audio to a server you run (see Remote server).",
+				Options: settings.Opts("whisper", "whisper.cpp", "onnx", "Whisper on ONNX Runtime", "nemotron", "Nemotron int4 (ONNX)", "tc", "Nemotron Q8 (GGUF, via helper)",
+					"openai", "OpenAI-compatible server (remote)"),
+				Bind: func(c *Config) any { return &c.Backend }},
 			{Key: "default_model", Label: "Model", Type: settings.Select, Group: "Recognition", AllowCustom: true,
 				Help:        "A downloaded model, or Custom… for a file or directory elsewhere. Download more from Setup -> Models & Downloads.",
 				OptionsFrom: func(c *Config) ([]settings.Option, error) { return installedModels(c, false), nil },
@@ -76,6 +78,28 @@ func Settings() *settings.Registry[Config] {
 			{Key: "execution_provider", Label: "ONNX execution provider", Type: settings.Select, Group: "Recognition", Default: "auto",
 				Options: settings.Opts("auto", "Auto (CUDA when available)", "cuda", "CUDA", "cpu", "CPU"),
 				Bind:    func(c *Config) any { return &c.ExecutionProvider }},
+			{Key: "remote_url", Label: "Server URL", Type: settings.Text, Group: "Remote server",
+				Help:      "Base URL of a server with POST /v1/audio/transcriptions, e.g. http://localhost:8000. Audio leaves this machine.",
+				VisibleIf: &settings.Cond{Key: "backend", Equals: "openai"},
+				Bind:      func(c *Config) any { return &c.RemoteURL },
+				Check: func(_ *Config, v any) (any, error) {
+					s := strings.TrimSpace(v.(string))
+					if s == "" {
+						return s, nil
+					}
+					if u, err := url.Parse(s); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil {
+						return nil, fmt.Errorf("use http://host:port without credentials")
+					}
+					return s, nil
+				}},
+			{Key: "remote_model", Label: "Server model", Type: settings.Text, Group: "Remote server",
+				Help:      "Model name the server expects, e.g. Systran/faster-whisper-small or whisper-1.",
+				VisibleIf: &settings.Cond{Key: "backend", Equals: "openai"},
+				Bind:      func(c *Config) any { return &c.RemoteModel }},
+			{Key: "remote_api_key", Label: "API key", Type: settings.Secret, Group: "Remote server",
+				Help:      "Sent as 'Authorization: Bearer'. Leave empty for a server without authentication. Changing the server URL clears it. GLEANN_SOUND_REMOTE_API_KEY overrides it.",
+				VisibleIf: &settings.Cond{Key: "backend", Equals: "openai"},
+				Bind:      func(c *Config) any { return &c.RemoteAPIKey }},
 			{Key: "audio_source", Label: "Audio source", Type: settings.Select, Group: "Capture", Default: "mic",
 				Help:    "What 'listen' captures: the microphone, the speaker output (meetings played on this machine) or both.",
 				Options: settings.Opts("mic", "Microphone", "speaker", "Speaker output (loopback)", "both", "Both"),

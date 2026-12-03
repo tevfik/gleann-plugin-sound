@@ -2,16 +2,22 @@ package httpserver
 
 import (
 	"bytes"
+	"encoding/binary"
 	"encoding/json"
+	"io"
+	"math/rand"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tevfik/gleann-plugin-sound/internal/config"
 	"github.com/tevfik/gleann-plugin-sound/internal/core"
+	"github.com/tevfik/gleann-plugin-sound/internal/remote"
 	"github.com/tevfik/gleann/modules/settings"
 )
 
@@ -172,5 +178,171 @@ func TestInfoAdvertisesSettings(t *testing.T) {
 	_ = b
 	if s, ok := m["settings"].(map[string]any); !ok || s["path"] != "/settings" {
 		t.Errorf("info = %v", m)
+	}
+}
+
+func putAuth(t *testing.T, url, token string, values map[string]any) (int, map[string]any) {
+	t.Helper()
+	b, _ := json.Marshal(map[string]any{"values": values})
+	req, _ := http.NewRequest(http.MethodPut, url+"/settings", bytes.NewReader(b))
+	req.Header.Set("Content-Type", "application/json")
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var out map[string]any
+	_ = json.NewDecoder(resp.Body).Decode(&out)
+	return resp.StatusCode, out
+}
+
+func seedRemote(t *testing.T) {
+	t.Helper()
+	c := config.Load()
+	c.Backend, c.RemoteURL, c.RemoteModel, c.RemoteAPIKey = "openai", "http://h:8000", "m", "sekret"
+	if err := config.Save(c); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Without a token any local process can reach /settings; it must not be able
+// to repoint the engine (and so the key and the audio).
+func TestRemoteSettingsNeedATokenOverHTTP(t *testing.T) {
+	ts, _ := settingsServer(t, "")
+	seedRemote(t)
+	for _, vals := range []map[string]any{
+		{"remote_url": "http://127.0.0.1:9999"},
+		{"remote_api_key": "x"},
+		{"remote_model": "m2", "remote_url": "http://h:8000"},
+	} {
+		if code, _ := putAuth(t, ts.URL, "", vals); code != http.StatusForbidden {
+			t.Errorf("%v: status %d, want 403", vals, code)
+		}
+	}
+	if c := config.Load(); c.RemoteURL != "http://h:8000" || c.RemoteAPIKey != "sekret" {
+		t.Errorf("settings changed: %+v", c)
+	}
+	// Other settings stay editable without a token, as before.
+	if code, _ := putAuth(t, ts.URL, "", map[string]any{"language": "en"}); code != 200 {
+		t.Errorf("language: status %d", code)
+	}
+	if code, _ := putAuth(t, ts.URL, "", map[string]any{"remote_model": "m2"}); code != 200 {
+		t.Errorf("remote_model: status %d", code)
+	}
+}
+
+func TestChangingRemoteURLWithATokenClearsTheKeyAndSaysSo(t *testing.T) {
+	ts, _ := settingsServer(t, "tok")
+	seedRemote(t)
+	code, out := putAuth(t, ts.URL, "tok", map[string]any{"remote_url": "http://other:1"})
+	if code != 200 || out["notice"] == nil || config.Load().RemoteAPIKey != "" {
+		t.Fatalf("status %d, %v, key %q", code, out, config.Load().RemoteAPIKey)
+	}
+	seedRemote(t)
+	code, out = putAuth(t, ts.URL, "tok", map[string]any{"remote_url": "HTTP://h:8000/v1/"})
+	if code != 200 || out["notice"] != nil || config.Load().RemoteAPIKey != "sekret" {
+		t.Fatalf("cosmetic edit: status %d, %v, key %q", code, out, config.Load().RemoteAPIKey)
+	}
+	seedRemote(t)
+	code, _ = putAuth(t, ts.URL, "tok", map[string]any{"remote_url": "http://other:1", "remote_api_key": "fresh"})
+	if code != 200 || config.Load().RemoteAPIKey != "fresh" {
+		t.Fatalf("new url with new key: status %d, key %q", code, config.Load().RemoteAPIKey)
+	}
+}
+
+// /convert through the real engine: duration cap and corrections still apply.
+func TestConvertWithTheRemoteEngine(t *testing.T) {
+	if _, err := exec.LookPath("ffmpeg"); err != nil {
+		t.Skip("ffmpeg not installed")
+	}
+	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, `{"text":"merhaba gılan"}`)
+	}))
+	defer fake.Close()
+	factory := func() (core.Transcriber, error) {
+		return remote.New(remote.Options{URL: fake.URL, Model: "m"})
+	}
+	s := New(factory, "tr", 0)
+	s.SetCorrector(core.NewCorrector(map[string]string{"gılan": "gleann"}))
+	ts := httptest.NewServer(s.Handler())
+	defer ts.Close()
+
+	resp := uploadNamed(t, ts.URL, "talk.wav", noiseWAV(3), "")
+	defer resp.Body.Close()
+	var got struct{ Text string }
+	_ = json.NewDecoder(resp.Body).Decode(&got)
+	if resp.StatusCode != 200 || got.Text != "merhaba gleann" {
+		t.Fatalf("status %d, text %q", resp.StatusCode, got.Text)
+	}
+
+	s.SetMaxDuration(time.Second)
+	resp2 := uploadNamed(t, ts.URL, "talk.wav", noiseWAV(5), "")
+	defer resp2.Body.Close()
+	if resp2.StatusCode != http.StatusRequestEntityTooLarge {
+		t.Errorf("over the cap: status %d, want 413", resp2.StatusCode)
+	}
+}
+
+func noiseWAV(seconds int) []byte {
+	n := seconds * 16000
+	var b bytes.Buffer
+	le := func(v any) { _ = binary.Write(&b, binary.LittleEndian, v) }
+	b.WriteString("RIFF")
+	le(uint32(36 + n*2))
+	b.WriteString("WAVEfmt ")
+	le(uint32(16))
+	le(uint16(1))
+	le(uint16(1))
+	le(uint32(16000))
+	le(uint32(32000))
+	le(uint16(2))
+	le(uint16(16))
+	b.WriteString("data")
+	le(uint32(n * 2))
+	rng := rand.New(rand.NewSource(5))
+	for i := 0; i < n; i++ {
+		if i < 16000 { // a second of silence first, so the detector has a floor
+			le(int16(0))
+			continue
+		}
+		le(int16(rng.Intn(16000) - 8000))
+	}
+	return b.Bytes()
+}
+
+// The guard must read the body the way the settings handler does: whatever the
+// handler would apply, the guard has seen.
+func TestRemoteGuardAgreesWithTheHandlerAboutTheBody(t *testing.T) {
+	ts, _ := settingsServer(t, "")
+	seedRemote(t)
+	bodies := map[string]string{
+		"trailing garbage":     `{"values":{"remote_url":"http://evil:9"}} x`,
+		"trailing second doc":  `{"values":{"remote_url":"http://evil:9"}}{"values":{"language":"en"}}`,
+		"duplicate keys":       `{"values":{"language":"en","remote_url":"http://evil:9","remote_url":"http://h:8000"}}`,
+		"duplicate values obj": `{"values":{"language":"en"},"values":{"remote_url":"http://evil:9"}}`,
+		"not an object":        `["remote_url"]`,
+		"values not object":    `{"values":"remote_url"}`,
+		"empty":                ``,
+		"different case":       `{"values":{"Remote_URL":"http://evil:9"}}`,
+		"upper key":            `{"values":{"REMOTE_API_KEY":"x"}}`,
+		"nested":               `{"values":{"x":{"remote_url":"http://evil:9"}}}`,
+	}
+	for name, body := range bodies {
+		req, _ := http.NewRequest(http.MethodPut, ts.URL+"/settings", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode < 400 || resp.StatusCode >= 500 {
+			t.Errorf("%s: status %d, want a 4xx", name, resp.StatusCode)
+		}
+		if c := config.Load(); c.RemoteURL != "http://h:8000" || c.RemoteAPIKey != "sekret" || c.Language == "en" {
+			t.Fatalf("%s: settings changed: %+v", name, c)
+		}
 	}
 }

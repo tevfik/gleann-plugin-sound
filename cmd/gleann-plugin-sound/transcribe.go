@@ -97,15 +97,16 @@ Requires ffmpeg to be installed and available on $PATH.`,
 				}
 			} else {
 				// ── Initialise transcription engine ──────────────────
-				resolved, err := resolveModelPath(modelPath)
-				if err != nil {
-					return fmt.Errorf("model not found: %w (check ~/.gleann/models or run 'gleann-plugin-sound setup')", err)
-				}
-				modelPath = resolved
-
 				backend, _ := cmd.Flags().GetString("backend")
-				log.Printf("[transcribe] loading model: %s (backend: %s)", modelPath, backend)
-				engine, err := core.NewTranscriber(backend, modelPath)
+				if !isRemoteBackend(backend) {
+					resolved, err := resolveModelPath(modelPath)
+					if err != nil {
+						return fmt.Errorf("model not found: %w (check ~/.gleann/models or run 'gleann-plugin-sound setup')", err)
+					}
+					modelPath = resolved
+				}
+				log.Printf("[transcribe] loading engine: %s (backend: %s)", engineDescription(cmd, backend, modelPath), backend)
+				engine, err := newEngine(cmd, backend, modelPath)
 				if err != nil {
 					return fmt.Errorf("failed to load model: %w", err)
 				}

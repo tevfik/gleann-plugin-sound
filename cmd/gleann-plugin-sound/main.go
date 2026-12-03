@@ -28,6 +28,7 @@ import (
 	// Register backends — import for side-effect init().
 	_ "github.com/tevfik/gleann-plugin-sound/internal/nemotron"
 	_ "github.com/tevfik/gleann-plugin-sound/internal/onnx"
+	_ "github.com/tevfik/gleann-plugin-sound/internal/remote"
 	_ "github.com/tevfik/gleann-plugin-sound/internal/tcasr"
 	_ "github.com/tevfik/gleann-plugin-sound/internal/whisper"
 )
@@ -53,12 +54,15 @@ func main() {
 delivers transcriptions as CLI output, as injected keystrokes (voice
 dictation), or over HTTP/WebSocket to gleann and other clients.
 
-All audio is processed locally — no cloud APIs required. Backends:
+Audio is processed locally unless you pick the openai backend. Backends:
   whisper    whisper.cpp (GGML models, CPU)
   onnx       Whisper on ONNX Runtime (CPU/GPU)
   nemotron   Nemotron 3.5 streaming, int4 ONNX (real time)
   tc         Nemotron 3.5 streaming, GGUF Q8 via the gleann-asr-helper
              sidecar (real time, most accurate live backend)
+  openai     a server you run that speaks OpenAI's /v1/audio/transcriptions
+             (vLLM, Speaches, OpenVINO...); the only backend that sends audio
+             off this machine
 
 Settings are read from ~/.gleann/sound.json; flags override them.
 
@@ -86,7 +90,7 @@ Common tasks:
 	// Load execution provider preference from config.
 	defaultBackend := "whisper"
 	defaultProvider := "auto"
-	if cfg := config.Load(); cfg != nil && cfg.Completed {
+	if cfg := config.Load(); cfg != nil && (cfg.Completed || cfg.Backend == "openai") {
 		if cfg.Backend != "" {
 			defaultBackend = cfg.Backend
 		}
@@ -99,7 +103,11 @@ Common tasks:
 	root.PersistentFlags().String("model", defaultModel,
 		"Path to the model: a Whisper GGML file (whisper), an ONNX model directory (onnx, nemotron) or a GGUF file (tc)")
 	root.PersistentFlags().String("backend", defaultBackend,
-		"Transcription backend: whisper, onnx, nemotron or tc (default: backend in sound.json, else whisper)")
+		"Transcription backend: whisper, onnx, nemotron, tc or openai (default: backend in sound.json, else whisper)")
+	root.PersistentFlags().String("remote-url", "",
+		"openai backend: base URL of a server with /v1/audio/transcriptions (env GLEANN_SOUND_REMOTE_URL, sound.json remote_url)")
+	root.PersistentFlags().String("remote-model", "",
+		"openai backend: model name on that server (env GLEANN_SOUND_REMOTE_MODEL, sound.json remote_model); the API key comes from GLEANN_SOUND_REMOTE_API_KEY or sound.json, never a flag")
 	root.PersistentFlags().String("provider", defaultProvider,
 		"ONNX execution provider for onnx and nemotron: auto (CUDA when available), cuda, cpu")
 	root.PersistentFlags().Bool("verbose", false,

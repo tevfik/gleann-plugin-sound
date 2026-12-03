@@ -56,6 +56,8 @@ const DefaultMaxLive = 4
 //	                0.5 s is merged into its neighbour, not treated as a
 //	                failure; an utterance that is itself under 0.5 s gets the
 //	                "refined": false fallback.
+//	         {"type":"warning","seq":0,"message":"..."}  one utterance could
+//	                not be transcribed (a remote engine failed); the session goes on
 //	         {"type":"done"}  after "end" or a normal close
 //	         {"type":"error","message":"..."}
 //
@@ -317,6 +319,14 @@ func (s *Server) serveLive(parent context.Context, conn *websocket.Conn, stream 
 	cfg.Speakers = s.speakers
 	err := pipeline.RunLive(ctx, stream, vad, audioCh, cfg, func(ev pipeline.LiveEvent) {
 		m := liveMsg{Seq: ev.Seq, Start: ev.Start.Seconds(), End: ev.End.Seconds(), Speaker: ev.Speaker}
+		if ev.Err != "" {
+			log.Printf("[live] utterance %d failed: %s", ev.Seq, ev.Err)
+			m.Type, m.Message = "warning", ev.Err
+			if send(m) != nil {
+				cancel()
+			}
+			return
+		}
 		if ev.Refined || ev.Unrefined {
 			yes := ev.Refined
 			m.Type, m.Text, m.Part, m.Parts, m.Refined = "refined", ev.Text, ev.Part, ev.Parts, &yes

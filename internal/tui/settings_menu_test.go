@@ -111,3 +111,36 @@ func TestSettingsMenuTypedValueIsValidated(t *testing.T) {
 		t.Error("esc must cancel editing")
 	}
 }
+
+func TestSecretIsMaskedWhileTypedAndEmptyEnterKeepsIt(t *testing.T) {
+	m := settingsAt(t, &config.Config{Completed: true, Backend: "openai", RemoteURL: "http://h", RemoteAPIKey: "sekret"}, "remote_api_key")
+	m = pressSettings(m, keyEnter, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("abc")})
+	if v := m.View(); strings.Contains(v, "abc") || strings.Contains(v, "sekret") {
+		t.Errorf("the key is visible while typed:\n%s", v)
+	}
+	m = pressSettings(m, tea.KeyMsg{Type: tea.KeyEsc})
+	// Enter, then Enter on an empty box: the stored key stays.
+	m = pressSettings(m, keyEnter, keyEnter)
+	if got := config.Load().RemoteAPIKey; got != "sekret" {
+		t.Errorf("an empty Enter changed the key to %q", got)
+	}
+	// Backspace on the row clears it on purpose.
+	_ = pressSettings(m, tea.KeyMsg{Type: tea.KeyBackspace})
+	if got := config.Load().RemoteAPIKey; got != "" {
+		t.Errorf("backspace left %q", got)
+	}
+}
+
+func TestChangingTheURLInTheMenuSaysTheKeyWasCleared(t *testing.T) {
+	m := settingsAt(t, &config.Config{Completed: true, Backend: "openai", RemoteURL: "http://h", RemoteAPIKey: "sekret"}, "remote_url")
+	m = pressSettings(m, keyEnter)
+	for _, r := range "other:1" {
+		m = pressSettings(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
+	}
+	// the input starts with the old value; replace it
+	m.input.SetValue("http://other:1")
+	m = pressSettings(m, keyEnter)
+	if !strings.Contains(m.notice, "cleared") || config.Load().RemoteAPIKey != "" {
+		t.Errorf("notice %q, key %q", m.notice, config.Load().RemoteAPIKey)
+	}
+}
