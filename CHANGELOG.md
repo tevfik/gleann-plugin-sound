@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [v1.3.2] — 2026-12-04
+
 ### Fixed
 
 - Release: the AVX-512 check of the Linux amd64 whisper binaries skips the Go runtime, which since Go 1.26 contains
