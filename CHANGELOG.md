@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [v1.3.3] — 2026-12-04
+
 ### Fixed
 
 - Release: the AVX-512 check scans the whisper.cpp / ggml static libraries linked into the Linux amd64 whisper
