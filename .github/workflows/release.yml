@@ -286,10 +286,7 @@ jobs:
       - name: Check for AVX-512 instructions
         if: matrix.os-label == 'linux-amd64'
         run: |
-          # A build that uses AVX-512 dies with SIGILL on most desktop CPUs.
-          n=$(objdump -d --no-show-raw-insn gleann-plugin-sound-${{ steps.version.outputs.version }}-${{ matrix.os-label }} | grep -c '%zmm' || true)
-          echo "zmm instructions: $n"
-          [ "$n" -eq 0 ] || { echo "::error::binary contains AVX-512 instructions"; exit 1; }
+          scripts/check-avx512.sh gleann-plugin-sound-${{ steps.version.outputs.version }}-${{ matrix.os-label }}
 
       - name: Check glibc floor and smoke test
         if: matrix.goos == 'linux'
@@ -463,9 +460,7 @@ jobs:
       - name: Check for AVX-512 instructions
         if: matrix.arch == 'amd64'
         run: |
-          n=$(objdump -d --no-show-raw-insn gleann-plugin-sound-whisper-onnx-${{ steps.version.outputs.version }}-linux-amd64 | grep -c '%zmm' || true)
-          echo "zmm instructions: $n"
-          [ "$n" -eq 0 ] || { echo "::error::binary contains AVX-512 instructions"; exit 1; }
+          scripts/check-avx512.sh gleann-plugin-sound-whisper-onnx-${{ steps.version.outputs.version }}-linux-amd64
 
       - name: Check glibc floor and smoke test
         run: |
