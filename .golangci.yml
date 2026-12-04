@@ -1,0 +1,15 @@
+version: "2"
+
+# golangci-lint v2 (v1 cannot read Go 1.27 export data). The settings keep the
+# v1 defaults this repository was linted with: the standard linters, the
+# default exclusions for unchecked Close/Write-style errors, and staticcheck
+# without its quick-fix (QF) suggestions.
+linters:
+  default: standard
+  settings:
+    staticcheck:
+      checks: ["all", "-ST1000", "-ST1003", "-ST1016", "-ST1020", "-ST1021", "-ST1022", "-QF*"]
+  exclusions:
+    presets:
+      - std-error-handling
+      - common-false-positives
