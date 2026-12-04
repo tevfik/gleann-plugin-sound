@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Changed
+
+- The minimum Go version is now 1.27 (`go 1.27.0`, `toolchain go1.27.4`). CI and release builds read the version
+  from `go.mod`. `go install` needs Go 1.27; with `GOTOOLCHAIN=auto` (the default) an older Go downloads it.
+- darwin binaries now need macOS 13 or later (the Go 1.27 minimum).
+
 ## [v1.3.0] — 2026-12-03
 
 ### Added

@@ -1,6 +1,8 @@
 module github.com/tevfik/gleann-plugin-sound
 
-go 1.24.2
+go 1.27.0
+
+toolchain go1.27.4
 
 require (
 	github.com/charmbracelet/bubbles v1.0.0

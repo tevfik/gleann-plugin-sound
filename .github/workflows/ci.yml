@@ -20,7 +20,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version: "1.24"
+          go-version-file: go.mod
 
       - name: Install system dependencies
         run: |
@@ -34,11 +34,8 @@ jobs:
 
   # ── Unit tests (stub mode, no CGO backends) ──────────────────
   test:
-    name: Test (Go ${{ matrix.go-version }})
+    name: Test (Go 1.27)
     runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        go-version: ["1.24"]
 
     steps:
       - uses: actions/checkout@v4
@@ -46,7 +43,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version: ${{ matrix.go-version }}
+          go-version-file: go.mod
 
       - name: Install system dependencies
         run: |
@@ -63,7 +60,6 @@ jobs:
         run: go test -v -race -coverprofile=coverage.out -count=1 -timeout 60s ./...
 
       - name: Upload coverage
-        if: matrix.go-version == '1.24'
         uses: actions/upload-artifact@v4
         with:
           name: coverage
@@ -79,7 +75,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version: "1.24"
+          go-version-file: go.mod
 
       - name: Install system dependencies
         run: |
@@ -125,7 +121,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version: "1.24"
+          go-version-file: go.mod
 
       - name: Install system dependencies (Linux)
         if: matrix.goos == 'linux'
@@ -151,7 +147,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version: "1.24"
+          go-version-file: go.mod
 
       - name: Install system dependencies
         run: |
@@ -183,7 +179,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version: "1.24"
+          go-version-file: go.mod
 
       - name: Install system dependencies
         run: |
@@ -206,7 +202,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version: "1.24"
+          go-version-file: go.mod
 
       - name: Install system dependencies
         run: |

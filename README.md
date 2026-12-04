@@ -75,7 +75,7 @@ xcode-select --install
 brew install cmake git curl
 ```
 
-Requires **Go 1.24+** and **ffmpeg** (for file transcription mode).
+Requires **Go 1.27+** and **ffmpeg** (for file transcription mode).
 
 ### 2. Clone & Build
 
