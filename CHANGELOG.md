@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [v1.3.1] — 2026-12-04
+
 ### Changed
 
 - The minimum Go version is now 1.27 (`go 1.27.0`, `toolchain go1.27.4`). CI and release builds read the version
