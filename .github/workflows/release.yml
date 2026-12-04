@@ -286,7 +286,8 @@ jobs:
       - name: Check for AVX-512 instructions
         if: matrix.os-label == 'linux-amd64'
         run: |
-          scripts/check-avx512.sh gleann-plugin-sound-${{ steps.version.outputs.version }}-${{ matrix.os-label }}
+          # The whisper.cpp / ggml code linked into the binary (see the script).
+          scripts/check-avx512.sh "$HOME"/whisper.cpp/dist/lib/*.a
 
       - name: Check glibc floor and smoke test
         if: matrix.goos == 'linux'
@@ -460,7 +461,8 @@ jobs:
       - name: Check for AVX-512 instructions
         if: matrix.arch == 'amd64'
         run: |
-          scripts/check-avx512.sh gleann-plugin-sound-whisper-onnx-${{ steps.version.outputs.version }}-linux-amd64
+          # The whisper.cpp / ggml code linked into the binary (see the script).
+          scripts/check-avx512.sh "$HOME"/whisper.cpp/dist/lib/*.a
 
       - name: Check glibc floor and smoke test
         run: |

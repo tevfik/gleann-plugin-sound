@@ -1,30 +1,35 @@
 #!/usr/bin/env bash
-# check-avx512.sh BINARY
+# check-avx512.sh FILE...
 #
-# Fails when BINARY contains AVX-512 (zmm) instructions: a build that uses
-# them dies with SIGILL on most desktop CPUs.
+# Fails when any FILE (a binary, a shared library or a static archive)
+# contains AVX-512 (zmm) instructions: native code built with them dies with
+# SIGILL on most desktop CPUs.
 #
-# Go 1.26 and later link AVX-512 code into the runtime itself (garbage
-# collector scan, preemption register save) that runs only on CPUs that have
-# AVX-512, so functions of the Go runtime packages are skipped. Any other zmm
-# use (whisper.cpp / ggml, other cgo code, other Go packages) fails the check.
+# The release job passes the whisper.cpp / ggml static libraries, the native
+# code compiled with our CMake flags. The Go binary itself is not a usable
+# signal any more: Go 1.26 and later link AVX-512 code into the runtime
+# (garbage collector scan, preemption register save) that runs only on CPUs
+# that have AVX-512, and the release binaries are stripped, so those
+# functions cannot be told apart by name. Functions of the Go runtime
+# packages are skipped when a symbol table is present.
 set -euo pipefail
 
-bin="${1:?usage: check-avx512.sh BINARY}"
+[ $# -gt 0 ] || { echo "usage: check-avx512.sh FILE..." >&2; exit 2; }
 runtime_re='^<(runtime|internal/runtime/[^.>]+)\.'
+status=0
 
-hits=$(objdump -d --no-show-raw-insn "$bin" \
-	| awk '/^[0-9a-f]+ <.*>:$/ { f = $2 } /%zmm/ { print f }' \
-	| sort | uniq -c | awk '{ print $2, $1 }')
-
-skipped=$(printf '%s\n' "$hits" | grep -cE "$runtime_re" || true)
-bad=$(printf '%s\n' "$hits" | grep -vE "$runtime_re" | grep -v '^$' || true)
-
-echo "Go runtime functions with gated AVX-512 code (skipped): $skipped"
-if [ -n "$bad" ]; then
-	echo "functions with zmm instructions:"
-	printf '%s\n' "$bad" | head -20
-	echo "::error::$bin contains AVX-512 instructions"
-	exit 1
-fi
-echo "no AVX-512 instructions outside the Go runtime"
+for f in "$@"; do
+	hits=$(objdump -d --no-show-raw-insn "$f" \
+		| awk '/^[0-9a-f]+ <.*>:$/ { fn = $2 } /%zmm/ { print fn }' \
+		| sort | uniq -c | awk '{ print $2, $1 }')
+	bad=$(printf '%s\n' "$hits" | grep -vE "$runtime_re" | grep -v '^$' || true)
+	if [ -n "$bad" ]; then
+		echo "$f: functions with zmm instructions:"
+		printf '%s\n' "$bad" | head -20
+		echo "::error::$f contains AVX-512 instructions"
+		status=1
+	else
+		echo "$f: no AVX-512 instructions"
+	fi
+done
+exit "$status"

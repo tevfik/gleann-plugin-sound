@@ -2,13 +2,21 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Release: the AVX-512 check scans the whisper.cpp / ggml static libraries linked into the Linux amd64 whisper
+  binaries instead of the stripped Go binary, whose Go 1.26+ runtime carries AVX-512 code that runs only on CPUs that
+  have it and cannot be told apart without symbols. v1.3.1 and v1.3.2 have no `whisper` or `whisper-onnx` Linux amd64
+  assets; v1.3.3 has them.
+
 ## [v1.3.2] — 2026-12-04
 
 ### Fixed
 
 - Release: the AVX-512 check of the Linux amd64 whisper binaries skips the Go runtime, which since Go 1.26 contains
   AVX-512 code that runs only on CPUs that have it (`scripts/check-avx512.sh`). The check failed the v1.3.1 whisper
-  builds, so v1.3.1 has no `whisper` or `whisper-onnx` Linux amd64 assets; v1.3.2 has them.
+  builds, so v1.3.1 has no `whisper` or `whisper-onnx` Linux amd64 assets. (The v1.3.2 version of the check still
+  scanned the stripped binary and failed the same builds; see v1.3.3.)
 
 ## [v1.3.1] — 2026-12-04
 
