@@ -17,7 +17,8 @@
   `missing`, `unpinned` or `older` per file; it exits 1 on a mismatch only, and never deletes or downloads anything.
   It used to check only that files exist. `older` is a file the catalog served before (the Silero VAD files of
   `master` from v5.0.1b3 to v6.2.3); it works and needs no action.
-- Silero VAD is pinned to `v6.3` (sha256 `f6f4407b...`), the file `master` serves since 2026-11-20. Before that
+- Silero VAD is pinned to `v6.3` (sha256 `f6f4407b...`), the file `master` has served since 2026-11-20 (the commit of the file; the `v6.3` tag and release
+  are from 2026-11-23). Before that
   `master` served the v6.2.x file (`1a153a22...`), earlier v6.0/6.1 and v5.x files; installs made then keep their file
   and `models verify` shows it as `older`. v6.3 keeps the v5 interface the code uses; the speech/silence test passes
   with it and with `v5.1.2`. `make silero-model` uses the same pin and checks the hash.

@@ -68,8 +68,11 @@ func DownloadModelWithProgress(model WhisperModel, cb func(DownloadProgress)) er
 		return fmt.Errorf("create models dir: %w", err)
 	}
 
-	if model.Retired != "" && !retiredInstalled(model) {
-		return fmt.Errorf("%s: %s", model.Name, model.Retired)
+	if model.Retired != "" {
+		if missing := retiredMissing(model); len(missing) > 0 {
+			return fmt.Errorf("%s: upstream repository is no longer available (HTTP 401); missing %s",
+				model.Name, strings.Join(missing, ", "))
+		}
 	}
 
 	if model.IsBundle() {
@@ -267,24 +270,51 @@ func HTTPDownloadVerified(url, dest, wantSHA256 string, progress func(read, tota
 		}
 	}
 
+	// CreateTemp makes the file 0600; a model is a normal readable file.
+	_ = os.Chmod(tmpFile, 0o644)
 	if err := os.Rename(tmpFile, dest); err != nil {
 		os.Remove(tmpFile)
 		return err
 	}
+	cleanStaleTemps(dest, 24*time.Hour)
 	return nil
 }
 
-// retiredInstalled reports whether every file of a retired model is on disk
-// (then a download request is a no-op instead of an error).
-func retiredInstalled(m WhisperModel) bool {
-	if !m.IsBundle() {
-		_, err := os.Stat(ModelPath(m.FileName))
-		return err == nil
-	}
-	for _, bf := range m.BundleFiles {
-		if _, err := os.Stat(filepath.Join(ModelPath(m.FileName), bf.Name)); err != nil {
-			return false
+// cleanStaleTemps removes temp files that interrupted downloads of dest left
+// behind ("<base>.<random>.tmp" and the "<base>.tmp" of older versions), but
+// only those not modified for maxAge: a younger one may belong to a download
+// running in another process.
+func cleanStaleTemps(dest string, maxAge time.Duration) {
+	base := filepath.Base(dest)
+	matches, _ := filepath.Glob(filepath.Join(filepath.Dir(dest), globEscape(base)+".*.tmp"))
+	matches = append(matches, dest+".tmp")
+	for _, m := range matches {
+		if fi, err := os.Stat(m); err == nil && fi.Mode().IsRegular() && time.Since(fi.ModTime()) > maxAge {
+			os.Remove(m)
 		}
 	}
-	return true
+}
+
+// globEscape quotes the glob metacharacters of a file name.
+func globEscape(s string) string {
+	return strings.NewReplacer("*", "[*]", "?", "[?]", "[", "[[]").Replace(s)
+}
+
+// retiredMissing lists the files of a retired model that are not on disk (the
+// model is not downloadable, so a complete copy is a no-op and anything less
+// is an error).
+func retiredMissing(m WhisperModel) []string {
+	if !m.IsBundle() {
+		if _, err := os.Stat(ModelPath(m.FileName)); err != nil {
+			return []string{m.FileName}
+		}
+		return nil
+	}
+	var missing []string
+	for _, bf := range m.BundleFiles {
+		if _, err := os.Stat(filepath.Join(ModelPath(m.FileName), bf.Name)); err != nil {
+			missing = append(missing, bf.Name)
+		}
+	}
+	return missing
 }

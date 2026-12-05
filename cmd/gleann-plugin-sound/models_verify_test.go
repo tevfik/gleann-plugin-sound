@@ -107,3 +107,28 @@ func TestModelsVerifyExplicitRetiredIsUnpinnedNotMissingError(t *testing.T) {
 		t.Errorf("err %v\n%s", err, out)
 	}
 }
+
+func TestModelsListMarksRetired(t *testing.T) {
+	d := t.TempDir()
+	t.Setenv("HOME", d)
+	t.Setenv("USERPROFILE", d)
+	var out string
+	out = captureStdout(t, func() { newModelsListCmd().Run(nil, nil) })
+	var line string
+	for _, l := range strings.Split(out, "\n") {
+		if strings.HasPrefix(l, "onnx-medium ") {
+			line = l
+		}
+	}
+	if !strings.Contains(line, "retired") {
+		t.Errorf("not installed: %q", line)
+	}
+	_ = os.MkdirAll(config.ModelPath("whisper-medium-onnx"), 0o755)
+	_ = os.WriteFile(config.ModelPath("whisper-medium-onnx/encoder.onnx"), []byte("x"), 0o644)
+	out = captureStdout(t, func() { newModelsListCmd().Run(nil, nil) })
+	for _, l := range strings.Split(out, "\n") {
+		if strings.HasPrefix(l, "onnx-medium ") && strings.Contains(l, "retired") {
+			t.Errorf("installed copy marked retired: %q", l)
+		}
+	}
+}

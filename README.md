@@ -997,6 +997,10 @@ release) and it keeps working; nothing needs to be done. Only a `mismatch` means
 catalog knows: damaged, edited, or your own model under a catalog name. Then compare it with what you expect; if it is
 damaged, move it away and run `models download` again. Nothing ever removes a file for you.
 
+A download goes to a temporary file (`<name>.<random>.tmp`) next to the target and is renamed once its sha256 matches. An
+interrupted download leaves that temp file; the next successful download of the same model removes such files after a
+day (younger ones are kept, another process may still be writing them).
+
 Silero VAD is pinned to the `silero-vad` release `v6.3`. The catalog used to download `master`, so installs made
 earlier hold the v6.2, v6.0/6.1 or v5 file; all three are known and show as `older`. v6.3 keeps the v5 interface the
 code uses (512-sample chunks, 64 samples of context, state of 128).

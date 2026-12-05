@@ -8,8 +8,10 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 var hex64 = regexp.MustCompile(`^[0-9a-f]{64}$`)
@@ -323,21 +325,64 @@ func TestDownloadTruncatedBodyLeavesNothing(t *testing.T) {
 	}
 }
 
-func TestDownloadLeavesStaleTmpAlone(t *testing.T) {
+func TestDownloadCleansOnlyOldTempFiles(t *testing.T) {
 	tmpHome(t)
 	_ = os.MkdirAll(ModelsDir(), 0o755)
-	_ = os.WriteFile(ModelPath("s.bin.tmp"), []byte("stale"), 0o644)
+	old := time.Now().Add(-25 * time.Hour)
+	young := time.Now().Add(-1 * time.Hour)
+	files := map[string]time.Time{
+		"s.bin.tmp":       old, // older version's name
+		"s.bin.123.tmp":   old,
+		"s.bin.456.tmp":   young, // maybe another process is writing it
+		"other.bin.1.tmp": old,   // another model's temp file
+		"s.bin.partial":   old,   // not a temp file
+	}
+	for n, mt := range files {
+		_ = os.WriteFile(ModelPath(n), []byte("x"), 0o644)
+		_ = os.Chtimes(ModelPath(n), mt, mt)
+	}
 	srv := serveFiles(map[string][]byte{"/m": []byte("ok")})
 	defer srv.Close()
 	if err := DownloadModelWithProgress(WhisperModel{FileName: "s.bin", URL: srv.URL + "/m", SHA256: sum([]byte("ok"))}, nil); err != nil {
 		t.Fatal(err)
 	}
-	if b, _ := os.ReadFile(ModelPath("s.bin.tmp")); string(b) != "stale" {
-		t.Error("an old .tmp file was touched")
+	gone := map[string]bool{"s.bin.tmp": true, "s.bin.123.tmp": true}
+	for n := range files {
+		_, err := os.Stat(ModelPath(n))
+		if gone[n] != (err != nil) {
+			t.Errorf("%s: removed=%v, want %v", n, err != nil, gone[n])
+		}
 	}
-	ents, _ := os.ReadDir(ModelsDir())
-	if len(ents) != 2 {
-		t.Errorf("entries: %v", ents)
+	if !IsModelDownloaded("s.bin") {
+		t.Error("model missing")
+	}
+}
+
+func TestDownloadedFileIsWorldReadable(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no unix permission bits")
+	}
+	tmpHome(t)
+	srv := serveFiles(map[string][]byte{"/m": []byte("ok")})
+	defer srv.Close()
+	if err := DownloadModelWithProgress(WhisperModel{FileName: "p.bin", URL: srv.URL + "/m", SHA256: sum([]byte("ok"))}, nil); err != nil {
+		t.Fatal(err)
+	}
+	fi, _ := os.Stat(ModelPath("p.bin"))
+	if fi.Mode().Perm() != 0o644 {
+		t.Errorf("mode %v, want 0644", fi.Mode().Perm())
+	}
+}
+
+func TestRetiredPartialBundleNamesMissingFiles(t *testing.T) {
+	tmpHome(t)
+	m := FindModel("onnx-medium")
+	_ = os.MkdirAll(ModelPath(m.FileName), 0o755)
+	_ = os.WriteFile(ModelPath(m.FileName+"/encoder.onnx"), []byte("x"), 0o644)
+	err := DownloadModelWithProgress(*m, nil)
+	if err == nil || !strings.Contains(err.Error(), "decoder.onnx") || !strings.Contains(err.Error(), "tokenizer.json") ||
+		strings.Contains(err.Error(), "encoder.onnx") || strings.Contains(err.Error(), "keeps working") || !strings.Contains(err.Error(), "no longer available") {
+		t.Errorf("error: %v", err)
 	}
 }
 
@@ -373,7 +418,7 @@ func TestRetiredModels(t *testing.T) {
 		}
 		// Not installed: download is refused with the reason and creates nothing.
 		err := DownloadModelWithProgress(*m, nil)
-		if err == nil || !strings.Contains(err.Error(), "no longer available (HTTP 401)") || !strings.Contains(err.Error(), "installed copy keeps working") {
+		if err == nil || !strings.Contains(err.Error(), "no longer available (HTTP 401)") || !strings.Contains(err.Error(), "encoder.onnx") {
 			t.Errorf("%s: download error %v", id, err)
 		}
 		if _, e := os.Stat(ModelPath(m.FileName)); e == nil {

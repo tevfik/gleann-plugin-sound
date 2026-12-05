@@ -45,6 +45,8 @@ func newModelsListCmd() *cobra.Command {
 				if config.IsModelDownloaded(m.FileName) {
 					status = "✓ downloaded"
 					installedCount++
+				} else if m.Retired != "" {
+					status = "retired"
 				}
 				fmt.Printf("%-24s  %-10s  %-12s  %s\n", m.Name, m.Size, status, m.FileName)
 			}
