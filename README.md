@@ -283,8 +283,8 @@ make asr-helper                      # installs ~/.local/bin/gleann-asr-helper
 
 # 2. Models (Hugging Face: handy-computer/*-gguf)
 cd ~/.gleann/models
-curl -LO https://huggingface.co/handy-computer/nemotron-3.5-asr-streaming-0.6b-gguf/resolve/main/nemotron-3.5-asr-streaming-0.6b-Q8_0.gguf
-curl -LO https://huggingface.co/handy-computer/Qwen3-ASR-1.7B-gguf/resolve/main/Qwen3-ASR-1.7B-Q8_0.gguf
+curl -LO https://huggingface.co/handy-computer/nemotron-3.5-asr-streaming-0.6b-gguf/resolve/53ce288f69326b415aeef030cfcb02a08a8096dd/nemotron-3.5-asr-streaming-0.6b-Q8_0.gguf
+curl -LO https://huggingface.co/handy-computer/Qwen3-ASR-1.7B-gguf/resolve/0e0a596e3959c3f3f2ab7d443a5b6f0f4a4bba6f/Qwen3-ASR-1.7B-Q8_0.gguf
 
 # 3. Use them
 gleann-plugin-sound listen --backend tc --model ~/.gleann/models/nemotron-3.5-asr-streaming-0.6b-Q8_0.gguf \
@@ -971,6 +971,30 @@ Quantized models are **2-3× smaller** and **significantly faster** with minimal
 | `large-v3-turbo-q8_0` | 834 MB | -48% | Multilingual | Near-lossless |
 
 **Recommendation**: Use `small-q5_1` (181 MB) for everyday multilingual dictation, `large-v3-turbo-q5_0` (547 MB) for best accuracy at 1/3 the size of the full model.
+
+### Pinned and verified downloads
+
+Every model the catalog downloads (`models download`, the Setup screen, `POST /models`) comes from an immutable
+revision, not from `main`/`master`: Hugging Face files from a commit, Silero VAD from the `silero-vad` release `v6.3`.
+The sha256 of each file is compiled in; the download is hashed while it streams, and a file that does not match is
+discarded and reported (file, got, want) instead of being installed. A bundle (ONNX, Nemotron) fails as a whole if one
+file fails; the files that already verified stay.
+
+Files that are already in `~/.gleann/models` are never touched: they are not re-downloaded, deleted or rejected, and
+`GLEANN_SILERO_VAD`, model paths in `sound.json` and your own model files work as before.
+
+```bash
+gleann-plugin-sound models verify              # every catalog model with files on disk
+gleann-plugin-sound models verify base.en onnx-base silero-vad
+```
+
+`models verify` hashes the installed files and prints `ok`, `mismatch` (got and want), `missing` or `unpinned`, or
+`older` for a file that is an earlier pinned version. It is read-only (never deletes or downloads) and exits with 1 if a
+file mismatches. A mismatch means the file differs from the pinned one: damaged, edited, or fetched before the pin; if
+you did not put it there on purpose, delete it and run `models download` again.
+
+`silero_vad.onnx` v6.3 is the file `master` served when the pin was made; the v5 layout the code expects (512-sample
+chunks, 64 samples of context, state of 128) is unchanged in it.
 
 ## System Install
 

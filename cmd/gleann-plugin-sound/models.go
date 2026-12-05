@@ -2,8 +2,6 @@ package main
 
 import (
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -18,7 +16,7 @@ func newModelsCmd() *cobra.Command {
 
 Supported model families:
   Whisper GGML (whisper.cpp): tiny, base, small, medium, large-v3-turbo (+ quantized q5/q8)
-  Whisper ONNX (ONNX Runtime): onnx-tiny, onnx-base, onnx-small, onnx-medium
+  Whisper ONNX (ONNX Runtime): onnx-tiny, onnx-base, onnx-small (+ .en variants)
   Nemotron ASR (streaming causal INT4): nemotron-3.5-asr-int4
   Neural VAD (Silero): silero-vad`,
 	}
@@ -143,47 +141,63 @@ Examples:
 
 func newModelsVerifyCmd() *cobra.Command {
 	return &cobra.Command{
-		Use:   "verify",
-		Short: "Verify downloaded models on disk",
-		Run: func(cmd *cobra.Command, args []string) {
-			models := config.AllAvailableModels()
-			modelsDir := config.ModelsDir()
+		Use:   "verify [model...]",
+		Short: "Check installed models against their pinned sha256 (read-only)",
+		Long: `Hash installed catalog files and compare them with the sha256 pinned in the
+catalog. Per file the result is ok, mismatch (got and want), missing or
+unpinned; "older" means the file is a version the catalog pinned before.
 
-			fmt.Printf("Verifying models in %s:\n\n", modelsDir)
-			verified := 0
+It never deletes, repairs or downloads anything. Without arguments every
+catalog model that has at least one file on disk is checked; with model
+names those models are checked and missing files are listed. The exit
+status is 1 if any file mismatches.`,
+		Args: cobra.ArbitraryArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			var models []config.WhisperModel
+			explicit := len(args) > 0
+			if explicit {
+				for _, name := range args {
+					m := config.FindModel(name)
+					if m == nil {
+						return fmt.Errorf("unknown model %q (run 'gleann-plugin-sound models list' to see all available)", name)
+					}
+					models = append(models, *m)
+				}
+			} else {
+				models = config.AllAvailableModels()
+			}
+
+			fmt.Printf("Verifying models in %s:\n\n", config.ModelsDir())
+			counts := map[string]int{}
+			notInstalled := 0
 			for _, m := range models {
-				path := config.ModelPath(m.FileName)
-				info, err := os.Stat(path)
-				if err != nil {
+				checks := config.VerifyModel(m)
+				present := false
+				for _, c := range checks {
+					if c.Status != config.VerifyMissing {
+						present = true
+					}
+				}
+				if !present && !explicit {
+					notInstalled++
 					continue
 				}
-
-				if info.IsDir() {
-					// Check bundle
-					filesFound := 0
-					for _, bf := range m.BundleFiles {
-						if _, err := os.Stat(filepath.Join(path, bf.Name)); err == nil {
-							filesFound++
-						}
-					}
-					if filesFound == len(m.BundleFiles) {
-						fmt.Printf("  ✓ [bundle] %-20s  all %d files intact\n", m.Name, filesFound)
-						verified++
-					} else {
-						fmt.Printf("  ⚠️ [bundle] %-20s  incomplete (%d/%d files present)\n", m.Name, filesFound, len(m.BundleFiles))
-					}
-				} else {
-					sizeMB := float64(info.Size()) / (1024 * 1024)
-					fmt.Printf("  ✓ %-20s  %.1f MB  (%s)\n", m.Name, sizeMB, m.FileName)
-					verified++
+				fmt.Printf("%s\n", m.Name)
+				for _, c := range checks {
+					counts[c.Status]++
+					fmt.Printf("  %s\n", c)
 				}
 			}
-
-			if verified == 0 {
-				fmt.Println("No models downloaded yet. Run `gleann-plugin-sound models download --default` to fetch recommended models.")
-			} else {
-				fmt.Printf("\n✓ %d model(s) verified.\n", verified)
+			fmt.Printf("\n%d ok, %d mismatch, %d older, %d missing, %d unpinned", counts[config.VerifyOK],
+				counts[config.VerifyMismatch], counts[config.VerifyOlder], counts[config.VerifyMissing], counts[config.VerifyUnpinned])
+			if notInstalled > 0 {
+				fmt.Printf("; %d catalog models not installed", notInstalled)
 			}
+			fmt.Println()
+			if counts[config.VerifyMismatch] > 0 {
+				return fmt.Errorf("%d file(s) do not match their pinned sha256", counts[config.VerifyMismatch])
+			}
+			return nil
 		},
 	}
 }

@@ -1,6 +1,8 @@
 package config
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"io"
 	"net/http"
@@ -100,7 +102,7 @@ func DownloadModelWithProgress(model WhisperModel, cb func(DownloadProgress)) er
 				})
 			}
 
-			err := HTTPDownloadWithProgress(bf.URL, dest, func(read, total int64, speed float64) {
+			err := HTTPDownloadVerified(bf.URL, dest, bf.SHA256, func(read, total int64, speed float64) {
 				if cb != nil {
 					pct := 0.0
 					if total > 0 {
@@ -150,7 +152,7 @@ func DownloadModelWithProgress(model WhisperModel, cb func(DownloadProgress)) er
 		})
 	}
 
-	return HTTPDownloadWithProgress(model.URL, dest, func(read, total int64, speed float64) {
+	return HTTPDownloadVerified(model.URL, dest, model.SHA256, func(read, total int64, speed float64) {
 		if cb != nil {
 			pct := 0.0
 			if total > 0 {
@@ -176,7 +178,17 @@ func HTTPDownload(url, dest string) error {
 }
 
 // HTTPDownloadWithProgress fetches a URL with progress reporting and writes atomically to dest.
+// It does not check the content; catalog downloads use HTTPDownloadVerified.
 func HTTPDownloadWithProgress(url, dest string, progress func(read, total int64, speed float64)) error {
+	return HTTPDownloadVerified(url, dest, "", progress)
+}
+
+// HTTPDownloadVerified is HTTPDownloadWithProgress plus a sha256 check: the
+// body is hashed while it streams into dest+".tmp", and unless the digest
+// equals wantSHA256 (hex, case-insensitive) the .tmp is removed, dest is not
+// created and the error names the file, got and want. An empty wantSHA256
+// downloads without a check.
+func HTTPDownloadVerified(url, dest, wantSHA256 string, progress func(read, total int64, speed float64)) error {
 	client := &http.Client{
 		Timeout: 0, // No global timeout for large model downloads
 	}
@@ -196,6 +208,7 @@ func HTTPDownloadWithProgress(url, dest string, progress func(read, total int64,
 		return err
 	}
 
+	h := sha256.New()
 	total := resp.ContentLength
 	var read int64
 	buf := make([]byte, 64*1024) // 64 KB chunks
@@ -210,6 +223,7 @@ func HTTPDownloadWithProgress(url, dest string, progress func(read, total int64,
 				os.Remove(tmpFile)
 				return wErr
 			}
+			h.Write(buf[:n])
 			read += int64(n)
 
 			now := time.Now()
@@ -236,6 +250,13 @@ func HTTPDownloadWithProgress(url, dest string, progress func(read, total int64,
 	if err := f.Close(); err != nil {
 		os.Remove(tmpFile)
 		return err
+	}
+
+	if wantSHA256 != "" {
+		if got := hex.EncodeToString(h.Sum(nil)); !strings.EqualFold(got, wantSHA256) {
+			os.Remove(tmpFile)
+			return fmt.Errorf("sha256 mismatch for %s: got %s, want %s", filepath.Base(dest), got, strings.ToLower(wantSHA256))
+		}
 	}
 
 	return os.Rename(tmpFile, dest)

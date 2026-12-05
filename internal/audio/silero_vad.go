@@ -70,7 +70,7 @@ const (
 // NewSileroVAD loads the Silero VAD ONNX model and returns a ready-to-use VAD.
 //
 // modelPath should point to the silero_vad.onnx file.
-// Download from: https://github.com/snakers4/silero-vad/raw/master/src/silero_vad/data/silero_vad.onnx
+// Download from: https://github.com/snakers4/silero-vad/raw/v6.3/src/silero_vad/data/silero_vad.onnx
 func NewSileroVAD(modelPath string) (*SileroVAD, error) {
 	if err := ortrt.Ensure(); err != nil {
 		return nil, fmt.Errorf("silero vad: %w", err)

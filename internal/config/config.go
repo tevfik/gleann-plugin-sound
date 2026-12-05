@@ -120,6 +120,9 @@ type WhisperModel struct {
 	Size         string // e.g. "75 MB"
 	Multilingual bool
 	URL          string // single-file download URL (empty for bundles)
+	// SHA256 is the hex sha256 of the single file at URL. A download that does
+	// not hash to it is discarded. Empty means unpinned (no check).
+	SHA256 string
 
 	// BundleFiles lists files to download into a subdirectory.
 	// Each entry maps a relative filename to its download URL.
@@ -129,8 +132,9 @@ type WhisperModel struct {
 
 // BundleFile describes a single file within a multi-file model bundle.
 type BundleFile struct {
-	Name string // relative filename, e.g. "encoder.onnx"
-	URL  string // download URL
+	Name   string // relative filename, e.g. "encoder.onnx"
+	URL    string // download URL
+	SHA256 string // hex sha256 of the file; empty means unpinned (no check)
 }
 
 // IsBundle returns true if this model requires multi-file download.
@@ -142,8 +146,8 @@ func (m WhisperModel) IsBundle() bool {
 // Includes both full-precision (f16) and quantized (q5, q8) variants.
 // Quantized models are significantly smaller and faster with minimal quality loss.
 func AvailableModels() []WhisperModel {
-	base := "https://huggingface.co/ggerganov/whisper.cpp/resolve/main"
-	return []WhisperModel{
+	base := "https://huggingface.co/ggerganov/whisper.cpp/resolve/" + whisperCppRev
+	ms := []WhisperModel{
 		// ── Full-precision models ──────────────────────────────
 		{Name: "tiny", DisplayName: "Tiny — 75 MB, fastest", FileName: "ggml-tiny.bin", Size: "75 MB", Multilingual: true, URL: base + "/ggml-tiny.bin"},
 		{Name: "tiny.en", DisplayName: "Tiny English — 75 MB, fastest (EN only)", FileName: "ggml-tiny.en.bin", Size: "75 MB", Multilingual: false, URL: base + "/ggml-tiny.en.bin"},
@@ -167,6 +171,10 @@ func AvailableModels() []WhisperModel {
 		{Name: "large-v3-turbo-q5_0", DisplayName: "Large V3 Turbo Q5 — 547 MB, best quantized ★★★", FileName: "ggml-large-v3-turbo-q5_0.bin", Size: "547 MB", Multilingual: true, URL: base + "/ggml-large-v3-turbo-q5_0.bin"},
 		{Name: "large-v3-turbo-q8_0", DisplayName: "Large V3 Turbo Q8 — 834 MB, near-lossless", FileName: "ggml-large-v3-turbo-q8_0.bin", Size: "834 MB", Multilingual: true, URL: base + "/ggml-large-v3-turbo-q8_0.bin"},
 	}
+	for i := range ms {
+		ms[i].SHA256 = ggmlSHA256[ms[i].FileName]
+	}
+	return ms
 }
 
 // AvailableONNXModels returns ONNX Runtime whisper models available for download.
@@ -185,7 +193,8 @@ func AvailableModels() []WhisperModel {
 // encoder_hidden_states → logits.
 func AvailableONNXModels() []WhisperModel {
 	makeBundle := func(slug, name, display, size string, multi bool) WhisperModel {
-		repo := fmt.Sprintf("https://huggingface.co/onnx-community/whisper-%s/resolve/main", slug)
+		pin := onnxPins[slug]
+		repo := fmt.Sprintf("https://huggingface.co/onnx-community/whisper-%s/resolve/%s", slug, pin.rev)
 		return WhisperModel{
 			Name:         name,
 			DisplayName:  display,
@@ -193,9 +202,9 @@ func AvailableONNXModels() []WhisperModel {
 			Size:         size,
 			Multilingual: multi,
 			BundleFiles: []BundleFile{
-				{Name: "encoder.onnx", URL: repo + "/onnx/encoder_model.onnx"},
-				{Name: "decoder.onnx", URL: repo + "/onnx/decoder_model.onnx"},
-				{Name: "tokenizer.json", URL: repo + "/tokenizer.json"},
+				{Name: "encoder.onnx", URL: repo + "/onnx/encoder_model.onnx", SHA256: pin.encoder},
+				{Name: "decoder.onnx", URL: repo + "/onnx/decoder_model.onnx", SHA256: pin.decoder},
+				{Name: "tokenizer.json", URL: repo + "/tokenizer.json", SHA256: pin.tokenizer},
 			},
 		}
 	}
@@ -207,14 +216,15 @@ func AvailableONNXModels() []WhisperModel {
 		makeBundle("base", "onnx-base", "[ONNX] Base — ~290 MB", "290 MB", true),
 		makeBundle("small.en", "onnx-small.en", "[ONNX] Small English — ~950 MB", "950 MB", false),
 		makeBundle("small", "onnx-small", "[ONNX] Small — ~950 MB", "950 MB", true),
-		makeBundle("medium.en", "onnx-medium.en", "[ONNX] Medium English — ~3 GB", "3 GB", false),
-		makeBundle("medium", "onnx-medium", "[ONNX] Medium — ~3 GB", "3 GB", true),
 	}
 }
 
 // AvailableNemotronModels returns the Nemotron ASR models available for download.
 func AvailableNemotronModels() []WhisperModel {
-	repo := "https://huggingface.co/onnx-community/nemotron-3.5-asr-streaming-0.6b-onnx-int4/resolve/main"
+	repo := "https://huggingface.co/onnx-community/nemotron-3.5-asr-streaming-0.6b-onnx-int4/resolve/" + nemotronONNXRev
+	bf := func(name string) BundleFile {
+		return BundleFile{Name: name, URL: repo + "/" + name, SHA256: nemotronONNXSHA256[name]}
+	}
 	return []WhisperModel{
 		{
 			Name:         "nemotron-3.5-asr-int4",
@@ -223,14 +233,14 @@ func AvailableNemotronModels() []WhisperModel {
 			Size:         "450 MB",
 			Multilingual: true,
 			BundleFiles: []BundleFile{
-				{Name: "encoder.onnx", URL: repo + "/encoder.onnx"},
-				{Name: "encoder.onnx.data", URL: repo + "/encoder.onnx.data"},
-				{Name: "decoder.onnx", URL: repo + "/decoder.onnx"},
-				{Name: "decoder.onnx.data", URL: repo + "/decoder.onnx.data"},
-				{Name: "joint.onnx", URL: repo + "/joint.onnx"},
-				{Name: "joint.onnx.data", URL: repo + "/joint.onnx.data"},
-				{Name: "vocab.txt", URL: repo + "/vocab.txt"},
-				{Name: "tokenizer.json", URL: repo + "/tokenizer.json"},
+				bf("encoder.onnx"),
+				bf("encoder.onnx.data"),
+				bf("decoder.onnx"),
+				bf("decoder.onnx.data"),
+				bf("joint.onnx"),
+				bf("joint.onnx.data"),
+				bf("vocab.txt"),
+				bf("tokenizer.json"),
 			},
 		},
 		{
@@ -239,7 +249,8 @@ func AvailableNemotronModels() []WhisperModel {
 			FileName:     "nemotron-3.5-asr-streaming-0.6b-Q8_0.gguf",
 			Size:         "716 MB",
 			Multilingual: true,
-			URL:          "https://huggingface.co/handy-computer/nemotron-3.5-asr-streaming-0.6b-gguf/resolve/main/nemotron-3.5-asr-streaming-0.6b-Q8_0.gguf",
+			URL:          "https://huggingface.co/handy-computer/nemotron-3.5-asr-streaming-0.6b-gguf/resolve/" + nemotronGGUFRev + "/nemotron-3.5-asr-streaming-0.6b-Q8_0.gguf",
+			SHA256:       nemotronGGUFSHA256,
 		},
 	}
 }
@@ -257,7 +268,8 @@ func AvailableRefineModels() []WhisperModel {
 			FileName:     "Qwen3-ASR-1.7B-Q8_0.gguf",
 			Size:         "2.2 GB",
 			Multilingual: true,
-			URL:          "https://huggingface.co/handy-computer/Qwen3-ASR-1.7B-gguf/resolve/main/Qwen3-ASR-1.7B-Q8_0.gguf",
+			URL:          "https://huggingface.co/handy-computer/Qwen3-ASR-1.7B-gguf/resolve/" + qwen3ASRRev + "/Qwen3-ASR-1.7B-Q8_0.gguf",
+			SHA256:       qwen3ASRQ8SHA256,
 		},
 	}
 }
@@ -443,7 +455,8 @@ func SileroVADModel() WhisperModel {
 		DisplayName: "Silero VAD — 2 MB (neural speech detection)",
 		FileName:    "silero_vad.onnx",
 		Size:        "2 MB",
-		URL:         "https://github.com/snakers4/silero-vad/raw/master/src/silero_vad/data/silero_vad.onnx",
+		URL:         "https://github.com/snakers4/silero-vad/raw/" + sileroTag + "/src/silero_vad/data/silero_vad.onnx",
+		SHA256:      sileroVADSHA256,
 	}
 }
 

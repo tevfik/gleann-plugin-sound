@@ -2,6 +2,27 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Model downloads are pinned and verified. Every catalog URL names an immutable revision (a Hugging Face commit, the
+  `silero-vad` release `v6.3`) instead of `main`/`master`, and every file has a compiled-in sha256 that is checked while
+  the download streams. A file that does not match is discarded and the error names the file, the sha256 it got and
+  the one it wanted; a bundle stops at the failing file (files that verified earlier stay). The pins are the revisions
+  `main` served on 2026-12-05, so the bytes are the ones earlier downloads got.
+- Files already in `~/.gleann/models` are not touched: nothing is deleted, re-downloaded or rejected, catalog ids,
+  file names, directory layout and `GLEANN_SILERO_VAD` are unchanged.
+- `models verify [model...]` now hashes installed files against the pins and reports `ok`, `mismatch` (got, want),
+  `missing`, `unpinned` or `older` per file; it exits 1 on a mismatch and never deletes or downloads anything. It
+  used to check only that files exist.
+- Silero VAD is pinned to `v6.3`, the file `master` served at pin time (sha256 `f6f4407b...`). It keeps the v5
+  interface the code uses; the speech/silence test passes with it and with `v5.1.2`. `make silero-model` uses the same
+  pin and checks the hash.
+
+### Removed
+
+- The catalog entries `onnx-medium` and `onnx-medium.en`: their repositories (`onnx-community/whisper-medium`,
+  `whisper-medium.en`) answer HTTP 401, so neither could be downloaded and no file can be pinned.
+
 ## [v1.3.3] — 2026-12-04
 
 ### Fixed

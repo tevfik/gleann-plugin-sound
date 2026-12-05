@@ -132,13 +132,16 @@ onnx-model:
 # ─── Download Silero VAD ONNX model ──────────────────────────────────
 # Downloads the Silero VAD model (~2 MB) for neural speech detection.
 # Used by the streaming pipeline to replace energy-based VAD.
-SILERO_VAD_URL := https://github.com/snakers4/silero-vad/raw/master/src/silero_vad/data/silero_vad.onnx
+SILERO_VAD_URL := https://github.com/snakers4/silero-vad/raw/v6.3/src/silero_vad/data/silero_vad.onnx
+SILERO_VAD_SHA256 := f6f4407b41e05e277e7f5cfd9b9ae957b1dfe763c6076a934734c0b448e09b31
 SILERO_VAD_PATH := models/silero_vad.onnx
 silero-model:
 	@mkdir -p models
 	@if [ ! -f "$(SILERO_VAD_PATH)" ]; then \
 		echo "==> Downloading Silero VAD model..."; \
-		curl -L --progress-bar "$(SILERO_VAD_URL)" -o "$(SILERO_VAD_PATH)"; \
+		curl -L --progress-bar "$(SILERO_VAD_URL)" -o "$(SILERO_VAD_PATH).tmp"; \
+		echo "$(SILERO_VAD_SHA256)  $(SILERO_VAD_PATH).tmp" | sha256sum -c - || { rm -f "$(SILERO_VAD_PATH).tmp"; exit 1; }; \
+		mv "$(SILERO_VAD_PATH).tmp" "$(SILERO_VAD_PATH)"; \
 		echo "==> Silero VAD model saved to $(SILERO_VAD_PATH)"; \
 	else \
 		echo "    $(SILERO_VAD_PATH) already exists, skipping."; \
