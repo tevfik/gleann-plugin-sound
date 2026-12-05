@@ -22,8 +22,19 @@ const (
 // previousSHA256 lists the hashes a file had in earlier catalog pins, keyed by
 // the path below the models directory ("name.bin" or "bundle-dir/file"). When
 // a pin is updated, the old hash is added here, so installs that still hold
-// the old file are reported as "older", not as damaged. Empty so far.
-var previousSHA256 = map[string][]string{}
+// the old file are reported as "older", not as damaged.
+//
+// silero_vad.onnx: before the pin the catalog downloaded raw/master, which
+// served the file of the silero-vad release current at the time. These are the
+// files of the tags that carry the model at src/silero_vad/data (hashed from
+// the tags): v6.2 to v6.2.3, v6.0 and v6.1, v5.0.1b3 to v5.1.2.
+var previousSHA256 = map[string][]string{
+	"silero_vad.onnx": {
+		"1a153a22f4509e292a94e67d6f9b85e8deb25b4988682b7e174c65279d8788e3", // v6.2 - v6.2.3
+		"597d30b3ec076608d059477bb14cfeffdf951bf5cae370d38f65d33bbfe82004", // v6.0, v6.1
+		"2623a2953f6ff3d2c1e61740c6cdb7168133479b267dfef114a4a3cc5bdd788f", // v5.0.1b3 - v5.1.2
+	},
+}
 
 // FileCheck is the result of verifying one installed file.
 type FileCheck struct {

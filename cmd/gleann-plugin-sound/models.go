@@ -77,7 +77,11 @@ Examples:
 			var targets []config.WhisperModel
 
 			if flagAll {
-				targets = config.AllAvailableModels()
+				for _, m := range config.AllAvailableModels() {
+					if m.Retired == "" {
+						targets = append(targets, m)
+					}
+				}
 			} else if flagDefault || (len(args) == 0 && !flagVAD) {
 				// Default profile: base.en (or base) + Silero VAD
 				if m := config.FindModel("base.en"); m != nil {

@@ -35,6 +35,9 @@ func TestCatalogIsPinned(t *testing.T) {
 	}
 	n := 0
 	for _, m := range AllAvailableModels() {
+		if m.Retired != "" {
+			continue // explicit: retired entries have no upstream to pin
+		}
 		n++
 		if m.IsBundle() {
 			for _, bf := range m.BundleFiles {
@@ -44,26 +47,51 @@ func TestCatalogIsPinned(t *testing.T) {
 			check(m.Name, m.URL, m.SHA256)
 		}
 	}
-	if n < 29 {
+	if n < 27 {
 		t.Errorf("only %d catalog models", n)
 	}
 }
 
+// Every id of the catalog of v1.3.3 (3638f25) with its FileName.
 func TestCatalogIDsAndFileNamesStable(t *testing.T) {
-	for _, id := range []string{"silero-vad", "base.en", "small-q5_1", "large-v3-turbo-q8_0", "onnx-tiny", "onnx-small.en",
-		"nemotron-3.5-asr-int4", "nemotron-3.5-asr-q8-gguf", RecommendedRefineModel} {
-		if FindModel(id) == nil {
+	want := map[string]string{
+		"silero-vad":               "silero_vad.onnx",
+		"nemotron-3.5-asr-int4":    "nemotron-3.5-asr-int4-onnx",
+		"nemotron-3.5-asr-q8-gguf": "nemotron-3.5-asr-streaming-0.6b-Q8_0.gguf",
+		RecommendedRefineModel:     "Qwen3-ASR-1.7B-Q8_0.gguf",
+	}
+	for _, id := range []string{"tiny", "tiny.en", "base", "base.en", "small", "small.en", "medium", "medium.en", "large-v3-turbo",
+		"tiny-q5_1", "tiny.en-q5_1", "base-q5_1", "base.en-q5_1", "small-q5_1", "small.en-q5_1",
+		"medium-q5_0", "medium.en-q5_0", "large-v3-turbo-q5_0", "large-v3-turbo-q8_0"} {
+		want[id] = "ggml-" + id + ".bin"
+	}
+	for _, slug := range []string{"tiny.en", "tiny", "base.en", "base", "small.en", "small", "medium.en", "medium"} {
+		want["onnx-"+slug] = "whisper-" + slug + "-onnx"
+	}
+	got := map[string]WhisperModel{}
+	for _, m := range AllAvailableModels() {
+		got[m.Name] = m
+	}
+	if len(got) != len(want) {
+		t.Errorf("catalog has %d models, v1.3.3 had %d", len(got), len(want))
+	}
+	for id, file := range want {
+		m, ok := got[id]
+		if !ok {
 			t.Errorf("catalog id %q is gone", id)
+			continue
+		}
+		if m.FileName != file {
+			t.Errorf("%s: FileName %q, want %q", id, m.FileName, file)
+		}
+		if strings.HasPrefix(id, "onnx-") || id == "nemotron-3.5-asr-int4" {
+			if m.BundleFiles[0].Name != "encoder.onnx" {
+				t.Errorf("%s: bundle layout changed", id)
+			}
 		}
 	}
-	if m := FindModel("base.en"); m.FileName != "ggml-base.en.bin" {
-		t.Errorf("FileName %q", m.FileName)
-	}
-	if m := FindModel("onnx-base"); m.FileName != "whisper-base-onnx" || len(m.BundleFiles) != 3 || m.BundleFiles[0].Name != "encoder.onnx" {
+	if m := got["onnx-base"]; len(m.BundleFiles) != 3 || m.BundleFiles[1].Name != "decoder.onnx" || m.BundleFiles[2].Name != "tokenizer.json" {
 		t.Errorf("onnx-base layout changed: %+v", m)
-	}
-	if m := SileroVADModel(); m.FileName != "silero_vad.onnx" {
-		t.Errorf("silero file %q", m.FileName)
 	}
 }
 
@@ -247,4 +275,155 @@ func TestVerifyOlderPin(t *testing.T) {
 	if c.Status != VerifyOlder || !strings.Contains(c.String(), "older pinned version") {
 		t.Errorf("%+v", c)
 	}
+}
+
+func TestDownloadLargeBodyHashesEverything(t *testing.T) {
+	tmpHome(t)
+	big := make([]byte, 300*1024+17) // several 64 KB chunks
+	for i := range big {
+		big[i] = byte(i * 7)
+	}
+	srv := serveFiles(map[string][]byte{"/m.bin": big})
+	defer srv.Close()
+	// Uppercase pin hex is accepted.
+	m := WhisperModel{FileName: "big.bin", URL: srv.URL + "/m.bin", SHA256: strings.ToUpper(sum(big))}
+	if err := DownloadModelWithProgress(m, nil); err != nil {
+		t.Fatal(err)
+	}
+	// A difference only in the last chunk is caught.
+	tail := append([]byte(nil), big...)
+	tail[len(tail)-1] ^= 1
+	srv2 := serveFiles(map[string][]byte{"/m.bin": tail})
+	defer srv2.Close()
+	m = WhisperModel{FileName: "big2.bin", URL: srv2.URL + "/m.bin", SHA256: sum(big)}
+	if err := DownloadModelWithProgress(m, nil); err == nil {
+		t.Fatal("difference in the last chunk accepted")
+	}
+	if IsModelDownloaded("big2.bin") {
+		t.Error("big2.bin installed")
+	}
+}
+
+func TestDownloadTruncatedBodyLeavesNothing(t *testing.T) {
+	tmpHome(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Length", "100000")
+		_, _ = w.Write(make([]byte, 70000))
+	}))
+	defer srv.Close()
+	for _, pin := range []string{"", sum(make([]byte, 100000))} {
+		err := DownloadModelWithProgress(WhisperModel{FileName: "t.bin", URL: srv.URL, SHA256: pin}, nil)
+		if err == nil {
+			t.Fatalf("truncated body accepted (pin %q)", pin)
+		}
+	}
+	ents, _ := os.ReadDir(ModelsDir())
+	if len(ents) != 0 {
+		t.Errorf("left behind: %v", ents)
+	}
+}
+
+func TestDownloadLeavesStaleTmpAlone(t *testing.T) {
+	tmpHome(t)
+	_ = os.MkdirAll(ModelsDir(), 0o755)
+	_ = os.WriteFile(ModelPath("s.bin.tmp"), []byte("stale"), 0o644)
+	srv := serveFiles(map[string][]byte{"/m": []byte("ok")})
+	defer srv.Close()
+	if err := DownloadModelWithProgress(WhisperModel{FileName: "s.bin", URL: srv.URL + "/m", SHA256: sum([]byte("ok"))}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(ModelPath("s.bin.tmp")); string(b) != "stale" {
+		t.Error("an old .tmp file was touched")
+	}
+	ents, _ := os.ReadDir(ModelsDir())
+	if len(ents) != 2 {
+		t.Errorf("entries: %v", ents)
+	}
+}
+
+// The files raw/master served before the pin are "older", not damaged.
+func TestSileroHistoricalFilesAreOlder(t *testing.T) {
+	pin := SileroVADModel().SHA256
+	for _, h := range []string{
+		"1a153a22f4509e292a94e67d6f9b85e8deb25b4988682b7e174c65279d8788e3",
+		"597d30b3ec076608d059477bb14cfeffdf951bf5cae370d38f65d33bbfe82004",
+		"2623a2953f6ff3d2c1e61740c6cdb7168133479b267dfef114a4a3cc5bdd788f",
+		strings.ToUpper("2623a2953f6ff3d2c1e61740c6cdb7168133479b267dfef114a4a3cc5bdd788f"),
+	} {
+		if st := classify("silero_vad.onnx", h, pin); st != VerifyOlder {
+			t.Errorf("%s: %s, want older", h, st)
+		}
+	}
+	if st := classify("silero_vad.onnx", sum([]byte("other")), pin); st != VerifyMismatch {
+		t.Errorf("unknown file: %s", st)
+	}
+}
+
+func TestRetiredModels(t *testing.T) {
+	tmpHome(t)
+	for _, id := range []string{"onnx-medium", "onnx-medium.en"} {
+		m := FindModel(id)
+		if m == nil || m.Retired == "" || !m.IsBundle() {
+			t.Fatalf("%s: %+v", id, m)
+		}
+		for _, bf := range m.BundleFiles {
+			if bf.URL != "" || bf.SHA256 != "" {
+				t.Errorf("%s/%s should have neither URL nor pin", id, bf.Name)
+			}
+		}
+		// Not installed: download is refused with the reason and creates nothing.
+		err := DownloadModelWithProgress(*m, nil)
+		if err == nil || !strings.Contains(err.Error(), "no longer available (HTTP 401)") || !strings.Contains(err.Error(), "installed copy keeps working") {
+			t.Errorf("%s: download error %v", id, err)
+		}
+		if _, e := os.Stat(ModelPath(m.FileName)); e == nil {
+			t.Errorf("%s: refused download created the bundle directory", id)
+		}
+		// Catalog: blocked while missing.
+		var got *settingsModel
+		for _, sm := range Catalog().List() {
+			if sm.ID == id {
+				sm := sm
+				got = &settingsModel{sm.Installed, sm.Blocked}
+			}
+		}
+		if got == nil || got.installed || got.blocked == "" {
+			t.Errorf("%s catalog before install: %+v", id, got)
+		}
+		// Installed copy: listed as installed, not blocked, "download" is a skip, verify says unpinned.
+		dir := ModelPath(m.FileName)
+		_ = os.MkdirAll(dir, 0o755)
+		for _, bf := range m.BundleFiles {
+			_ = os.WriteFile(filepath.Join(dir, bf.Name), []byte("x"), 0o644)
+		}
+		got = nil
+		for _, sm := range Catalog().List() {
+			if sm.ID == id {
+				sm := sm
+				got = &settingsModel{sm.Installed, sm.Blocked}
+			}
+		}
+		if got == nil || !got.installed || got.blocked != "" {
+			t.Errorf("%s catalog after install: %+v", id, got)
+		}
+		if err := DownloadModelWithProgress(*m, nil); err != nil {
+			t.Errorf("%s: installed copy: %v", id, err)
+		}
+		if err := RegisterModel(*m); err != nil {
+			t.Error(err)
+		}
+		for _, c := range VerifyModel(*m) {
+			if c.Status != VerifyUnpinned {
+				t.Errorf("%s/%s: %s", id, c.File, c.Status)
+			}
+		}
+	}
+	if c := Load(); c == nil || len(c.Models) != 2 || BackendForModel(c.Models[0]) != "onnx" {
+		t.Errorf("registered: %+v", c)
+	}
+}
+
+type settingsModel struct {
+	installed bool
+	blocked   string
 }

@@ -68,6 +68,10 @@ func DownloadModelWithProgress(model WhisperModel, cb func(DownloadProgress)) er
 		return fmt.Errorf("create models dir: %w", err)
 	}
 
+	if model.Retired != "" && !retiredInstalled(model) {
+		return fmt.Errorf("%s: %s", model.Name, model.Retired)
+	}
+
 	if model.IsBundle() {
 		bundleDir := ModelPath(model.FileName)
 		if err := os.MkdirAll(bundleDir, 0o755); err != nil {
@@ -202,11 +206,15 @@ func HTTPDownloadVerified(url, dest, wantSHA256 string, progress func(read, tota
 		return fmt.Errorf("HTTP %d for %s", resp.StatusCode, url)
 	}
 
-	tmpFile := dest + ".tmp"
-	f, err := os.Create(tmpFile)
+	// A temp file of its own in the destination directory: two downloads of
+	// the same model (CLI and server) must not write into one file, and the
+	// final rename stays atomic. Stale "<dest>.tmp" files of older versions
+	// are left alone.
+	f, err := os.CreateTemp(filepath.Dir(dest), filepath.Base(dest)+".*.tmp")
 	if err != nil {
 		return err
 	}
+	tmpFile := f.Name()
 
 	h := sha256.New()
 	total := resp.ContentLength
@@ -259,5 +267,24 @@ func HTTPDownloadVerified(url, dest, wantSHA256 string, progress func(read, tota
 		}
 	}
 
-	return os.Rename(tmpFile, dest)
+	if err := os.Rename(tmpFile, dest); err != nil {
+		os.Remove(tmpFile)
+		return err
+	}
+	return nil
+}
+
+// retiredInstalled reports whether every file of a retired model is on disk
+// (then a download request is a no-op instead of an error).
+func retiredInstalled(m WhisperModel) bool {
+	if !m.IsBundle() {
+		_, err := os.Stat(ModelPath(m.FileName))
+		return err == nil
+	}
+	for _, bf := range m.BundleFiles {
+		if _, err := os.Stat(filepath.Join(ModelPath(m.FileName), bf.Name)); err != nil {
+			return false
+		}
+	}
+	return true
 }

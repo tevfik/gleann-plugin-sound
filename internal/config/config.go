@@ -120,6 +120,11 @@ type WhisperModel struct {
 	Size         string // e.g. "75 MB"
 	Multilingual bool
 	URL          string // single-file download URL (empty for bundles)
+	// Retired, when not empty, says why the model can no longer be downloaded
+	// (its upstream repository is gone). A retired model stays in the catalog
+	// with its id, FileName and layout, so an installed copy keeps being
+	// listed and usable; only the download is refused.
+	Retired string `json:"-"`
 	// SHA256 is the hex sha256 of the single file at URL. A download that does
 	// not hash to it is discarded. Empty means unpinned (no check).
 	SHA256 string
@@ -209,6 +214,23 @@ func AvailableONNXModels() []WhisperModel {
 		}
 	}
 
+	// retiredBundle keeps the entry of a model whose upstream repository
+	// (onnx-community/whisper-<slug>) answers HTTP 401 today: nothing can be
+	// downloaded or pinned, but an installed copy keeps its catalog entry.
+	retiredBundle := func(slug, name, display, size string, multi bool) WhisperModel {
+		return WhisperModel{
+			Name:         name,
+			DisplayName:  display,
+			FileName:     "whisper-" + slug + "-onnx",
+			Size:         size,
+			Multilingual: multi,
+			Retired:      "upstream repository is no longer available (HTTP 401); an installed copy keeps working",
+			BundleFiles: []BundleFile{
+				{Name: "encoder.onnx"}, {Name: "decoder.onnx"}, {Name: "tokenizer.json"},
+			},
+		}
+	}
+
 	return []WhisperModel{
 		makeBundle("tiny.en", "onnx-tiny.en", "[ONNX] Tiny English — ~150 MB", "150 MB", false),
 		makeBundle("tiny", "onnx-tiny", "[ONNX] Tiny — ~150 MB", "150 MB", true),
@@ -216,6 +238,8 @@ func AvailableONNXModels() []WhisperModel {
 		makeBundle("base", "onnx-base", "[ONNX] Base — ~290 MB", "290 MB", true),
 		makeBundle("small.en", "onnx-small.en", "[ONNX] Small English — ~950 MB", "950 MB", false),
 		makeBundle("small", "onnx-small", "[ONNX] Small — ~950 MB", "950 MB", true),
+		retiredBundle("medium.en", "onnx-medium.en", "[ONNX] Medium English — ~3 GB", "3 GB", false),
+		retiredBundle("medium", "onnx-medium", "[ONNX] Medium — ~3 GB", "3 GB", true),
 	}
 }
 

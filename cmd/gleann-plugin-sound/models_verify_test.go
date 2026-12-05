@@ -1,6 +1,7 @@
 package main
 
 import (
+	"io"
 	"os"
 	"strings"
 	"testing"
@@ -37,5 +38,72 @@ func TestModelsVerifyExitsNonZeroOnMismatchAndChangesNothing(t *testing.T) {
 	cmd.SetArgs([]string{"nope"})
 	if err := cmd.Execute(); err == nil {
 		t.Error("unknown model accepted")
+	}
+}
+
+func captureStdout(t *testing.T, f func()) string {
+	t.Helper()
+	old := os.Stdout
+	r, w, _ := os.Pipe()
+	os.Stdout = w
+	defer func() { os.Stdout = old }()
+	done := make(chan string)
+	go func() { b, _ := io.ReadAll(r); done <- string(b) }()
+	f()
+	w.Close()
+	return <-done
+}
+
+func TestModelsVerifyWithoutArgs(t *testing.T) {
+	d := t.TempDir()
+	t.Setenv("HOME", d)
+	t.Setenv("USERPROFILE", d)
+	_ = os.MkdirAll(config.ModelsDir(), 0o755)
+
+	// An installed retired bundle (no pin) and an unknown-content pinned file.
+	_ = os.MkdirAll(config.ModelPath("whisper-medium-onnx"), 0o755)
+	for _, f := range []string{"encoder.onnx", "decoder.onnx", "tokenizer.json"} {
+		_ = os.WriteFile(config.ModelPath("whisper-medium-onnx/"+f), []byte("x"), 0o644)
+	}
+	var err error
+	out := captureStdout(t, func() {
+		cmd := newModelsVerifyCmd()
+		cmd.SetArgs(nil)
+		err = cmd.Execute()
+	})
+	if err != nil {
+		t.Fatalf("exit: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "onnx-medium\n") || !strings.Contains(out, "unpinned") || !strings.Contains(out, "catalog models not installed") {
+		t.Errorf("output:\n%s", out)
+	}
+	if strings.Contains(out, "base.en\n") {
+		t.Error("not installed model listed without args")
+	}
+
+	// A mismatching file makes the run fail.
+	_ = os.WriteFile(config.ModelPath("ggml-base.en.bin"), []byte("junk"), 0o644)
+	captureStdout(t, func() {
+		cmd := newModelsVerifyCmd()
+		cmd.SetArgs(nil)
+		err = cmd.Execute()
+	})
+	if err == nil {
+		t.Error("mismatch without args must fail")
+	}
+}
+
+func TestModelsVerifyExplicitRetiredIsUnpinnedNotMissingError(t *testing.T) {
+	d := t.TempDir()
+	t.Setenv("HOME", d)
+	t.Setenv("USERPROFILE", d)
+	var err error
+	out := captureStdout(t, func() {
+		cmd := newModelsVerifyCmd()
+		cmd.SetArgs([]string{"onnx-medium.en"})
+		err = cmd.Execute()
+	})
+	if err != nil || !strings.Contains(out, "missing") {
+		t.Errorf("err %v\n%s", err, out)
 	}
 }

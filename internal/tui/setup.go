@@ -231,7 +231,12 @@ func NewSetupModel(existingCfg *config.Config) SetupModel {
 
 	available := config.AvailableModels()
 	// Append ONNX Runtime models.
-	available = append(available, config.AvailableONNXModels()...)
+	for _, m := range config.AvailableONNXModels() {
+		if m.Retired != "" && !config.IsModelDownloaded(m.FileName) {
+			continue // no longer downloadable and not installed: nothing to offer
+		}
+		available = append(available, m)
+	}
 	// Append Nemotron ASR models.
 	available = append(available, config.AvailableNemotronModels()...)
 	// Append the refine models (accuracy pass).

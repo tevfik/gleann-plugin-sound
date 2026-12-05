@@ -46,10 +46,14 @@ func Catalog() *settings.Catalog {
 				if strings.Contains(m.DisplayName, size) {
 					size = "" // the display name says it already
 				}
-				out = append(out, settings.Model{
+				sm := settings.Model{
 					ID: m.Name, Name: m.DisplayName, Group: modelGroup(m), Size: size,
 					Value: ModelPath(m.FileName), Installed: IsModelDownloaded(m.FileName),
-				})
+				}
+				if m.Retired != "" && !sm.Installed {
+					sm.Blocked = m.Retired
+				}
+				out = append(out, sm)
 			}
 			if info := GetONNXRuntimeInfo(); info != nil {
 				out = append(out, settings.Model{
