@@ -2,8 +2,10 @@
 
 ## Build and test
 
-- The default build is pure Go: `go build ./cmd/gleann-plugin-sound` (no cgo, no tags). Optional backends sit behind
-  build tags, each with a stub file for the build without it:
+- The default build needs no build tags: `go build ./cmd/gleann-plugin-sound`. It is not cgo-free: audio capture and
+  keyboard input (malgo, robotgo) need cgo, so keep `CGO_ENABLED=1` and a C toolchain (on Linux the X11 headers; see
+  `.github/workflows/ci.yml`). The speech engines are optional and sit behind build tags, each with a stub file for
+  the build without it:
   - `-tags onnx` ONNX Runtime backends (Whisper ONNX, Nemotron, Silero VAD, speaker embeddings); needs cgo at build
     time and the ONNX Runtime library at run time (`ORT_LIB_PATH` points to it).
   - `-tags whisper` whisper.cpp backend (cgo, see the Makefile for the flags); `whisper,onnx` together is the full build.

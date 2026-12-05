@@ -140,7 +140,9 @@ silero-model:
 	@if [ ! -f "$(SILERO_VAD_PATH)" ]; then \
 		echo "==> Downloading Silero VAD model..."; \
 		curl -L --progress-bar "$(SILERO_VAD_URL)" -o "$(SILERO_VAD_PATH).tmp"; \
-		echo "$(SILERO_VAD_SHA256)  $(SILERO_VAD_PATH).tmp" | sha256sum -c - || { rm -f "$(SILERO_VAD_PATH).tmp"; exit 1; }; \
+		if command -v sha256sum >/dev/null 2>&1; then got=$$(sha256sum "$(SILERO_VAD_PATH).tmp" | cut -d' ' -f1); \
+		else got=$$(shasum -a 256 "$(SILERO_VAD_PATH).tmp" | cut -d' ' -f1); fi; \
+		if [ "$$got" != "$(SILERO_VAD_SHA256)" ]; then echo "sha256 mismatch for silero_vad.onnx: got $$got, want $(SILERO_VAD_SHA256)"; rm -f "$(SILERO_VAD_PATH).tmp"; exit 1; fi; \
 		mv "$(SILERO_VAD_PATH).tmp" "$(SILERO_VAD_PATH)"; \
 		echo "==> Silero VAD model saved to $(SILERO_VAD_PATH)"; \
 	else \

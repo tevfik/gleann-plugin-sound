@@ -989,12 +989,21 @@ gleann-plugin-sound models verify base.en onnx-base silero-vad
 ```
 
 `models verify` hashes the installed files and prints `ok`, `mismatch` (got and want), `missing` or `unpinned`, or
-`older` for a file that is an earlier pinned version. It is read-only (never deletes or downloads) and exits with 1 if a
-file mismatches. A mismatch means the file differs from the pinned one: damaged, edited, or fetched before the pin; if
-you did not put it there on purpose, delete it and run `models download` again.
+`older` for a file that is a version the catalog pinned or served before. It is read-only (never deletes or
+downloads) and exits with 1 only if a file mismatches.
 
-`silero_vad.onnx` v6.3 is the file `master` served when the pin was made; the v5 layout the code expects (512-sample
-chunks, 64 samples of context, state of 128) is unchanged in it.
+An `older` file is fine: it is a version that was current when you downloaded it (for example an earlier Silero VAD
+release) and it keeps working; nothing needs to be done. Only a `mismatch` means the file is none of the versions the
+catalog knows: damaged, edited, or your own model under a catalog name. Then compare it with what you expect; if it is
+damaged, move it away and run `models download` again. Nothing ever removes a file for you.
+
+Silero VAD is pinned to the `silero-vad` release `v6.3`. The catalog used to download `master`, so installs made
+earlier hold the v6.2, v6.0/6.1 or v5 file; all three are known and show as `older`. v6.3 keeps the v5 interface the
+code uses (512-sample chunks, 64 samples of context, state of 128).
+
+The ONNX Whisper models `onnx-medium` and `onnx-medium.en` are retired: their upstream repositories answer HTTP 401, so
+they can no longer be downloaded (the download says so). An installed copy keeps working and stays listed; the models
+have no pin, so `models verify` reports them as `unpinned`.
 
 ## System Install
 
