@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [v1.3.4] — 2026-12-05
+
 ### Changed
 
 - Model downloads are pinned and verified. Every catalog URL names an immutable revision (a Hugging Face commit, the
