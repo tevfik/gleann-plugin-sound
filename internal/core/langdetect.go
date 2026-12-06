@@ -10,6 +10,11 @@ type LanguageDetector interface {
 	DetectLanguage(ctx context.Context, pcm []int16, candidates []string) (string, error)
 }
 
+// MinCandidateProb is the probability a candidate language needs to be picked
+// by detection. Clear speech in a candidate language scores above 0.9; below
+// this no candidate stands out and the first listed one is used instead.
+const MinCandidateProb float32 = 0.1
+
 // BestCandidate returns the candidate with the highest probability. prob
 // reports the probability of a code and whether the model knows it. Ties go to
 // the earlier candidate. It returns "" when no candidate is known.

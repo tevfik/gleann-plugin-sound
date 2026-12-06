@@ -133,6 +133,7 @@ func (e *Engine) DetectLanguage(ctx context.Context, pcmData []int16, candidates
 	if id := C.whisper_lang_auto_detect(e.ctx, 0, C.int(nThreads), (*C.float)(unsafe.Pointer(&probs[0]))); id < 0 {
 		return "", fmt.Errorf("whisper: language detection failed (%d)", int(id))
 	}
+	var bestP float32
 	best := core.BestCandidate(candidates, func(code string) (float32, bool) {
 		cc := C.CString(code)
 		defer C.free(unsafe.Pointer(cc))
@@ -142,7 +143,33 @@ func (e *Engine) DetectLanguage(ctx context.Context, pcmData []int16, candidates
 		}
 		return probs[id], true
 	})
-	log.Printf("[whisper] language detection among %v: %q", candidates, best)
+	if best != "" {
+		cb := C.CString(best)
+		id := int(C.whisper_lang_id(cb))
+		C.free(unsafe.Pointer(cb))
+		bestP = probs[id]
+	}
+	if bestP < core.MinCandidateProb {
+		// No candidate stands out (poor or accented speech, another language):
+		// "" makes the caller use the first candidate, the preferred language.
+		best = ""
+	}
+	top := 0
+	for i, p := range probs {
+		if p > probs[top] {
+			top = i
+		}
+	}
+	var ps []string
+	for _, c := range candidates {
+		cc := C.CString(c)
+		if id := int(C.whisper_lang_id(cc)); id >= 0 && id < len(probs) {
+			ps = append(ps, fmt.Sprintf("%s=%.3f", c, probs[id]))
+		}
+		C.free(unsafe.Pointer(cc))
+	}
+	log.Printf("[whisper] language detection among %v: %q (%s; most probable overall %s=%.3f)", candidates, best, strings.Join(ps, " "),
+		C.GoString(C.whisper_lang_str(C.int(top))), probs[top])
 	return best, nil
 }
 
