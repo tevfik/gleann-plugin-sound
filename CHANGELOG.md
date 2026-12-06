@@ -11,6 +11,7 @@
     changed. The tc, openai, nemotron and ONNX backends fix the language when their helper or session starts: they
     ignore the field and keep using the server's language, and so does the refine path (`--refine-model`). The answer's
     `language` is the language actually used (the server's, for those).
+  - An English-only whisper model (`*.en.bin`) ignores the field too: it has nothing to choose from.
   - With whisper the codes are checked against whisper's own language list: an unknown one gets HTTP 400, a region form
     such as `pt-br` is read as `pt`. Without a field nothing changes for existing callers.
   - A list runs language detection once on the first 30 seconds, picks the most probable candidate and transcribes

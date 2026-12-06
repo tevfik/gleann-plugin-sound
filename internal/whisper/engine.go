@@ -200,8 +200,15 @@ func (e *Engine) TranscribeStreamSegments(ctx context.Context, pcmData []int16) 
 	return e.transcribeSegments(ctx, pcmData, nil)
 }
 
-// PerRequestLanguage reports that whisper takes the language per call.
-func (e *Engine) PerRequestLanguage() bool { return true }
+// PerRequestLanguage reports that whisper takes the language per call. An
+// English-only model (*.en.bin) has no languages to choose from, and its
+// detection would give meaningless probabilities, so it reports false and the
+// field is ignored.
+func (e *Engine) PerRequestLanguage() bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.ctx != nil && C.whisper_is_multilingual(e.ctx) != 0
+}
 
 // ResolveLanguage returns whisper's short code for code (a language name or a
 // region form such as "pt-br" works too), or false when whisper does not know
