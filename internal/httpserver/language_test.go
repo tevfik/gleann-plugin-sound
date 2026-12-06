@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -14,25 +16,66 @@ import (
 	"github.com/tevfik/gleann-plugin-sound/internal/core"
 )
 
-// langEngine records the language the engine had at each transcription.
-type langEngine struct {
-	mu   sync.Mutex
-	lang string
-	seen []string
+// fixedEngine fixes its language when it starts (tc, openai, nemotron, onnx):
+// it has no per-call language. lang is deliberately unsynchronised, like the
+// real backends' field, so -race catches any /convert that writes it while a
+// /live-like reader runs.
+type fixedEngine struct {
+	lang     string
+	setCalls int
+	failNext bool
 }
 
-func (e *langEngine) TranscribeStream(context.Context, []int16) (string, error) { return "", nil }
-func (e *langEngine) TranscribeStreamSegments(context.Context, []int16) ([]core.Segment, error) {
+func (e *fixedEngine) TranscribeStream(context.Context, []int16) (string, error) { return "", nil }
+func (e *fixedEngine) TranscribeStreamSegments(context.Context, []int16) ([]core.Segment, error) {
 	return nil, nil
 }
-func (e *langEngine) TranscribeFile(context.Context, string) ([]core.Segment, error) {
-	e.mu.Lock()
-	e.seen = append(e.seen, e.lang)
-	e.mu.Unlock()
+func (e *fixedEngine) TranscribeFile(context.Context, string) ([]core.Segment, error) {
+	if e.failNext {
+		e.failNext = false
+		return nil, errors.New("backend failed")
+	}
 	return []core.Segment{{Start: 0, End: time.Second, Text: "merhaba"}}, nil
 }
-func (e *langEngine) SetLanguage(l string) { e.mu.Lock(); e.lang = l; e.mu.Unlock() }
-func (e *langEngine) Close() error         { return nil }
+func (e *fixedEngine) SetLanguage(l string) { e.lang = l; e.setCalls++ }
+func (e *fixedEngine) Close() error         { return nil }
+
+// perCallEngine takes the language per call, like whisper. It records the
+// language of each call; "<default>" is a call through TranscribeFile.
+type perCallEngine struct {
+	fixedEngine
+	mu     sync.Mutex
+	seen   []string
+	heard  string // language the detector hears; "" = no candidate clear
+	probed []string
+}
+
+func (e *perCallEngine) record(l string) { e.mu.Lock(); e.seen = append(e.seen, l); e.mu.Unlock() }
+func (e *perCallEngine) TranscribeFile(context.Context, string) ([]core.Segment, error) {
+	e.record("<default>")
+	return []core.Segment{{Start: 0, End: time.Second, Text: "x"}}, nil
+}
+func (e *perCallEngine) PerRequestLanguage() bool { return true }
+func (e *perCallEngine) ResolveLanguage(c string) (string, bool) {
+	if i := strings.IndexByte(c, '-'); i > 0 {
+		c = c[:i]
+	}
+	switch c {
+	case "tr", "en", "de", "hu", "pt":
+		return c, true
+	}
+	return "", false
+}
+func (e *perCallEngine) TranscribeSegmentsLang(_ context.Context, _ []int16, lang string) ([]core.Segment, error) {
+	e.record(lang)
+	return []core.Segment{{Start: 0, End: time.Second, Text: "x"}}, nil
+}
+func (e *perCallEngine) DetectLanguage(_ context.Context, _ []int16, cands []string) (string, error) {
+	e.mu.Lock()
+	e.probed = cands
+	e.mu.Unlock()
+	return e.heard, nil
+}
 
 func convertWithLanguage(t *testing.T, url, lang string, set bool) (*http.Response, map[string]any) {
 	t.Helper()
@@ -54,64 +97,50 @@ func convertWithLanguage(t *testing.T, url, lang string, set bool) (*http.Respon
 	return resp, out
 }
 
-func TestConvertLanguageFieldOverridesPerRequest(t *testing.T) {
-	eng := &langEngine{}
-	s := New(func() (core.Transcriber, error) { return eng, nil }, "", 0)
+func serve(t *testing.T, eng core.Transcriber, serverLang string) *httptest.Server {
+	t.Helper()
+	s := New(func() (core.Transcriber, error) { return eng, nil }, serverLang, 0)
 	ts := httptest.NewServer(s.Handler())
-	defer ts.Close()
+	t.Cleanup(ts.Close)
+	return ts
+}
 
+func TestConvertLanguagePerCall(t *testing.T) {
 	for _, tc := range []struct {
-		lang    string
+		field   string
 		set     bool
 		wantEng string
 		wantOut string
 	}{
 		{"tr", true, "tr", "tr"},
-		{"", false, "", ""},
+		{"PT-br", true, "pt", "pt"}, // a region form maps to the base code
 		{"auto", true, "", ""},
-		{"PT-br", true, "pt-br", "pt-br"},
+		{"", false, "<default>", "de"},
 	} {
-		eng.mu.Lock()
-		eng.seen = nil
-		eng.mu.Unlock()
-		resp, out := convertWithLanguage(t, ts.URL, tc.lang, tc.set)
+		eng := &perCallEngine{}
+		ts := serve(t, eng, "de")
+		resp, out := convertWithLanguage(t, ts.URL, tc.field, tc.set)
 		if resp.StatusCode != 200 {
-			t.Fatalf("%q: status %d", tc.lang, resp.StatusCode)
+			t.Fatalf("%q: status %d", tc.field, resp.StatusCode)
 		}
-		if len(eng.seen) != 1 || eng.seen[0] != tc.wantEng {
-			t.Errorf("%q: engine language %v, want %q", tc.lang, eng.seen, tc.wantEng)
+		if len(eng.seen) != 1 || eng.seen[0] != tc.wantEng || out["language"] != tc.wantOut {
+			t.Errorf("%q: engine %v response %v, want %q / %q", tc.field, eng.seen, out["language"], tc.wantEng, tc.wantOut)
 		}
-		if got, _ := out["language"].(string); got != tc.wantOut {
-			t.Errorf("%q: response language %q, want %q", tc.lang, got, tc.wantOut)
+		// The engine's shared language is never touched by a request: only
+		// the start-up SetLanguage(server language) ever ran.
+		if eng.setCalls != 1 || eng.lang != "de" {
+			t.Errorf("%q: engine language set %d times, now %q", tc.field, eng.setCalls, eng.lang)
 		}
-	}
-	// The override does not stick: the engine is back on the server language.
-	if eng.lang != "" {
-		t.Errorf("engine language after requests = %q, want the server's (empty)", eng.lang)
 	}
 }
 
-func TestConvertLanguageFieldFallsBackToServerLanguage(t *testing.T) {
-	eng := &langEngine{}
-	s := New(func() (core.Transcriber, error) { return eng, nil }, "de", 0)
-	ts := httptest.NewServer(s.Handler())
-	defer ts.Close()
-
-	if _, out := convertWithLanguage(t, ts.URL, "tr", true); out["language"] != "tr" {
-		t.Errorf("override: %v", out["language"])
+func TestConvertUnknownLanguageIs400(t *testing.T) {
+	ts := serve(t, &perCallEngine{}, "")
+	for _, bad := range []string{"xx", "english1", "tr,xx", "klingon"} {
+		if resp, _ := convertWithLanguage(t, ts.URL, bad, true); resp.StatusCode != http.StatusBadRequest {
+			t.Errorf("%q: status %d, want 400", bad, resp.StatusCode)
+		}
 	}
-	if _, out := convertWithLanguage(t, ts.URL, "", false); out["language"] != "de" {
-		t.Errorf("no field: %v", out["language"])
-	}
-	if eng.seen[1] != "de" {
-		t.Errorf("second request ran with %q, want the server's de", eng.seen[1])
-	}
-}
-
-func TestConvertLanguageFieldRejectsGarbage(t *testing.T) {
-	s := New(func() (core.Transcriber, error) { return &langEngine{}, nil }, "", 0)
-	ts := httptest.NewServer(s.Handler())
-	defer ts.Close()
 	for _, bad := range []string{"tr;rm", "../x", "waytoolonglanguagecode", "t r"} {
 		if resp, _ := convertWithLanguage(t, ts.URL, bad, true); resp.StatusCode != http.StatusBadRequest {
 			t.Errorf("%q: status %d, want 400", bad, resp.StatusCode)
@@ -119,66 +148,116 @@ func TestConvertLanguageFieldRejectsGarbage(t *testing.T) {
 	}
 }
 
-// detEngine can detect languages: it "hears" heard, and transcribes whatever
-// language it was set to, recording it.
-type detEngine struct {
-	langEngine
-	heard string
-	got   []string
-}
-
-func (e *detEngine) DetectLanguage(_ context.Context, _ []int16, cands []string) (string, error) {
-	e.mu.Lock()
-	e.got = cands
-	e.mu.Unlock()
-	for _, c := range cands {
-		if c == e.heard {
-			return c, nil
-		}
-	}
-	return "", nil
-}
-func (e *detEngine) TranscribeStreamSegments(context.Context, []int16) ([]core.Segment, error) {
-	e.mu.Lock()
-	e.seen = append(e.seen, e.lang)
-	e.mu.Unlock()
-	return []core.Segment{{Start: 0, End: time.Second, Text: "x"}}, nil
-}
-
 func TestConvertCandidateListPicksDetectedLanguage(t *testing.T) {
 	for _, tc := range []struct{ heard, field, want string }{
 		{"en", "tr,en", "en"},
 		{"tr", "tr, EN ,tr", "tr"},
-		{"hu", "tr,en", "tr"}, // none of the candidates detected: the first one
+		{"", "tr,en", "tr"},    // no candidate clear: the first listed
+		{"", "pt-br,tr", "pt"}, // the fallback is the resolved first code
+		{"hu", "tr,en,hu", "hu"},
 	} {
-		eng := &detEngine{heard: tc.heard}
-		s := New(func() (core.Transcriber, error) { return eng, nil }, "de", 0)
-		ts := httptest.NewServer(s.Handler())
+		eng := &perCallEngine{heard: tc.heard}
+		ts := serve(t, eng, "de")
 		resp, out := convertWithLanguage(t, ts.URL, tc.field, true)
-		ts.Close()
 		if resp.StatusCode != 200 {
 			t.Fatalf("%q: status %d", tc.field, resp.StatusCode)
 		}
 		if len(eng.seen) != 1 || eng.seen[0] != tc.want || out["language"] != tc.want {
-			t.Errorf("heard %s, %q: engine %v response %v, want %q", tc.heard, tc.field, eng.seen, out["language"], tc.want)
-		}
-		if eng.lang != "de" {
-			t.Errorf("engine language after the request = %q, want the server's de", eng.lang)
+			t.Errorf("heard %q, %q: engine %v response %v, want %q", tc.heard, tc.field, eng.seen, out["language"], tc.want)
 		}
 	}
 }
 
-// An engine that cannot detect runs with plain detection for a candidate list.
-func TestConvertCandidateListWithoutDetectorUsesAuto(t *testing.T) {
-	eng := &langEngine{}
-	s := New(func() (core.Transcriber, error) { return eng, nil }, "de", 0)
-	ts := httptest.NewServer(s.Handler())
-	defer ts.Close()
-	_, out := convertWithLanguage(t, ts.URL, "tr,en", true)
-	if len(eng.seen) != 1 || eng.seen[0] != "" || out["language"] != "" {
-		t.Errorf("engine %v response %v, want auto", eng.seen, out["language"])
+// Backends that fix the language at start ignore the field: the engine is
+// never touched after start-up, and the answer reports the server's language,
+// for a code and for a list, as v1.3.4 did.
+func TestConvertFieldIgnoredByFixedLanguageBackends(t *testing.T) {
+	for _, field := range []string{"tr", "tr,en", "auto"} {
+		eng := &fixedEngine{}
+		ts := serve(t, eng, "de")
+		resp, out := convertWithLanguage(t, ts.URL, field, true)
+		if resp.StatusCode != 200 || out["language"] != "de" {
+			t.Errorf("%q: status %d, language %v, want 200 / de", field, resp.StatusCode, out["language"])
+		}
+		if eng.setCalls != 1 || eng.lang != "de" {
+			t.Errorf("%q: engine language set %d times, now %q; want only the start-up call", field, eng.setCalls, eng.lang)
+		}
+	}
+	// A server without a language: nothing was ever set.
+	eng := &fixedEngine{}
+	ts := serve(t, eng, "")
+	if _, out := convertWithLanguage(t, ts.URL, "tr", true); out["language"] != "" || eng.setCalls != 0 {
+		t.Errorf("language %v, set calls %d", out["language"], eng.setCalls)
+	}
+	// An invalid value is still refused, for every backend.
+	if resp, _ := convertWithLanguage(t, ts.URL, "tr;rm", true); resp.StatusCode != http.StatusBadRequest {
+		t.Errorf("invalid value: status %d", resp.StatusCode)
 	}
 }
+
+// A failing request leaves the engine's language as it was.
+func TestConvertErrorLeavesLanguageUnchanged(t *testing.T) {
+	eng := &fixedEngine{failNext: true}
+	ts := serve(t, eng, "de")
+	if resp, _ := convertWithLanguage(t, ts.URL, "tr", true); resp.StatusCode != http.StatusInternalServerError {
+		t.Fatalf("status %d, want 500", resp.StatusCode)
+	}
+	if eng.lang != "de" || eng.setCalls != 1 {
+		t.Errorf("language %q after %d sets", eng.lang, eng.setCalls)
+	}
+	if _, out := convertWithLanguage(t, ts.URL, "", false); out["language"] != "de" {
+		t.Errorf("next request: %v", out["language"])
+	}
+}
+
+// /convert with a language field runs concurrently with a reader of the
+// engine's language (what /live does when it opens a session); with -race
+// this fails if /convert ever writes the shared engine.
+func TestConvertLanguageConcurrentWithLiveReader(t *testing.T) {
+	for name, eng := range map[string]interface {
+		core.Transcriber
+		language() string
+	}{"fixed": &fixedLang{}, "per-call": &perCallLang{}} {
+		t.Run(name, func(t *testing.T) {
+			ts := serve(t, eng, "de")
+			// The engine is created on the first request, before readers run.
+			convertWithLanguage(t, ts.URL, "tr", true)
+			stop := make(chan struct{})
+			var readers sync.WaitGroup
+			readers.Add(1)
+			go func() {
+				defer readers.Done()
+				for {
+					select {
+					case <-stop:
+						return
+					default:
+						_ = eng.language()
+					}
+				}
+			}()
+			var wg sync.WaitGroup
+			for i, f := range []string{"tr", "en", "tr,en", "auto", "de", "tr"} {
+				wg.Add(1)
+				go func(i int, f string) {
+					defer wg.Done()
+					convertWithLanguage(t, ts.URL, f, true)
+				}(i, f)
+			}
+			wg.Wait()
+			close(stop)
+			readers.Wait()
+		})
+	}
+}
+
+type fixedLang struct{ fixedEngine }
+
+func (e *fixedLang) language() string { return e.lang }
+
+type perCallLang struct{ perCallEngine }
+
+func (e *perCallLang) language() string { return e.lang }
 
 func TestRequestLanguageList(t *testing.T) {
 	r, err := requestLanguage(" TR, en,tr ")

@@ -1,19 +1,22 @@
 # Changelog
 
-## [Unreleased]
+## [v1.3.5] — Unreleased
 
 ### Added
 
-- `/convert` `language` also takes a comma list of candidates such as `tr,en`, for a corpus in a few known languages.
-  The whisper backend runs language detection once on the first 30 seconds, picks the most probable candidate and
-  transcribes with it; the answer's `language` names the pick. If detection fails, or no candidate reaches a probability of 0.1 (poor or accented speech), the first candidate is used, so list the preferred language first. The ONNX,
-  nemotron, tc and openai backends cannot detect among candidates: for a list they run with plain auto-detection, the
-  same as no language (forcing the first candidate would silently garble the others).
-- `/convert` accepts an optional multipart form field `language` (a code such as `tr`, or `auto` for detection). It
-  applies to that request only and beats the server's `--language` / `sound.json` language; without the field the
-  server's language is used, so nothing changes for existing callers. An invalid value gets HTTP 400, the answer's
-  `language` names the language used. With a refine model (`--refine-model`) the field is ignored, the refiner's
-  language is fixed when it starts. gleann sends it from its `audio_language` setting.
+- `/convert` accepts an optional multipart form field `language`: a code such as `tr`, a comma list of candidates such
+  as `tr,en`, or `auto` for full detection. It beats the server's `--language` / `sound.json` language for that
+  request. gleann sends it from its `audio_language` setting.
+  - **Only the whisper backend honours it**, because whisper.cpp takes the language per call and nothing shared is
+    changed. The tc, openai, nemotron and ONNX backends fix the language when their helper or session starts: they
+    ignore the field and keep using the server's language, and so does the refine path (`--refine-model`). The answer's
+    `language` is the language actually used (the server's, for those).
+  - With whisper the codes are checked against whisper's own language list: an unknown one gets HTTP 400, a region form
+    such as `pt-br` is read as `pt`. Without a field nothing changes for existing callers.
+  - A list runs language detection once on the first 30 seconds, picks the most probable candidate and transcribes
+    with it. If detection fails, or no candidate reaches a probability of 0.1 (an absolute probability over all
+    languages, not a share among the candidates: a heuristic tuned on short clips), the first candidate is used, so list
+    the preferred language first.
 
 ## [v1.3.4] — 2026-12-05
 

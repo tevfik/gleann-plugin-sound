@@ -65,6 +65,7 @@ type Engine struct {
 var _ core.Transcriber = (*Engine)(nil)
 var _ core.StreamingTranscriber = (*Engine)(nil)
 var _ core.LanguageDetector = (*Engine)(nil)
+var _ core.LanguageTranscriber = (*Engine)(nil)
 
 func init() {
 	core.RegisterBackend("whisper", func(model string) (core.Transcriber, error) {
@@ -133,8 +134,7 @@ func (e *Engine) DetectLanguage(ctx context.Context, pcmData []int16, candidates
 	if id := C.whisper_lang_auto_detect(e.ctx, 0, C.int(nThreads), (*C.float)(unsafe.Pointer(&probs[0]))); id < 0 {
 		return "", fmt.Errorf("whisper: language detection failed (%d)", int(id))
 	}
-	var bestP float32
-	best := core.BestCandidate(candidates, func(code string) (float32, bool) {
+	probOf := func(code string) (float32, bool) {
 		cc := C.CString(code)
 		defer C.free(unsafe.Pointer(cc))
 		id := int(C.whisper_lang_id(cc))
@@ -142,18 +142,9 @@ func (e *Engine) DetectLanguage(ctx context.Context, pcmData []int16, candidates
 			return 0, false
 		}
 		return probs[id], true
-	})
-	if best != "" {
-		cb := C.CString(best)
-		id := int(C.whisper_lang_id(cb))
-		C.free(unsafe.Pointer(cb))
-		bestP = probs[id]
 	}
-	if bestP < core.MinCandidateProb {
-		// No candidate stands out (poor or accented speech, another language):
-		// "" makes the caller use the first candidate, the preferred language.
-		best = ""
-	}
+	// "" when no candidate reaches the floor: the caller uses the first one.
+	best := core.ChooseCandidate(candidates, probOf)
 	top := 0
 	for i, p := range probs {
 		if p > probs[top] {
@@ -206,8 +197,47 @@ func truncate(s string, maxLen int) string {
 
 // TranscribeStreamSegments processes raw PCM and returns timestamped segments.
 func (e *Engine) TranscribeStreamSegments(ctx context.Context, pcmData []int16) ([]core.Segment, error) {
+	return e.transcribeSegments(ctx, pcmData, nil)
+}
+
+// PerRequestLanguage reports that whisper takes the language per call.
+func (e *Engine) PerRequestLanguage() bool { return true }
+
+// ResolveLanguage returns whisper's short code for code (a language name or a
+// region form such as "pt-br" works too), or false when whisper does not know
+// the language.
+func (e *Engine) ResolveLanguage(code string) (string, bool) {
+	try := func(c string) (string, bool) {
+		cc := C.CString(c)
+		defer C.free(unsafe.Pointer(cc))
+		id := C.whisper_lang_id(cc)
+		if id < 0 {
+			return "", false
+		}
+		return C.GoString(C.whisper_lang_str(id)), true
+	}
+	if r, ok := try(code); ok {
+		return r, true
+	}
+	if i := strings.IndexByte(code, '-'); i > 0 {
+		return try(code[:i])
+	}
+	return "", false
+}
+
+// TranscribeSegmentsLang is TranscribeStreamSegments in lang ("" = detect)
+// for this call only; the engine's own language is not touched.
+func (e *Engine) TranscribeSegmentsLang(ctx context.Context, pcmData []int16, lang string) ([]core.Segment, error) {
+	return e.transcribeSegments(ctx, pcmData, &lang)
+}
+
+func (e *Engine) transcribeSegments(ctx context.Context, pcmData []int16, langOverride *string) ([]core.Segment, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	lang := e.lang
+	if langOverride != nil {
+		lang = *langOverride
+	}
 
 	if len(pcmData) == 0 {
 		return nil, nil
@@ -270,11 +300,11 @@ func (e *Engine) TranscribeStreamSegments(ctx context.Context, pcmData []int16) 
 	params.n_threads = C.int(nCPU)
 
 	// Set language if specified; otherwise auto-detect.
-	if e.lang != "" {
-		cLang := C.CString(e.lang)
+	if lang != "" {
+		cLang := C.CString(lang)
 		defer C.free(unsafe.Pointer(cLang))
 		params.language = cLang
-		log.Printf("[whisper] using language: %s", e.lang)
+		log.Printf("[whisper] using language: %s", lang)
 	} else {
 		// nil language = auto-detect for multilingual models
 		params.language = nil

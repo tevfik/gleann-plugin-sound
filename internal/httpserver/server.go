@@ -627,20 +627,18 @@ func (s *Server) handleConvert(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Optional per-request language: a form field "language" (ISO 639-1 such
-	// as "tr", or "auto" for detection) overrides the server's language for
-	// this request only. Empty or absent means the server's language.
+	// Optional per-request language: a form field "language" (a code such as
+	// "tr", a candidate list such as "tr,en", or "auto") overrides the
+	// server's language for this request. Only engines that take the language
+	// per call honour it (whisper); the others, and the refiner path, fix the
+	// language when they start and ignore the field. The answer names the
+	// language actually used.
 	reqLang, langErr := requestLanguage(r.FormValue("language"))
 	if langErr != nil {
 		writeError(w, http.StatusBadRequest, langErr.Error())
 		return
 	}
 	usedLang := s.language
-	if reqLang.set && s.refiner == nil {
-		// The refiner path has its language fixed when it starts. A candidate
-		// list is resolved by the engine below.
-		usedLang = reqLang.code
-	}
 
 	var segments []core.Segment
 	if s.refiner != nil {
@@ -684,23 +682,18 @@ func (s *Server) handleConvert(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusInternalServerError, fmt.Sprintf("load model: %v", err))
 			return
 		}
+		lt, perRequest := engine.(core.LanguageTranscriber)
+		perRequest = perRequest && lt.PerRequestLanguage()
+		if perRequest && reqLang.set {
+			if msg := resolveRequestLanguage(lt, &reqLang); msg != "" {
+				writeError(w, http.StatusBadRequest, msg)
+				return
+			}
+		}
 		// Hold the mutex so concurrent requests are serialised
 		// (whisper engine is NOT thread-safe).
 		s.mu.Lock()
-		switch {
-		case len(reqLang.codes) > 1:
-			// Candidate list: detect once, keep the most probable candidate.
-			// An engine that cannot detect (the ONNX backends) transcribes with
-			// plain detection, which is what no language at all does.
-			segments, usedLang, err = s.transcribeCandidates(ctx, engine, tmpPath, reqLang.codes)
-			engine.SetLanguage(s.language)
-		case reqLang.set:
-			engine.SetLanguage(reqLang.code)
-			segments, err = engine.TranscribeFile(ctx, tmpPath)
-			engine.SetLanguage(s.language)
-		default:
-			segments, err = engine.TranscribeFile(ctx, tmpPath)
-		}
+		segments, usedLang, err = s.transcribe(ctx, engine, lt, perRequest, tmpPath, reqLang)
 		s.mu.Unlock()
 		if err != nil {
 			if errors.Is(err, core.ErrTooLong) {
@@ -761,28 +754,76 @@ func (s *Server) handleConvert(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// transcribeCandidates transcribes path with the most probable of the
-// candidate languages. The caller holds s.mu. It returns the segments and the
-// language used ("" when the engine cannot detect and ran with detection).
-func (s *Server) transcribeCandidates(ctx context.Context, engine core.Transcriber, path string, codes []string) ([]core.Segment, string, error) {
-	det, ok := engine.(core.LanguageDetector)
-	if !ok {
-		engine.SetLanguage("")
+// resolveRequestLanguage maps the requested codes to the ones the engine
+// uses (a region form such as pt-br gives pt) and returns a message for the
+// 400 answer when the engine does not know one of them.
+func resolveRequestLanguage(lt core.LanguageTranscriber, rl *reqLanguage) string {
+	resolve := func(c string) (string, string) {
+		r, ok := lt.ResolveLanguage(c)
+		if !ok {
+			return "", fmt.Sprintf("unknown language %q (use a language code such as tr or en)", c)
+		}
+		return r, ""
+	}
+	if rl.code != "" {
+		r, msg := resolve(rl.code)
+		if msg != "" {
+			return msg
+		}
+		rl.code = r
+	}
+	var out []string
+	seen := map[string]bool{}
+	for _, c := range rl.codes {
+		r, msg := resolve(c)
+		if msg != "" {
+			return msg
+		}
+		if !seen[r] {
+			seen[r] = true
+			out = append(out, r)
+		}
+	}
+	if rl.codes != nil {
+		rl.codes = out
+		if len(out) == 1 {
+			rl.code, rl.codes = out[0], nil
+		}
+	}
+	return ""
+}
+
+// transcribe transcribes path and returns the segments and the language used.
+// The caller holds s.mu. An engine that does not take the language per call
+// transcribes in its own (the server's) language, whatever the request said,
+// and the answer reports s.language.
+func (s *Server) transcribe(ctx context.Context, engine core.Transcriber, lt core.LanguageTranscriber, perRequest bool, path string, rl reqLanguage) ([]core.Segment, string, error) {
+	if !perRequest || !rl.set {
 		segs, err := engine.TranscribeFile(ctx, path)
-		return segs, "", err
+		return segs, s.language, err
 	}
 	pcm, err := core.DecodeFile(ctx, path)
 	if err != nil {
-		return nil, "", err
+		return nil, "", fmt.Errorf("whisper: %w", err)
 	}
-	lang, err := det.DetectLanguage(ctx, pcm, codes)
-	if err != nil || lang == "" {
-		// Detection failed: fall back to the first candidate rather than fail.
-		lang = codes[0]
-		log.Printf("[plugin-serve] language detection failed (%v); using %s", err, lang)
+	lang := rl.code
+	if len(rl.codes) > 1 {
+		lang = rl.codes[0]
+		if det, ok := engine.(core.LanguageDetector); ok {
+			// Detect once, keep the most probable candidate; with none clear
+			// enough (or a failed detection) the first listed one is used.
+			picked, derr := det.DetectLanguage(ctx, pcm, rl.codes)
+			switch {
+			case derr != nil:
+				log.Printf("[plugin-serve] language detection failed: %v; using %s", derr, lang)
+			case picked == "":
+				log.Printf("[plugin-serve] no language of %v above the detection floor %.2f; using %s", rl.codes, core.MinCandidateProb, lang)
+			default:
+				lang = picked
+			}
+		}
 	}
-	engine.SetLanguage(lang)
-	segs, err := engine.TranscribeStreamSegments(ctx, pcm)
+	segs, err := lt.TranscribeSegmentsLang(ctx, pcm, lang)
 	return segs, lang, err
 }
 

@@ -497,11 +497,17 @@ plugin. After switching ASR backend or model, set `GLEANN_MULTIMODAL_CACHE=off`
 
 Requires **ffmpeg** on `$PATH` for audio decoding. `/convert` hands the file to ffmpeg whatever its extension, so any other container ffmpeg can read (for example `.mov`) works too, but only the extensions above are registered with gleann. Files ffmpeg cannot decode (empty, corrupt, not audio, a video without an audio track) get HTTP 422 with ffmpeg's message; a silent file gets 422 `no speech detected`.
 
-`/convert` takes an optional form field `language` next to `file` (for example `-F language=tr`, or `auto`). It
-overrides the server's `--language` for that request only. Whisper's own detection can pick the wrong language for
-short clips (Turkish heard as Hungarian), so set it when you know the language. A comma list such as `language=tr,en` limits detection to those languages: the whisper backend detects once and
-transcribes with the most probable one (the answer's `language` says which; the first listed language is used when no candidate is clearly detected, so list your preferred one first); the other backends fall back to plain
-auto-detection. Not used with `--refine-model`.
+`/convert` takes an optional form field `language` next to `file` (for example `-F language=tr`, a candidate list
+`-F language=tr,en`, or `auto`). It overrides the server's `--language` for that request. Whisper's own detection can
+pick the wrong language for short clips (Turkish heard as Hungarian), so set it when you know the language.
+
+- Only the **whisper** backend honours the field (it takes the language per call). The tc, openai, nemotron and ONNX
+  backends and `--refine-model` fix the language when they start: they ignore the field and use the server's language.
+  The answer's `language` is the language actually used.
+- Whisper checks the code against its language list (unknown: HTTP 400); a region form such as `pt-br` is read as `pt`.
+- A list such as `tr,en` makes whisper detect once on the first 30 seconds and transcribe with the most probable
+  candidate. If no candidate reaches a probability of 0.1 (absolute, over all languages: a heuristic), the first listed
+  language is used, so list your preferred one first.
 
 ### Quick setup
 
