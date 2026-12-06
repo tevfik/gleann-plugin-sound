@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Added
+
+- `/convert` accepts an optional multipart form field `language` (a code such as `tr`, or `auto` for detection). It
+  applies to that request only and beats the server's `--language` / `sound.json` language; without the field the
+  server's language is used, so nothing changes for existing callers. An invalid value gets HTTP 400, the answer's
+  `language` names the language used. With a refine model (`--refine-model`) the field is ignored, the refiner's
+  language is fixed when it starts. gleann sends it from its `audio_language` setting.
+
 ## [v1.3.4] — 2026-12-05
 
 ### Changed

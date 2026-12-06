@@ -497,6 +497,10 @@ plugin. After switching ASR backend or model, set `GLEANN_MULTIMODAL_CACHE=off`
 
 Requires **ffmpeg** on `$PATH` for audio decoding. `/convert` hands the file to ffmpeg whatever its extension, so any other container ffmpeg can read (for example `.mov`) works too, but only the extensions above are registered with gleann. Files ffmpeg cannot decode (empty, corrupt, not audio, a video without an audio track) get HTTP 422 with ffmpeg's message; a silent file gets 422 `no speech detected`.
 
+`/convert` takes an optional form field `language` next to `file` (for example `-F language=tr`, or `auto`). It
+overrides the server's `--language` for that request only. Whisper's own detection can pick the wrong language for
+short clips (Turkish heard as Hungarian), so set it when you know the language. Not used with `--refine-model`.
+
 ### Quick setup
 
 ```bash

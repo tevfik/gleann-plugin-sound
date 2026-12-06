@@ -627,6 +627,20 @@ func (s *Server) handleConvert(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Optional per-request language: a form field "language" (ISO 639-1 such
+	// as "tr", or "auto" for detection) overrides the server's language for
+	// this request only. Empty or absent means the server's language.
+	reqLang, langErr := requestLanguage(r.FormValue("language"))
+	if langErr != nil {
+		writeError(w, http.StatusBadRequest, langErr.Error())
+		return
+	}
+	usedLang := s.language
+	if reqLang.set && s.refiner == nil {
+		// The refiner path has its language fixed when it starts.
+		usedLang = reqLang.code
+	}
+
 	var segments []core.Segment
 	if s.refiner != nil {
 		// A refiner that has given up restarting would refuse every piece:
@@ -672,7 +686,13 @@ func (s *Server) handleConvert(w http.ResponseWriter, r *http.Request) {
 		// Hold the mutex so concurrent requests are serialised
 		// (whisper engine is NOT thread-safe).
 		s.mu.Lock()
+		if reqLang.set {
+			engine.SetLanguage(reqLang.code)
+		}
 		segments, err = engine.TranscribeFile(ctx, tmpPath)
+		if reqLang.set {
+			engine.SetLanguage(s.language)
+		}
 		s.mu.Unlock()
 		if err != nil {
 			if errors.Is(err, core.ErrTooLong) {
@@ -728,9 +748,38 @@ func (s *Server) handleConvert(w http.ResponseWriter, r *http.Request) {
 		"schema_version": SchemaVersion,
 		"markdown":       formatMarkdown(header.Filename, corrected),
 		"text":           strings.Join(texts, " "),
-		"language":       s.language,
+		"language":       usedLang,
 		"segments":       segs,
 	})
+}
+
+// reqLanguage is a validated per-request language. set is false when the
+// request named none.
+type reqLanguage struct {
+	code string
+	set  bool
+}
+
+// requestLanguage validates the "language" form field of /convert: empty is
+// not set, "auto" means detection (empty code), anything else must look like a
+// language code ("tr", "en", "pt-br", "yue").
+func requestLanguage(v string) (reqLanguage, error) {
+	v = strings.ToLower(strings.TrimSpace(v))
+	if v == "" {
+		return reqLanguage{}, nil
+	}
+	if v == "auto" {
+		return reqLanguage{set: true}, nil
+	}
+	if len(v) > 12 {
+		return reqLanguage{}, fmt.Errorf("invalid language %q", v)
+	}
+	for _, c := range v {
+		if (c < 'a' || c > 'z') && c != '-' {
+			return reqLanguage{}, fmt.Errorf("invalid language %q (use a code such as tr or en, or auto)", v)
+		}
+	}
+	return reqLanguage{code: v, set: true}, nil
 }
 
 // formatMarkdown converts transcription segments into a readable markdown document.
