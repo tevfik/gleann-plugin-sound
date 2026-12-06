@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -92,13 +93,22 @@ func convertWithLanguage(t *testing.T, url, lang string, set bool) (*http.Respon
 		t.Fatal(err)
 	}
 	defer resp.Body.Close()
+	raw, _ := io.ReadAll(resp.Body)
 	var out map[string]any
-	_ = json.NewDecoder(resp.Body).Decode(&out)
+	_ = json.Unmarshal(raw, &out)
+	if resp.StatusCode >= 500 {
+		t.Logf("language %q: status %d, body %s", lang, resp.StatusCode, raw)
+	}
 	return resp, out
 }
 
 func serve(t *testing.T, eng core.Transcriber, serverLang string) *httptest.Server {
 	t.Helper()
+	// Hermetic: the per-call path decodes the upload itself; use a stub so the
+	// tests need no ffmpeg (CI runners may not have it).
+	prev := decodeFile
+	decodeFile = func(context.Context, string) ([]int16, error) { return make([]int16, 1600), nil }
+	t.Cleanup(func() { decodeFile = prev })
 	s := New(func() (core.Transcriber, error) { return eng, nil }, serverLang, 0)
 	ts := httptest.NewServer(s.Handler())
 	t.Cleanup(ts.Close)

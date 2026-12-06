@@ -793,6 +793,10 @@ func resolveRequestLanguage(lt core.LanguageTranscriber, rl *reqLanguage) string
 	return ""
 }
 
+// decodeFile decodes an upload to 16 kHz mono PCM for the engines that take
+// the language per call. A variable so tests need no ffmpeg.
+var decodeFile = core.DecodeFile
+
 // transcribe transcribes path and returns the segments and the language used.
 // The caller holds s.mu. An engine that does not take the language per call
 // transcribes in its own (the server's) language, whatever the request said,
@@ -802,7 +806,7 @@ func (s *Server) transcribe(ctx context.Context, engine core.Transcriber, lt cor
 		segs, err := engine.TranscribeFile(ctx, path)
 		return segs, s.language, err
 	}
-	pcm, err := core.DecodeFile(ctx, path)
+	pcm, err := decodeFile(ctx, path)
 	if err != nil {
 		return nil, "", fmt.Errorf("whisper: %w", err)
 	}
