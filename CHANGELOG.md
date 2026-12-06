@@ -4,6 +4,11 @@
 
 ### Added
 
+- `/convert` `language` also takes a comma list of candidates such as `tr,en`, for a corpus in a few known languages.
+  The whisper backend runs language detection once on the first 30 seconds, picks the most probable candidate and
+  transcribes with it; the answer's `language` names the pick. If detection fails, the first candidate is used. The ONNX,
+  nemotron, tc and openai backends cannot detect among candidates: for a list they run with plain auto-detection, the
+  same as no language (forcing the first candidate would silently garble the others).
 - `/convert` accepts an optional multipart form field `language` (a code such as `tr`, or `auto` for detection). It
   applies to that request only and beats the server's `--language` / `sound.json` language; without the field the
   server's language is used, so nothing changes for existing callers. An invalid value gets HTTP 400, the answer's

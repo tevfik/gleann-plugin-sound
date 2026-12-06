@@ -637,7 +637,8 @@ func (s *Server) handleConvert(w http.ResponseWriter, r *http.Request) {
 	}
 	usedLang := s.language
 	if reqLang.set && s.refiner == nil {
-		// The refiner path has its language fixed when it starts.
+		// The refiner path has its language fixed when it starts. A candidate
+		// list is resolved by the engine below.
 		usedLang = reqLang.code
 	}
 
@@ -686,12 +687,19 @@ func (s *Server) handleConvert(w http.ResponseWriter, r *http.Request) {
 		// Hold the mutex so concurrent requests are serialised
 		// (whisper engine is NOT thread-safe).
 		s.mu.Lock()
-		if reqLang.set {
-			engine.SetLanguage(reqLang.code)
-		}
-		segments, err = engine.TranscribeFile(ctx, tmpPath)
-		if reqLang.set {
+		switch {
+		case len(reqLang.codes) > 1:
+			// Candidate list: detect once, keep the most probable candidate.
+			// An engine that cannot detect (the ONNX backends) transcribes with
+			// plain detection, which is what no language at all does.
+			segments, usedLang, err = s.transcribeCandidates(ctx, engine, tmpPath, reqLang.codes)
 			engine.SetLanguage(s.language)
+		case reqLang.set:
+			engine.SetLanguage(reqLang.code)
+			segments, err = engine.TranscribeFile(ctx, tmpPath)
+			engine.SetLanguage(s.language)
+		default:
+			segments, err = engine.TranscribeFile(ctx, tmpPath)
 		}
 		s.mu.Unlock()
 		if err != nil {
@@ -753,33 +761,74 @@ func (s *Server) handleConvert(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// transcribeCandidates transcribes path with the most probable of the
+// candidate languages. The caller holds s.mu. It returns the segments and the
+// language used ("" when the engine cannot detect and ran with detection).
+func (s *Server) transcribeCandidates(ctx context.Context, engine core.Transcriber, path string, codes []string) ([]core.Segment, string, error) {
+	det, ok := engine.(core.LanguageDetector)
+	if !ok {
+		engine.SetLanguage("")
+		segs, err := engine.TranscribeFile(ctx, path)
+		return segs, "", err
+	}
+	pcm, err := core.DecodeFile(ctx, path)
+	if err != nil {
+		return nil, "", err
+	}
+	lang, err := det.DetectLanguage(ctx, pcm, codes)
+	if err != nil || lang == "" {
+		// Detection failed: fall back to the first candidate rather than fail.
+		lang = codes[0]
+		log.Printf("[plugin-serve] language detection failed (%v); using %s", err, lang)
+	}
+	engine.SetLanguage(lang)
+	segs, err := engine.TranscribeStreamSegments(ctx, pcm)
+	return segs, lang, err
+}
+
 // reqLanguage is a validated per-request language. set is false when the
-// request named none.
+// request named none. codes holds the candidate list when the request named
+// several languages ("tr,en"); code is the single language (empty = detect).
 type reqLanguage struct {
-	code string
-	set  bool
+	code  string
+	codes []string
+	set   bool
 }
 
 // requestLanguage validates the "language" form field of /convert: empty is
-// not set, "auto" means detection (empty code), anything else must look like a
-// language code ("tr", "en", "pt-br", "yue").
+// not set, "auto" means detection (empty code), a code such as "tr", "en",
+// "pt-br" or "yue" is that language, and a comma list such as "tr,en" is a set
+// of candidates the engine picks from by detection. Duplicates are dropped,
+// the order is kept; "auto" anywhere in a list means plain detection.
 func requestLanguage(v string) (reqLanguage, error) {
 	v = strings.ToLower(strings.TrimSpace(v))
 	if v == "" {
 		return reqLanguage{}, nil
 	}
-	if v == "auto" {
-		return reqLanguage{set: true}, nil
-	}
-	if len(v) > 12 {
-		return reqLanguage{}, fmt.Errorf("invalid language %q", v)
-	}
-	for _, c := range v {
-		if (c < 'a' || c > 'z') && c != '-' {
-			return reqLanguage{}, fmt.Errorf("invalid language %q (use a code such as tr or en, or auto)", v)
+	var codes []string
+	seen := map[string]bool{}
+	for _, c := range strings.Split(v, ",") {
+		c = strings.TrimSpace(c)
+		if c == "auto" {
+			return reqLanguage{set: true}, nil
+		}
+		if c == "" || len(c) > 12 {
+			return reqLanguage{}, fmt.Errorf("invalid language %q", v)
+		}
+		for _, r := range c {
+			if (r < 'a' || r > 'z') && r != '-' {
+				return reqLanguage{}, fmt.Errorf("invalid language %q (use a code such as tr or en, a list such as tr,en, or auto)", v)
+			}
+		}
+		if !seen[c] {
+			seen[c] = true
+			codes = append(codes, c)
 		}
 	}
-	return reqLanguage{code: v, set: true}, nil
+	if len(codes) == 1 {
+		return reqLanguage{code: codes[0], set: true}, nil
+	}
+	return reqLanguage{codes: codes, set: true}, nil
 }
 
 // formatMarkdown converts transcription segments into a readable markdown document.

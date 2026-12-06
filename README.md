@@ -499,7 +499,9 @@ Requires **ffmpeg** on `$PATH` for audio decoding. `/convert` hands the file to 
 
 `/convert` takes an optional form field `language` next to `file` (for example `-F language=tr`, or `auto`). It
 overrides the server's `--language` for that request only. Whisper's own detection can pick the wrong language for
-short clips (Turkish heard as Hungarian), so set it when you know the language. Not used with `--refine-model`.
+short clips (Turkish heard as Hungarian), so set it when you know the language. A comma list such as `language=tr,en` limits detection to those languages: the whisper backend detects once and
+transcribes with the most probable one (the answer's `language` says which); the other backends fall back to plain
+auto-detection. Not used with `--refine-model`.
 
 ### Quick setup
 

@@ -64,6 +64,7 @@ type Engine struct {
 // Compile-time interface checks.
 var _ core.Transcriber = (*Engine)(nil)
 var _ core.StreamingTranscriber = (*Engine)(nil)
+var _ core.LanguageDetector = (*Engine)(nil)
 
 func init() {
 	core.RegisterBackend("whisper", func(model string) (core.Transcriber, error) {
@@ -96,6 +97,53 @@ func (e *Engine) SetLanguage(lang string) {
 	defer e.mu.Unlock()
 	e.lang = lang
 	log.Printf("[whisper] language set to: %q", lang)
+}
+
+// DetectLanguage runs whisper's language detection on the start of the audio
+// and returns the most probable of the candidate codes ("" when none is a
+// language the model knows). Detection uses the first 30 seconds only.
+func (e *Engine) DetectLanguage(ctx context.Context, pcmData []int16, candidates []string) (string, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if len(pcmData) == 0 {
+		return "", nil
+	}
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	n := len(pcmData)
+	if n > 30*16000 {
+		n = 30 * 16000
+	}
+	buf := make([]float32, n)
+	for i := 0; i < n; i++ {
+		buf[i] = float32(pcmData[i]) / 32768.0
+	}
+	nThreads := runtime.NumCPU()
+	if nThreads > 16 {
+		nThreads = 16
+	}
+	if nThreads < 1 {
+		nThreads = 1
+	}
+	if rc := C.whisper_pcm_to_mel(e.ctx, (*C.float)(unsafe.Pointer(&buf[0])), C.int(n), C.int(nThreads)); rc != 0 {
+		return "", fmt.Errorf("whisper: computing the spectrogram failed (%d)", int(rc))
+	}
+	probs := make([]float32, int(C.whisper_lang_max_id())+1)
+	if id := C.whisper_lang_auto_detect(e.ctx, 0, C.int(nThreads), (*C.float)(unsafe.Pointer(&probs[0]))); id < 0 {
+		return "", fmt.Errorf("whisper: language detection failed (%d)", int(id))
+	}
+	best := core.BestCandidate(candidates, func(code string) (float32, bool) {
+		cc := C.CString(code)
+		defer C.free(unsafe.Pointer(cc))
+		id := int(C.whisper_lang_id(cc))
+		if id < 0 || id >= len(probs) {
+			return 0, false
+		}
+		return probs[id], true
+	})
+	log.Printf("[whisper] language detection among %v: %q", candidates, best)
+	return best, nil
 }
 
 // TranscribeStream processes raw 16 kHz 16-bit mono PCM samples and returns

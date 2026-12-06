@@ -118,3 +118,82 @@ func TestConvertLanguageFieldRejectsGarbage(t *testing.T) {
 		}
 	}
 }
+
+// detEngine can detect languages: it "hears" heard, and transcribes whatever
+// language it was set to, recording it.
+type detEngine struct {
+	langEngine
+	heard string
+	got   []string
+}
+
+func (e *detEngine) DetectLanguage(_ context.Context, _ []int16, cands []string) (string, error) {
+	e.mu.Lock()
+	e.got = cands
+	e.mu.Unlock()
+	for _, c := range cands {
+		if c == e.heard {
+			return c, nil
+		}
+	}
+	return "", nil
+}
+func (e *detEngine) TranscribeStreamSegments(context.Context, []int16) ([]core.Segment, error) {
+	e.mu.Lock()
+	e.seen = append(e.seen, e.lang)
+	e.mu.Unlock()
+	return []core.Segment{{Start: 0, End: time.Second, Text: "x"}}, nil
+}
+
+func TestConvertCandidateListPicksDetectedLanguage(t *testing.T) {
+	for _, tc := range []struct{ heard, field, want string }{
+		{"en", "tr,en", "en"},
+		{"tr", "tr, EN ,tr", "tr"},
+		{"hu", "tr,en", "tr"}, // none of the candidates detected: the first one
+	} {
+		eng := &detEngine{heard: tc.heard}
+		s := New(func() (core.Transcriber, error) { return eng, nil }, "de", 0)
+		ts := httptest.NewServer(s.Handler())
+		resp, out := convertWithLanguage(t, ts.URL, tc.field, true)
+		ts.Close()
+		if resp.StatusCode != 200 {
+			t.Fatalf("%q: status %d", tc.field, resp.StatusCode)
+		}
+		if len(eng.seen) != 1 || eng.seen[0] != tc.want || out["language"] != tc.want {
+			t.Errorf("heard %s, %q: engine %v response %v, want %q", tc.heard, tc.field, eng.seen, out["language"], tc.want)
+		}
+		if eng.lang != "de" {
+			t.Errorf("engine language after the request = %q, want the server's de", eng.lang)
+		}
+	}
+}
+
+// An engine that cannot detect runs with plain detection for a candidate list.
+func TestConvertCandidateListWithoutDetectorUsesAuto(t *testing.T) {
+	eng := &langEngine{}
+	s := New(func() (core.Transcriber, error) { return eng, nil }, "de", 0)
+	ts := httptest.NewServer(s.Handler())
+	defer ts.Close()
+	_, out := convertWithLanguage(t, ts.URL, "tr,en", true)
+	if len(eng.seen) != 1 || eng.seen[0] != "" || out["language"] != "" {
+		t.Errorf("engine %v response %v, want auto", eng.seen, out["language"])
+	}
+}
+
+func TestRequestLanguageList(t *testing.T) {
+	r, err := requestLanguage(" TR, en,tr ")
+	if err != nil || len(r.codes) != 2 || r.codes[0] != "tr" || r.codes[1] != "en" || !r.set {
+		t.Fatalf("%+v %v", r, err)
+	}
+	if r, _ := requestLanguage("tr,auto"); !r.set || r.code != "" || r.codes != nil {
+		t.Errorf("auto in a list: %+v", r)
+	}
+	if r, _ := requestLanguage("tr,tr"); r.code != "tr" || r.codes != nil {
+		t.Errorf("one distinct code: %+v", r)
+	}
+	for _, bad := range []string{"tr,", ",tr", "tr,,en", "tr,e n"} {
+		if _, err := requestLanguage(bad); err == nil {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+}
