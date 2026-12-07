@@ -152,8 +152,9 @@ type Refiner interface {
 var ErrRefinerUnavailable = errors.New("asr refiner unavailable")
 
 // RefinerHealth is implemented by a supervised refiner: it reports how it is
-// doing ("off", "up", "restarting", "down", or "idle" for a worker stopped on
-// purpose after a quiet spell, which the next call starts again) and how
+// doing ("off", "up", "restarting", "down", "idle" for a worker stopped on
+// purpose after a quiet spell, which the next call starts again, or
+// "idle-failed" when that start failed and is refused for a back-off) and how
 // long a caller should wait before sending again what it had to refuse.
 // /health and /convert use it, so a dead refiner is visible instead of
 // turning into a stream of 500s.

@@ -170,7 +170,8 @@ type Server struct {
 	corrector *core.Corrector
 	refiner   core.Refiner // optional second pass for /live utterances
 	speakers  core.SpeakerLabeler
-	openVAD   func() (core.VADProvider, func()) // per-session voice activity detector
+	openVAD   func() (core.VADProvider, func())              // per-session voice activity detector
+	decode    func(context.Context, string) ([]int16, error) // upload decoder; nil: ffmpeg
 
 	host  string // listen address; loopback unless set
 	token string // access token (--token); required on every route except /health when non-empty
@@ -231,6 +232,19 @@ func (s *Server) SetSpeakers(l core.SpeakerLabeler) { s.speakers = l }
 
 // SetRefiner enables background re-transcription of /live utterances.
 func (s *Server) SetRefiner(r core.Refiner) { s.refiner = r }
+
+// SetDecoder replaces how /convert decodes an upload to 16 kHz mono PCM
+// (default: ffmpeg), so tests need no ffmpeg. The container check that runs
+// ffmpeg before decoding is skipped with it.
+func (s *Server) SetDecoder(f func(context.Context, string) ([]int16, error)) { s.decode = f }
+
+// decodeUpload decodes an upload with the configured decoder.
+func (s *Server) decodeUpload(ctx context.Context, path string) ([]int16, error) {
+	if s.decode != nil {
+		return s.decode(ctx, path)
+	}
+	return decodeFile(ctx, path)
+}
 
 // SetCorrector installs word corrections applied to every transcript.
 func (s *Server) SetCorrector(c *core.Corrector) { s.corrector = c }
@@ -505,7 +519,10 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		// "off" (none configured), "up" (helper alive), "restarting" (died,
 		// the supervisor is bringing it back), "down" (given up) or "idle"
 		// (stopped after --refine-idle-exit without use; the next request
-		// starts it again).
+		// starts it again) or "idle-failed" (that start failed; requests are
+		// refused with 503 + Retry-After until a back-off has run out).
+		// "status" above stays "ok" in all of them: the plugin itself is
+		// healthy, and the refiner state says what refinement can do.
 		"refiner": s.refinerState(),
 		"model":   map[string]bool{"loaded": s.modelLoaded.Load()},
 	})
@@ -616,7 +633,12 @@ func (s *Server) handleConvert(w http.ResponseWriter, r *http.Request) {
 	// Backstop for the declared-duration check: decoders stop at the cap.
 	ctx = core.WithMaxDecode(ctx, s.maxDuration)
 
-	if err := validateUpload(ctx, tmpPath); err != nil {
+	// A replaced decoder (SetDecoder, tests) stands in for ffmpeg here too.
+	var verr error
+	if s.decode == nil {
+		verr = validateUpload(ctx, tmpPath)
+	}
+	if err := verr; err != nil {
 		if st := decodeStatus(err); st == http.StatusServiceUnavailable {
 			writeDependencyMissing(w)
 		} else {
@@ -651,7 +673,7 @@ func (s *Server) handleConvert(w http.ResponseWriter, r *http.Request) {
 		}
 		// Offline path: Silero finds the speech, speaker turns are split and
 		// the accurate model transcribes each piece (no streaming model needed).
-		pcm, err := core.DecodeFile(ctx, tmpPath)
+		pcm, err := s.decodeUpload(ctx, tmpPath)
 		if err != nil {
 			if errors.Is(err, core.ErrTooLong) {
 				s.writeTooLong(w)
@@ -808,7 +830,7 @@ func (s *Server) transcribe(ctx context.Context, engine core.Transcriber, lt cor
 		segs, err := engine.TranscribeFile(ctx, path)
 		return segs, s.language, err
 	}
-	pcm, err := decodeFile(ctx, path)
+	pcm, err := s.decodeUpload(ctx, path)
 	if err != nil {
 		return nil, "", fmt.Errorf("whisper: %w", err)
 	}
