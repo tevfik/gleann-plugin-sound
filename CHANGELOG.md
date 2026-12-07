@@ -18,6 +18,17 @@
     with it. If detection fails, or no candidate reaches a probability of 0.1 (an absolute probability over all
     languages, not a share among the candidates: a heuristic tuned on short clips), the first candidate is used, so list
     the preferred language first.
+- `plugin-serve --refine-idle-exit <duration>` (and `refine_idle_exit` in `sound.json`, also in the settings form) stops
+  the `--refine-model` helper after that long without a refinement, which frees all of its memory (the model mapping
+  plus what inference allocated and a running helper keeps), and starts it again on the next request, which waits for
+  the model to load. Default `0`: the helper stays loaded, as before.
+  - A call in progress keeps the helper; the clock starts when the last call ends. Calls that arrive while it is being
+    started again share that one start, and a new helper is started only after the stopped one has exited.
+  - The stop is not a crash: no restart, no back-off, nothing counted toward `down`. `/health` reports
+    `"refiner": "idle"` and stays healthy. A start from idle that fails answers 503 with `Retry-After` (state stays
+    `idle`; the next request tries again).
+  - Only the refiner has it. The `tc` backend's batch helper (`/convert` without a refine model) and the per-session
+    `/live` helpers are unchanged; `listen` and `dictate` keep their refiner loaded.
 
 ## [v1.3.4] — 2026-12-05
 

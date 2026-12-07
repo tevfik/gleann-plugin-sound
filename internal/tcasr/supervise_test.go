@@ -89,7 +89,10 @@ func killHelperSync(h *helper) {
 // handshake, then one JSON reply per request — 'T' with "ok" (overridable
 // per spawn through GLEANN_TEST_HELPER_TEXT), 'F' with "hello", 'R' and 'A'
 // with ok/empty lines, and a clean exit on 'Q'. It never exits on its own;
-// tests kill it through the supervision hooks.
+// tests kill it through the supervision hooks. GLEANN_TEST_HELPER_DELAY_MS
+// makes every 'T' take that long (a call in progress), and
+// GLEANN_TEST_HELPER_QUIT_DELAY_MS makes quitting take that long (a process
+// that is slow to go away).
 func TestMain(m *testing.M) {
 	if os.Getenv("GLEANN_TEST_HELPER_TAG") == "" {
 		os.Exit(m.Run())
@@ -103,14 +106,20 @@ func TestMain(m *testing.M) {
 		os.Exit(1) // a helper that loads and then crashes at once
 	}
 	dieAfterA, _ := strconv.Atoi(os.Getenv("GLEANN_TEST_HELPER_DIE_AT_A")) // crash on the Nth 'A'
+	tDelay, _ := strconv.Atoi(os.Getenv("GLEANN_TEST_HELPER_DELAY_MS"))
+	quitDelay, _ := strconv.Atoi(os.Getenv("GLEANN_TEST_HELPER_QUIT_DELAY_MS"))
+	quit := func() {
+		time.Sleep(time.Duration(quitDelay) * time.Millisecond)
+		os.Exit(0)
+	}
 	aSeen := 0
 	var op [1]byte
 	for {
 		if _, err := os.Stdin.Read(op[:]); err != nil {
-			os.Exit(0) // stdin closed: the supervision reaper ended the pipe
+			quit() // stdin closed: the supervision reaper ended the pipe
 		}
 		if op[0] == 'Q' {
-			os.Exit(0)
+			quit()
 		}
 		if op[0] == 'A' {
 			aSeen++
@@ -130,6 +139,7 @@ func TestMain(m *testing.M) {
 		var reply string
 		switch op[0] {
 		case 'T':
+			time.Sleep(time.Duration(tDelay) * time.Millisecond)
 			reply = textReply
 		case 'F':
 			reply = `{"text":"hello"}` + "\n"

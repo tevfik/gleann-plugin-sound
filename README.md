@@ -298,6 +298,14 @@ server's `--language`.) The sidecar is a separate process because whisper.cpp an
 transcribe.cpp each bring their own statically linked ggml; it also isolates crashes.
 Each `/live` session starts its own sidecar (~0.8 GB of RAM each).
 
+On a machine short of memory, `plugin-serve --refine-idle-exit 10m` (or `"refine_idle_exit": "10m"` in `sound.json`)
+stops the refiner's sidecar after 10 minutes without a refinement and gives back all of its memory: the model mapping
+and what inference allocated, which a running sidecar keeps. The next utterance or `/convert` starts it again and waits
+for the model to load, so that request is slower by the load time. A call in progress is never cut short, and the clock
+starts again when the last call ends. While stopped, `/health` reports `"refiner": "idle"` and stays `"status": "ok"`;
+the stop is not counted as a crash. If starting it again fails (for example, the memory is in use by then), that request
+gets 503 with `Retry-After` and the next one tries again. The default `0` keeps the sidecar loaded.
+
 ### Accuracy on real speech
 
 The FLEURS numbers above are read speech. To check conversational speech, four
@@ -764,8 +772,8 @@ From gleann: `gleann tui` → **Plugins** → *gleann-plugin-sound* → `c` open
 ### Settings in the gleann Web UI
 
 gleann's Web UI (**System → Plugins → Configure**) edits the same settings as the TUI's Setup:
-language, backend, model, refine model, ONNX provider, audio source, hotkey, output directory and
-speaker threshold. `plugin-serve` describes the form itself (`GET /settings`) and saves it
+language, backend, model, refine model, idle stop of the refine model, ONNX provider, audio source, hotkey, output
+directory and speaker threshold. `plugin-serve` describes the form itself (`GET /settings`) and saves it
 (`PUT /settings`, all-or-nothing validation, written to `~/.gleann/sound.json`); gleann starts the
 plugin if it is not running and proxies both calls as `/api/plugins/gleann-plugin-sound/settings`.
 Changes apply after restarting `plugin-serve` and the dictate service. Off loopback the

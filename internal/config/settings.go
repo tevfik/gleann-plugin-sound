@@ -6,6 +6,7 @@ import (
 	"os"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/tevfik/gleann/modules/settings"
 )
@@ -75,6 +76,16 @@ func Settings() *settings.Registry[Config] {
 				OptionsFrom: func(c *Config) ([]settings.Option, error) { return installedModels(c, true), nil },
 				Bind:        func(c *Config) any { return &c.RefineModel },
 				Check:       func(_ *Config, v any) (any, error) { return existingPath(v.(string)) }},
+			{Key: "refine_idle_exit", Label: "Stop idle refiner after", Type: settings.Text, Group: "Recognition",
+				Help: "plugin-serve: stop the refine model's helper after this long without a request (e.g. 10m), freeing its memory; the next request loads it again. Empty or 0 = keep it loaded.",
+				Bind: func(c *Config) any { return &c.RefineIdleExit },
+				Check: func(_ *Config, v any) (any, error) {
+					s := strings.TrimSpace(v.(string))
+					if _, err := ParseIdleExit(s); err != nil {
+						return nil, err
+					}
+					return s, nil
+				}},
 			{Key: "execution_provider", Label: "ONNX execution provider", Type: settings.Select, Group: "Recognition", Default: "auto",
 				Options: settings.Opts("auto", "Auto (CUDA when available)", "cuda", "CUDA", "cpu", "CPU"),
 				Bind:    func(c *Config) any { return &c.ExecutionProvider }},
@@ -134,6 +145,20 @@ func Settings() *settings.Registry[Config] {
 				Bind:      func(c *Config) any { return &c.DictateSpeakerThreshold }},
 		},
 	}
+}
+
+// ParseIdleExit reads refine_idle_exit / --refine-idle-exit: a Go duration
+// ("90s", "10m"), where empty and "0" mean never.
+func ParseIdleExit(v string) (time.Duration, error) {
+	v = strings.TrimSpace(v)
+	if v == "" || v == "0" {
+		return 0, nil
+	}
+	d, err := time.ParseDuration(v)
+	if err != nil || d < 0 {
+		return 0, fmt.Errorf("use a duration such as 10m or 90s, or 0 to keep the refiner loaded")
+	}
+	return d, nil
 }
 
 // installedModels lists the downloaded models: the refiners, or the others.

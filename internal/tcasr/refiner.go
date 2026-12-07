@@ -6,6 +6,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/tevfik/gleann-plugin-sound/internal/core"
 )
@@ -80,7 +81,15 @@ func (r *Refiner) Refine(ctx context.Context, pcm []int16) (string, error) {
 	return strings.TrimSpace(rep.Text), nil
 }
 
-// Status is "off", "up", "restarting" or "down" for /health.
+// SetIdleExit stops the helper after d without a Refine call and starts it
+// again on the next one, which then waits for the model to load (0, the
+// default: the helper stays up). Stopping it gives back everything it holds:
+// the model mapping and the memory inference allocated, which a running
+// helper keeps. The stop is not a failure: no restart runs, Status reports
+// "idle", and /health stays healthy.
+func (r *Refiner) SetIdleExit(d time.Duration) { r.sup.setIdleExit(d) }
+
+// Status is "off", "up", "restarting", "down" or "idle" for /health.
 func (r *Refiner) Status() string { return r.sup.status() }
 
 // RetryAfter is the seconds a refused /convert should tell the caller to

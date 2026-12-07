@@ -503,7 +503,9 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		// at most once per depProbeTTL so /health stays fast).
 		"deps": s.dependencies(r.Context()),
 		// "off" (none configured), "up" (helper alive), "restarting" (died,
-		// the supervisor is bringing it back) or "down" (given up).
+		// the supervisor is bringing it back), "down" (given up) or "idle"
+		// (stopped after --refine-idle-exit without use; the next request
+		// starts it again).
 		"refiner": s.refinerState(),
 		"model":   map[string]bool{"loaded": s.modelLoaded.Load()},
 	})

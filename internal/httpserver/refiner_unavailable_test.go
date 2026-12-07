@@ -25,7 +25,7 @@ func (s stubRefiner) RetryAfter() int                                 { return s
 
 // /health carries the supervision's own state, including "restarting".
 func TestHealthReportsRefinerSupervisionState(t *testing.T) {
-	for _, st := range []string{"up", "restarting", "down"} {
+	for _, st := range []string{"up", "restarting", "down", "idle"} {
 		s := New(nil, "en", 0)
 		s.SetRefiner(stubRefiner{status: st})
 		ts := httptest.NewServer(s.Handler())

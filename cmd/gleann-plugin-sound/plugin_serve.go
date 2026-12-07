@@ -116,6 +116,10 @@ Register this plugin with 'gleann-plugin-sound install' before use.`,
 				}
 			}
 			if refineModel != "" {
+				idleExit, ierr := resolveRefineIdleExit(cmd)
+				if ierr != nil {
+					return ierr
+				}
 				r, rerr := tcasr.NewRefiner(config.ExpandPath(refineModel), language)
 				if rerr != nil {
 					return fmt.Errorf("refiner: %w", rerr)
@@ -123,6 +127,10 @@ Register this plugin with 'gleann-plugin-sound install' before use.`,
 				defer func() { _ = httpserver.BoundedClose("refiner", r.Close) }()
 				srv.SetRefiner(r)
 				log.Printf("[plugin-serve] /live refinement on (%s)", refineModel)
+				if idleExit > 0 {
+					r.SetIdleExit(idleExit)
+					log.Printf("[plugin-serve] refiner helper stops after %s without a request and starts again on the next one", idleExit)
+				}
 			}
 			srv.SetPluginToken(pluginToken)
 			srv.SetMaxDuration(maxDuration)
@@ -224,6 +232,8 @@ Run it from the installed copy, not from a build directory.`,
 		"Label /live utterances with their speaker (auto-on once voices are enrolled; --speakers=false disables)")
 	cmd.Flags().String("refine-model", "",
 		"GGUF model (Qwen3-ASR) that re-transcribes each /live utterance after it ends ({\"type\":\"refined\"}). Default: refine_model from sound.json; --refine-model=off disables")
+	cmd.Flags().String("refine-idle-exit", "",
+		"Stop the --refine-model helper after this long without a request (e.g. 10m), freeing its memory; the next request starts it again and waits for the model to load. Default: refine_idle_exit from sound.json; 0 keeps it loaded")
 	cmd.Flags().String("max-duration", httpserver.DefaultMaxDuration.String(),
 		"Longest media /convert accepts (413 beyond it; 0 disables; env GLEANN_SOUND_MAX_DURATION)")
 	cmd.Flags().Int("max-live", httpserver.DefaultMaxLive, "Maximum concurrent /live sessions")

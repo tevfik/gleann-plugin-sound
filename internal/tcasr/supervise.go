@@ -42,6 +42,11 @@ import (
 //     terminal "down" state: /health then reports the refiner down with a
 //     long Retry-After, and the model is not loaded over and over on a
 //     machine that cannot hold it.
+//   - Optionally (idleExit > 0) a helper that has had no call for idleExit is
+//     stopped on purpose, which gives its memory (the model mapping and what
+//     inference allocated) back to the machine. That is not a death: nothing
+//     is counted, no restart runs, the state is "idle", and the next call
+//     starts a helper again and waits for it to load.
 //
 // The supervisor owns only helper processes: mode/model/language are fixed
 // at construction, because spawning happens without the lock held and
@@ -70,6 +75,17 @@ const (
 	// goes down, so a crash loop is bounded.
 	defaultIdleMax = 6
 	idleWindow     = time.Hour
+)
+
+// Idle exit (idleExit > 0).
+const (
+	// stateIdle: the helper was stopped because it had no call for idleExit;
+	// the next call starts it again. It is healthy, not a failure.
+	stateIdle = "idle"
+	// wakeWindow is how long a call waits for a helper that is being started
+	// again after an idle stop: what it waits for is the model load, which
+	// startHelper allows 3 minutes.
+	wakeWindow = 3*time.Minute + 10*time.Second
 )
 
 // How a caller that found no live helper should treat the automatic restart.
@@ -131,6 +147,17 @@ type supervisor struct {
 	ready      chan struct{} // closed and replaced on every state/h change
 	stop       chan struct{} // closed to interrupt the back-off sleep (lazily)
 	stopClosed bool          // stop has been closed
+	// idleExit stops a helper that had no call for this long (0: never).
+	// idleTimer is the pending stop; activity counts calls, so a timer armed
+	// before a call is recognised as stale. stopDone is open while an idle
+	// stop is shutting the old process down: a new helper is not started,
+	// and close() does not return, before it is gone. waking is set while a
+	// start brings a helper back from idle.
+	idleExit  time.Duration
+	idleTimer *time.Timer
+	activity  uint64
+	stopDone  chan struct{}
+	waking    bool
 	// failNext / failAll make the next (or every) restart fail: the tests
 	// use them to keep a restart pending or to force the terminal state.
 	failNext  bool
@@ -213,9 +240,11 @@ func (s *supervisor) backoff(attempt int) time.Duration {
 	return backoffDelay(attempt, defaultBackoff)
 }
 
-// status is what /health reports for this helper: "off", "up", "restarting"
-// or "down". A supervisor that was never started is off; one whose helper
-// died and whose restarts keep failing is down until the process goes away.
+// status is what /health reports for this helper: "off", "up", "restarting",
+// "down" or "idle". A supervisor that was never started is off; one whose
+// helper died and whose restarts keep failing is down until the process goes
+// away; one whose helper was stopped for being unused (idleExit) is idle until
+// the next call starts it again.
 func (s *supervisor) status() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -260,6 +289,12 @@ func (s *supervisor) unavailableLocked() error {
 	if s.state == stateDown {
 		return fmt.Errorf("%w: the refiner failed repeatedly, restart the plugin", ErrRefinerUnavailable)
 	}
+	if s.state == stateIdle {
+		if s.last != nil {
+			return fmt.Errorf("%w: starting it again after an idle stop failed (%v)", ErrRefinerUnavailable, s.last)
+		}
+		return fmt.Errorf("%w: it was stopped while idle and is starting again", ErrRefinerUnavailable)
+	}
 	if s.last != nil {
 		return fmt.Errorf("%w: its process died and is being restarted (%v)", ErrRefinerUnavailable, s.last)
 	}
@@ -292,10 +327,19 @@ func (s *supervisor) spawn() (*helper, error) {
 func (s *supervisor) adopt(h *helper, spawnErr error) error {
 	s.mu.Lock()
 	s.starting = false
+	waking := s.waking
+	s.waking = false
 	if spawnErr != nil {
 		s.last = spawnErr
 		s.fireLocked()
 		s.mu.Unlock()
+		if waking {
+			// The helper was stopped on purpose and could not be brought
+			// back (the memory it gave back may be in use now). That is a
+			// temporary refusal, answered 503 + Retry-After; the state stays
+			// idle and the next call tries again.
+			return fmt.Errorf("%w: starting it again after an idle stop failed: %v", ErrRefinerUnavailable, spawnErr)
+		}
 		return spawnErr
 	}
 	armed, adopted := s.installLocked(h)
@@ -331,6 +375,7 @@ func (s *supervisor) installLocked(h *helper) (armed, adopted bool) {
 	s.h, s.state, s.last, s.proven = h, stateUp, nil, false
 	s.upSince, s.inflight, s.callDied = s.now(), 0, nil
 	armed = h.setOnExit(s.died)
+	s.armIdleLocked()
 	s.fireLocked()
 	return armed, true
 }
@@ -538,10 +583,27 @@ func (s *supervisor) ensure(ctx context.Context, policy int) error {
 			s.mu.Unlock()
 			return err
 		}
+		if s.stopDone != nil {
+			// An idle stop is still shutting the old process down. Starting
+			// the new one only after it is gone keeps two copies of the
+			// model from being in memory at once.
+			done := s.stopDone
+			s.mu.Unlock()
+			select {
+			case <-done:
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+			continue
+		}
 		if !s.loop && !s.starting {
 			// Nobody is starting one: do it here, outside the lock, so
 			// health checks and other calls are not blocked by the load.
 			s.starting = true
+			if s.state == stateIdle {
+				s.waking = true
+				log.Printf("[tc] %s helper was stopped while idle, starting it again", s.mode)
+			}
 			s.mu.Unlock()
 			h, err := s.spawn()
 			if aerr := s.adopt(h, err); aerr != nil {
@@ -549,12 +611,18 @@ func (s *supervisor) ensure(ctx context.Context, policy int) error {
 			}
 			continue
 		}
-		if policy != waitAlways && !(policy == waitIfPromising && s.fails == 0) {
+		if policy != waitAlways && !(policy == waitIfPromising && (s.fails == 0 || s.waking)) {
 			err := s.unavailableLocked()
 			s.mu.Unlock()
 			return err
 		}
 		ready, win := s.ready, s.window()
+		if s.waking {
+			// Another call is bringing the helper back from idle: that is a
+			// model load, not a restart after a death, and takes as long as
+			// the load does.
+			win = wakeWindow
+		}
 		if ready == nil {
 			s.ready = make(chan struct{})
 			ready = s.ready
@@ -577,7 +645,9 @@ func (s *supervisor) awaitHelper(ctx context.Context, ready chan struct{}, win t
 				s.mu.Unlock()
 				return nil
 			}
-			if s.closed || s.state == stateDown {
+			if s.closed || s.state == stateDown || (s.state == stateIdle && !s.starting) {
+				// Closed, given up, or the start that was bringing the
+				// helper back from idle failed: nothing is coming.
 				err := s.unavailableLocked()
 				s.mu.Unlock()
 				return err
@@ -621,18 +691,10 @@ func (s *supervisor) run(ctx context.Context, policy int, op byte, pcm []int16) 
 	if err := ctx.Err(); err != nil {
 		return reply{}, err
 	}
-	if err := s.ensure(ctx, policy); err != nil {
-		return reply{}, err
-	}
-	hp, err := s.forCall()
+	hp, err := s.acquire(ctx, policy)
 	if err != nil {
 		return reply{}, err
 	}
-	s.mu.Lock()
-	if s.h == hp {
-		s.inflight++
-	}
-	s.mu.Unlock()
 	rep, err := hp.call(op, pcm)
 	if err == nil {
 		s.endCall(hp, false)
@@ -665,17 +727,49 @@ func (s *supervisor) run(ctx context.Context, policy int, op byte, pcm []int16) 
 	}
 	// This call - and only this call - now waits for the automatic restart
 	// and retries once on the replacement.
-	if uerr := s.ensure(ctx, waitAlways); uerr != nil {
-		return reply{}, uerr
-	}
-	hp2, ferr := s.forCall()
+	hp2, ferr := s.acquire(ctx, waitAlways)
 	if ferr != nil {
 		return reply{}, ferr
 	}
 	if hp2 == hp {
+		s.endCall(hp2, false)
 		return rep, err // no replacement: report the original failure
 	}
-	return hp2.call(op, pcm)
+	rep2, err2 := hp2.call(op, pcm)
+	s.endCall(hp2, err2 != nil && hp2.deadErr() != nil)
+	if err2 == nil {
+		s.markProven(hp2)
+	}
+	return rep2, err2
+}
+
+// acquire makes sure a helper is usable and hands it out for one call. The
+// call is counted in the same critical section that found the helper, so an
+// idle stop can never take the helper away between the two; one that took it
+// just before is simply waited out and the helper started again.
+func (s *supervisor) acquire(ctx context.Context, policy int) (*helper, error) {
+	for {
+		if err := s.ensure(ctx, policy); err != nil {
+			return nil, err
+		}
+		s.mu.Lock()
+		if hp := s.h; hp != nil {
+			s.inflight++
+			s.activity++
+			if s.idleTimer != nil {
+				s.idleTimer.Stop()
+				s.idleTimer = nil
+			}
+			s.mu.Unlock()
+			return hp, nil
+		}
+		again := s.state == stateIdle && !s.closed
+		err := s.unavailableLocked()
+		s.mu.Unlock()
+		if !again {
+			return nil, err
+		}
+	}
 }
 
 // endCall closes the in-flight accounting of one call; broke records that the
@@ -688,6 +782,9 @@ func (s *supervisor) endCall(hp *helper, broke bool) {
 		}
 		if s.inflight > 0 {
 			s.inflight--
+		}
+		if s.inflight == 0 && !broke {
+			s.armIdleLocked()
 		}
 	}
 	s.mu.Unlock()
@@ -703,14 +800,60 @@ func (s *supervisor) markProven(hp *helper) {
 	s.mu.Unlock()
 }
 
-// forCall hands out the current helper.
-func (s *supervisor) forCall() (*helper, error) {
+// setIdleExit sets how long a helper may go without a call before it is
+// stopped (0 or less: never). A helper already running starts its idle clock
+// now.
+func (s *supervisor) setIdleExit(d time.Duration) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.h != nil {
-		return s.h, nil
+	if d < 0 {
+		d = 0
 	}
-	return nil, s.unavailableLocked()
+	s.idleExit = d
+	s.armIdleLocked()
+}
+
+// armIdleLocked (re)starts the idle clock of the installed helper: it is
+// called when a helper is installed and when the last running call ends. A
+// call in progress, or no idleExit, leaves no clock running.
+func (s *supervisor) armIdleLocked() {
+	if s.idleTimer != nil {
+		s.idleTimer.Stop()
+		s.idleTimer = nil
+	}
+	if s.idleExit <= 0 || s.closed || s.h == nil || s.inflight > 0 {
+		return
+	}
+	h, seen := s.h, s.activity
+	s.idleTimer = time.AfterFunc(s.idleExit, func() { s.idleStop(h, seen) })
+}
+
+// idleStop stops helper h if nothing has used it since its idle clock was
+// armed (seen is the call count then). Like close(), it detaches the helper
+// before shutting it down, so the reaper's death hook finds it already gone:
+// no failure is counted and no restart loop starts. The next call starts a
+// helper again through ensure().
+func (s *supervisor) idleStop(h *helper, seen uint64) {
+	s.mu.Lock()
+	if s.closed || s.h != h || s.inflight > 0 || s.activity != seen || s.state != stateUp {
+		s.mu.Unlock()
+		return // in use again, replaced, or closed since the clock was armed
+	}
+	done := make(chan struct{})
+	s.h, s.state, s.last, s.callDied = nil, stateIdle, nil, nil
+	s.idleTimer, s.stopDone = nil, done
+	idle := s.idleExit
+	s.fireLocked()
+	s.mu.Unlock()
+	log.Printf("[tc] %s helper unused for %s, stopping it to free its memory (it starts again on the next call)", s.mode, idle)
+	_ = h.close()
+	s.mu.Lock()
+	if s.stopDone == done {
+		s.stopDone = nil
+	}
+	s.fireLocked()
+	s.mu.Unlock()
+	close(done)
 }
 
 // close stops supervising: no more restarts, and the helper is asked to quit.
@@ -726,6 +869,11 @@ func (s *supervisor) close() error {
 	s.state = stateOff
 	dead := s.h
 	s.h = nil
+	if s.idleTimer != nil {
+		s.idleTimer.Stop()
+		s.idleTimer = nil
+	}
+	stopping := s.stopDone
 	if s.stop != nil && !s.stopClosed {
 		close(s.stop)
 		s.stopClosed = true
@@ -734,6 +882,12 @@ func (s *supervisor) close() error {
 	s.mu.Unlock()
 	if dead != nil {
 		_ = dead.close()
+	}
+	if stopping != nil {
+		// An idle stop is shutting the previous helper down; it is bounded
+		// by helper.close (a kill after 500 ms), and close() promises that
+		// no helper process outlives it.
+		<-stopping
 	}
 	return nil
 }

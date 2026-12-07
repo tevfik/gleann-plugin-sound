@@ -47,6 +47,11 @@ type Config struct {
 	// RefineModel is a GGUF model (Qwen3-ASR) that re-transcribes finished
 	// utterances in the background; see 'listen --refine-model'.
 	RefineModel string `json:"refine_model,omitempty"`
+	// RefineIdleExit stops the refiner's helper process after this long
+	// without a request (a Go duration such as "10m"; empty or "0": never),
+	// which gives its memory back; the next request starts it again and waits
+	// for the model to load. plugin-serve's --refine-idle-exit overrides it.
+	RefineIdleExit string `json:"refine_idle_exit,omitempty"`
 
 	// SpeakerModel is the TitaNet ONNX file (default
 	// ~/.gleann/models/nemo_en_titanet_small.onnx); SpeakerThreshold the cosine

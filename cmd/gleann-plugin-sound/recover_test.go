@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/tevfik/gleann-plugin-sound/internal/core"
 )
@@ -61,6 +62,40 @@ func TestResolveRefineModel(t *testing.T) {
 	for in, want := range map[string]string{"": "/models/qwen.gguf", "off": "", "NONE": "", "/other.gguf": "/other.gguf"} {
 		if got := resolveRefineModel(in); got != want {
 			t.Errorf("resolveRefineModel(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestResolveRefineIdleExit(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	if err := os.MkdirAll(filepath.Join(home, ".gleann"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cfg := `{"refine_idle_exit":"10m","completed":true}`
+	if err := os.WriteFile(filepath.Join(home, ".gleann", "sound.json"), []byte(cfg), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		flag string // "" = not given
+		want time.Duration
+		bad  bool
+	}{
+		{"", 10 * time.Minute, false}, // from sound.json
+		{"90s", 90 * time.Second, false},
+		{"0", 0, false}, // the flag switches a configured idle exit off
+		{"-1s", 0, true},
+		{"ten", 0, true},
+	} {
+		cmd := newPluginServeCmd()
+		if tc.flag != "" {
+			if err := cmd.Flags().Set("refine-idle-exit", tc.flag); err != nil {
+				t.Fatal(err)
+			}
+		}
+		got, err := resolveRefineIdleExit(cmd)
+		if (err != nil) != tc.bad || got != tc.want {
+			t.Errorf("--refine-idle-exit %q: %v, %v; want %v, error %v", tc.flag, got, err, tc.want, tc.bad)
 		}
 	}
 }
