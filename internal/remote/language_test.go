@@ -28,10 +28,15 @@ type langServer struct {
 	noLangField   bool   // never put "language" in an answer
 	rejectVerbose bool   // 400 for response_format=verbose_json
 	unsupported   string // forced code that gets 400 unsupported_language
+	plainNoLang   bool   // plain json answers carry no language (OpenAI, whisper.cpp)
+	verboseStatus int    // HTTP status for verbose_json requests (0 = answer)
 
 	mu   sync.Mutex
-	reqs []struct{ lang, format string }
-	srv  *httptest.Server
+	reqs []struct {
+		lang, format string
+		bytes        int
+	}
+	srv *httptest.Server
 }
 
 func newLangServer(t *testing.T, ls *langServer) *Engine {
@@ -40,11 +45,23 @@ func newLangServer(t *testing.T, ls *langServer) *Engine {
 		_ = r.ParseMultipartForm(32 << 20)
 		lang, format := r.FormValue("language"), r.FormValue("response_format")
 		ls.mu.Lock()
-		ls.reqs = append(ls.reqs, struct{ lang, format string }{lang, format})
+		size := 0
+		if fh := r.MultipartForm.File["file"]; len(fh) > 0 {
+			size = int(fh[0].Size)
+		}
+		ls.reqs = append(ls.reqs, struct {
+			lang, format string
+			bytes        int
+		}{lang, format, size})
 		ls.mu.Unlock()
 		if lang != "" && lang == ls.unsupported {
 			w.WriteHeader(400)
 			_, _ = fmt.Fprint(w, `{"error":{"code":"unsupported_language","message":"language not supported"}}`)
+			return
+		}
+		if format == "verbose_json" && ls.verboseStatus != 0 {
+			w.WriteHeader(ls.verboseStatus)
+			_, _ = fmt.Fprint(w, `{"error":"boom"}`)
 			return
 		}
 		if format == "verbose_json" && ls.rejectVerbose {
@@ -60,7 +77,7 @@ func newLangServer(t *testing.T, ls *langServer) *Engine {
 			}
 		}
 		out := fmt.Sprintf(`{"text":"said in %s"`, used)
-		if !ls.noLangField && (format == "verbose_json" || ls.detected != "") && !(ls.detected == "" && lang == "") {
+		if !ls.noLangField && (format == "verbose_json" || !ls.plainNoLang) && !(ls.detected == "" && lang == "") {
 			out += fmt.Sprintf(`,"language":%q`, used)
 		}
 		_, _ = fmt.Fprint(w, out+"}")
@@ -207,6 +224,92 @@ func TestAutoLeavesItToTheServerAndReportsItsLanguage(t *testing.T) {
 	}
 	if got := strings.Join(ls.calls(), " "); got != "-/json -/json" {
 		t.Errorf("calls %s", got)
+	}
+}
+
+func TestAutoWithAJSONOnlyServerReportsNothing(t *testing.T) {
+	isolate(t)
+	ls := &langServer{detected: "fr", plainNoLang: true}
+	e := newLangServer(t, ls)
+	used, err := runFile(t, e, twoBursts(), "auto")
+	if err != nil || used != "" {
+		t.Fatalf("used %q, %v", used, err)
+	}
+}
+
+// Any failure of the detection request settles the file on the first
+// candidate: one detection attempt, then the pieces.
+func TestDetectionFailureSettlesOnTheFirstCandidate(t *testing.T) {
+	isolate(t)
+	for _, status := range []int{500, 401, 429, 422, 400} {
+		ls := &langServer{detected: "en", verboseStatus: status}
+		e := newLangServer(t, ls)
+		used, err := runFile(t, e, twoBursts(), "tr,en")
+		if err != nil || used != "tr" {
+			t.Fatalf("%d: used %q, %v", status, used, err)
+		}
+		if got := strings.Join(ls.calls(), " "); got != "-/verbose_json tr/json tr/json" {
+			t.Errorf("%d: calls %s", status, got)
+		}
+	}
+}
+
+// A live utterance of at most 30 s goes whole to the detection (nothing before
+// the first loud moment is cut); a longer one is sent again in full after it.
+func TestLiveDecidingUtteranceKeepsItsLeadingAudio(t *testing.T) {
+	isolate(t)
+	ctx := context.Background()
+	utter := func(sec int) []int16 { return append(make([]int16, sampleRate), loud(sec)...) }
+
+	ls := &langServer{detected: "en"}
+	st, _ := newLangServer(t, ls).NewLiveStreamLang("tr,en")
+	pcm := utter(5)
+	_, _ = st.Accept(ctx, pcm)
+	u, err := st.Flush(ctx)
+	if err != nil || u.Delta != "said in en" {
+		t.Fatalf("%q %v", u.Delta, err)
+	}
+	if ls.reqs[0].bytes != 44+len(pcm)*2 || len(ls.reqs) != 1 {
+		t.Errorf("detection sent %d bytes in %d requests, want the whole piece in 1", ls.reqs[0].bytes, len(ls.reqs))
+	}
+
+	ls = &langServer{detected: "en"}
+	st, _ = newLangServer(t, ls).NewLiveStreamLang("tr,en")
+	pcm = utter(40)
+	_, _ = st.Accept(ctx, pcm)
+	u, err = st.Flush(ctx)
+	if err != nil || u.Delta != "said in en" {
+		t.Fatalf("%q %v", u.Delta, err)
+	}
+	if got := strings.Join(ls.calls(), " "); got != "-/verbose_json en/json" || ls.reqs[1].bytes != 44+len(pcm)*2 || ls.reqs[0].bytes >= ls.reqs[1].bytes {
+		t.Errorf("calls %s, sizes %d %d", got, ls.reqs[0].bytes, ls.reqs[1].bytes)
+	}
+}
+
+func TestLongStreamWithAListDetects(t *testing.T) {
+	isolate(t)
+	ls := &langServer{detected: "en"}
+	e := newLangServer(t, ls)
+	e.SetLanguage("tr,en")
+	pcm := append(make([]int16, sampleRate), loud(70)...)
+	if _, err := e.TranscribeStreamSegments(context.Background(), pcm); err != nil {
+		t.Fatal(err)
+	}
+	if ls.calls()[0] != "-/verbose_json" {
+		t.Errorf("calls %v", ls.calls())
+	}
+	for _, c := range ls.calls()[1:] {
+		if c != "en/json" {
+			t.Errorf("calls %v", ls.calls())
+		}
+	}
+}
+
+func TestLanguageNamesCoverWhisper(t *testing.T) {
+	for in, want := range map[string]string{"Welsh": "cy", "galician": "gl", "Afrikaans": "af", "swahili": "sw", "tagalog": "tl", "cantonese": "yue", "Burmese": "my"} {
+		if got := normalizeLanguage(in); got != want {
+			t.Errorf("%q = %q, want %q", in, got, want)
+		}
 	}
 }
 

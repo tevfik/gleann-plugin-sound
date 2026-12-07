@@ -2,9 +2,9 @@ package remote
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"strings"
 	"sync"
 
@@ -15,10 +15,13 @@ import (
 // detected on (the whisper backend uses the same 30 s).
 const detectWindow = 30 * core.SampleRate
 
-// errVerboseRejected reports that the server refused response_format
-// verbose_json (several servers only offer json); the language cannot be
-// detected through it.
-var errVerboseRejected = errors.New("openai backend: the server does not accept response_format=verbose_json")
+// verboseRejectedError reports a 400 or 422 to the detection request (several
+// servers only offer json); the language cannot be detected through it.
+type verboseRejectedError struct{ detail string }
+
+func (e *verboseRejectedError) Error() string {
+	return "openai backend: the server refused response_format=verbose_json: " + e.detail
+}
 
 // UnsupportedLanguageError is the server's 400 "unsupported_language": the
 // model does not know the language the request forced.
@@ -37,17 +40,30 @@ func unsupportedLanguage(body []byte) bool {
 }
 
 // languageNames maps the English names servers such as OpenAI report in
-// verbose_json ("turkish") to the codes used everywhere else.
+// verbose_json ("turkish") to the codes used everywhere else: whisper's whole
+// language list and its aliases.
 var languageNames = map[string]string{
-	"arabic": "ar", "chinese": "zh", "czech": "cs", "danish": "da", "dutch": "nl",
-	"english": "en", "finnish": "fi", "french": "fr", "german": "de", "greek": "el",
-	"hebrew": "he", "hindi": "hi", "hungarian": "hu", "indonesian": "id", "italian": "it",
-	"japanese": "ja", "korean": "ko", "norwegian": "no", "persian": "fa", "polish": "pl",
-	"portuguese": "pt", "romanian": "ro", "russian": "ru", "spanish": "es", "swedish": "sv",
-	"thai": "th", "turkish": "tr", "ukrainian": "uk", "vietnamese": "vi", "bulgarian": "bg",
-	"catalan": "ca", "croatian": "hr", "serbian": "sr", "slovak": "sk", "slovenian": "sl",
-	"azerbaijani": "az", "urdu": "ur", "bengali": "bn", "tamil": "ta", "lithuanian": "lt",
-	"latvian": "lv", "estonian": "et", "malay": "ms",
+	"afrikaans": "af", "albanian": "sq", "amharic": "am", "arabic": "ar", "armenian": "hy",
+	"assamese": "as", "azerbaijani": "az", "bashkir": "ba", "basque": "eu", "belarusian": "be",
+	"bengali": "bn", "bosnian": "bs", "breton": "br", "bulgarian": "bg", "cantonese": "yue",
+	"catalan": "ca", "chinese": "zh", "croatian": "hr", "czech": "cs", "danish": "da", "dutch": "nl",
+	"english": "en", "estonian": "et", "faroese": "fo", "finnish": "fi", "french": "fr",
+	"galician": "gl", "georgian": "ka", "german": "de", "greek": "el", "gujarati": "gu",
+	"haitian": "ht", "hausa": "ha", "hawaiian": "haw", "hebrew": "he", "hindi": "hi",
+	"hungarian": "hu", "icelandic": "is", "indonesian": "id", "italian": "it", "japanese": "ja",
+	"javanese": "jw", "kannada": "kn", "kazakh": "kk", "khmer": "km", "korean": "ko", "lao": "lo",
+	"latin": "la", "latvian": "lv", "lingala": "ln", "lithuanian": "lt", "luxembourgish": "lb",
+	"macedonian": "mk", "malagasy": "mg", "malay": "ms", "malayalam": "ml", "maltese": "mt",
+	"maori": "mi", "marathi": "mr", "mongolian": "mn", "myanmar": "my", "nepali": "ne",
+	"norwegian": "no", "nynorsk": "nn", "occitan": "oc", "pashto": "ps", "persian": "fa",
+	"polish": "pl", "portuguese": "pt", "punjabi": "pa", "romanian": "ro", "russian": "ru",
+	"sanskrit": "sa", "serbian": "sr", "shona": "sn", "sindhi": "sd", "sinhala": "si", "slovak": "sk",
+	"slovenian": "sl", "somali": "so", "spanish": "es", "sundanese": "su", "swahili": "sw",
+	"swedish": "sv", "tagalog": "tl", "tajik": "tg", "tamil": "ta", "tatar": "tt", "telugu": "te",
+	"thai": "th", "tibetan": "bo", "turkish": "tr", "turkmen": "tk", "ukrainian": "uk", "urdu": "ur",
+	"uzbek": "uz", "vietnamese": "vi", "welsh": "cy", "yiddish": "yi", "yoruba": "yo",
+	"burmese": "my", "flemish": "nl", "valencian": "ca", "moldavian": "ro", "moldovan": "ro",
+	"castilian": "es", "letzeburgesch": "lb", "pushto": "ps", "panjabi": "pa", "sinhalese": "si",
 }
 
 // normalizeLanguage reduces a language as a server or user writes it to its
@@ -93,15 +109,6 @@ func first(c []string) string {
 		return ""
 	}
 	return c[0]
-}
-
-func contains(c []string, v string) bool {
-	for _, x := range c {
-		if x == v {
-			return true
-		}
-	}
-	return false
 }
 
 // langSession carries the language decision of one file, one /convert request
@@ -157,7 +164,7 @@ func (s *langSession) Language() string {
 	return s.seen
 }
 
-// decided reports whether a candidate list still waits for a decision.
+// undecided reports whether a candidate list still waits for a decision.
 func (s *langSession) undecided() bool { return len(s.codes) > 1 && s.chosen == "" }
 
 // detectFile decides a candidate list from the start of the whole file before
@@ -179,16 +186,20 @@ func (s *langSession) detectFile(ctx context.Context, pcm []int16) {
 	s.decide(ctx, pcm[start:min(len(pcm), start+detectWindow)])
 }
 
-// decide runs the detection request on pcm and fixes s.chosen. It returns the
-// text of that request when it was made in the chosen language. s.mu is held.
+// decide runs the detection request on pcm and fixes s.chosen: the detected
+// language when it is in the list, the first candidate on any other outcome
+// (a failed or refused request included), so one attempt settles the session
+// and a flaky detection cannot mix languages within a file. Only a cancelled
+// context leaves it open. It returns the text of the request when it was made
+// in the chosen language. s.mu is held.
 func (s *langSession) decide(ctx context.Context, pcm []int16) (string, bool) {
 	r, err := s.e.request(ctx, pcm, "", true)
 	switch {
-	case err != nil && !errors.Is(err, errVerboseRejected):
-		return "", false // a real failure: the caller sees it on the next request
+	case ctx.Err() != nil:
+		return "", false
 	case err != nil:
-		s.fallback("the server does not accept verbose_json")
-	case contains(s.codes, r.language):
+		s.fallback(err.Error())
+	case slices.Contains(s.codes, r.language):
 		s.chosen = r.language
 		return r.text, true
 	case r.language == "":
@@ -213,14 +224,19 @@ func (s *langSession) Refine(ctx context.Context, pcm []int16) (string, error) {
 	defer s.mu.Unlock()
 	if s.undecided() {
 		if start, end, ok := core.SpeechSpan(pcm); ok && end-start >= core.MinDetectSpeech {
-			window := pcm[start:min(len(pcm), start+detectWindow)]
+			// Up to the window the whole piece is sent, so no first word is
+			// lost; longer audio is cut at the first sound.
+			window := pcm
+			if len(pcm) > detectWindow {
+				window = pcm[start:min(len(pcm), start+detectWindow)]
+			}
 			// The detection reply already is the transcript when it was made
-			// in the language that won and covered the piece to its end.
-			if text, ok := s.decide(ctx, window); ok && start+len(window) == len(pcm) {
+			// in the language that won and covered the whole piece.
+			if text, ok := s.decide(ctx, window); ok && len(window) == len(pcm) {
 				return text, nil
 			}
 		}
-		if s.undecided() { // too short to decide, or the detection request failed
+		if s.undecided() { // too short to decide (or cancelled)
 			r, err := s.e.request(ctx, pcm, s.codes[0], false)
 			return r.text, err
 		}

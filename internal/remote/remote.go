@@ -63,7 +63,7 @@ type Options struct {
 	URL      string // server base URL, e.g. http://localhost:8000
 	Model    string // model name the server knows
 	APIKey   string // optional bearer token; never logged
-	Language string // ISO code; empty or "auto" omits the field
+	Language string // a code, a name or a candidate list "tr,en"; empty or "auto" omits the field
 
 	Timeout     time.Duration // per request; default DefaultTimeout
 	MaxResponse int64         // default MaxResponseBytes
@@ -239,9 +239,8 @@ func (e *Engine) TranscribeStreamSegments(ctx context.Context, pcm []int16) ([]c
 		}
 		return []core.Segment{{End: time.Duration(len(pcm)) * time.Second / sampleRate, Text: text}}, nil
 	}
-	vad, closeVAD := audio.OpenVAD()
-	defer closeVAD()
-	return pipeline.TranscribeFile(ctx, pcm, vad, e, pipeline.FileConfig{})
+	segs, _, err := e.TranscribePCMLang(ctx, pcm, pipeline.FileConfig{}, e.lang)
+	return segs, err
 }
 
 // TranscribeFile decodes the file (honouring the duration cap carried by ctx),
@@ -417,7 +416,7 @@ func (e *Engine) request(ctx context.Context, pcm []int16, lang string, verbose 
 				return reply{}, &UnsupportedLanguageError{Language: lang, Detail: e.excerpt(excerpt)}
 			}
 			if verbose {
-				return reply{}, errVerboseRejected
+				return reply{}, &verboseRejectedError{detail: e.excerpt(excerpt)}
 			}
 		}
 		return reply{}, fmt.Errorf("openai backend: server answered %s: %s", resp.Status, e.excerpt(excerpt))

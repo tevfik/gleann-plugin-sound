@@ -460,9 +460,12 @@ Behaviour to know:
   sound nothing is detected and the first candidate is used; in a live session short utterances do not decide, the
   first one with enough speech does. Servers give no probabilities, so the whisper backend's probability guards do
   not apply: list the majority language first. Ordinary requests stay `json`, so a server that only offers `json`
-  (and does not return `language`) works; a list then always means its first language. A language the server
-  rejects (`unsupported_language`) is an error naming it (`/convert`: HTTP 400). The `language` of a `/convert`
-  answer is the language forced or detected, or what the server reported when it chose (`auto`).
+  (and does not return `language`) works; a list then always means its first language. Any failure of the detection request (an error status, a timeout) settles the file or session on the first
+  language after one attempt, logged once. `dictate` opens a new live session per key press, so a list is decided again
+  on each press (one extra request per press). A language the server
+  rejects (`unsupported_language`) is an error naming it (`/convert`: HTTP 400 when the request named it, 500 when it is the plugin's own `--language`). The `language` of a
+  `/convert` answer is the language forced or detected; with `auto` it is what the server reported, or empty when it
+  named none (OpenAI returns `language` only in `verbose_json`).
 - `/live` works, but words appear after each pause (one request per utterance), not while speaking.
   A failed request (busy server, timeout) loses only that utterance: `/live` sends
   `{"type":"warning",...}`, `listen` and `dictate` log it, and the session goes on. `dictate` keeps

@@ -657,9 +657,9 @@ func (s *Server) handleConvert(w http.ResponseWriter, r *http.Request) {
 	// Optional per-request language: a form field "language" (a code such as
 	// "tr", a candidate list such as "tr,en", or "auto") overrides the
 	// server's language for this request. Only engines that take the language
-	// per call honour it (whisper); the others, and the refiner path, fix the
-	// language when they start and ignore the field. The answer names the
-	// language actually used.
+	// per call honour it (whisper, and the remote openai backend); the others,
+	// and the refiner path, fix the language when they start and ignore the
+	// field. The answer names the language actually used.
 	reqLang, langErr := requestLanguage(r.FormValue("language"))
 	if langErr != nil {
 		writeError(w, http.StatusBadRequest, langErr.Error())
@@ -737,7 +737,12 @@ func (s *Server) handleConvert(w http.ResponseWriter, r *http.Request) {
 			// A language the remote model does not know is the caller's input.
 			var ule *remote.UnsupportedLanguageError
 			if errors.As(err, &ule) {
-				writeError(w, http.StatusBadRequest, ule.Error())
+				if reqLang.set {
+					writeError(w, http.StatusBadRequest, ule.Error())
+				} else {
+					// The plugin's own language setting, not the caller's input.
+					writeError(w, http.StatusInternalServerError, fmt.Sprintf("the configured language is not supported by the server (change --language or sound.json): %v", ule))
+				}
 				return
 			}
 			writeError(w, http.StatusInternalServerError, fmt.Sprintf("transcription failed: %v", err))
@@ -868,10 +873,7 @@ func (s *Server) transcribe(ctx context.Context, engine core.Transcriber, lt cor
 				spec = rl.spec()
 			}
 			segs, used, err := lt.TranscribePCMLang(ctx, pcm, fc, spec)
-			if used == "" {
-				used = s.language
-			}
-			return segs, used, err
+			return segs, used, err // "" when it was left to the server and it named none
 		}
 		segs, err := ft.TranscribePCMWith(ctx, pcm, fc)
 		return segs, s.language, err

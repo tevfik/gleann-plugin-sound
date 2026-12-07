@@ -14,7 +14,10 @@
   first candidate (forced, the deciding piece sent again). Plain `json` stays the format of ordinary requests, so
   `json`-only servers keep working. The server's `unsupported_language` (400) is an error naming the language
   (`/convert`: HTTP 400). The `language` of the `/convert` answer is the one used or detected. The whisper backend's
-  probability guards cannot apply (servers report none).
+  probability guards cannot apply (servers report none). Any failure of the detection request settles on the first
+  candidate after one attempt; the whole utterance (up to 30 s) is sent for a live session's detection; `auto` reports
+  an empty language when the server names none; an unsupported language that comes from the plugin's own setting is a
+  500, not a 400.
 - Speaker naming, the split at speaker changes, corrections and progress now work with the `openai` (remote server)
   backend too. Before, only the `--refine-model` path built them: with `--backend openai` a file or a `/convert`
   upload came back with timed segments but no speakers. `transcribe` and `/convert` now run the same offline
