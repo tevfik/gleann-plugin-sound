@@ -147,8 +147,13 @@ func Settings() *settings.Registry[Config] {
 	}
 }
 
+// MinIdleExit is the shortest refine_idle_exit accepted: a helper reloaded
+// every few seconds costs more memory traffic and waiting than it saves.
+const MinIdleExit = time.Minute
+
 // ParseIdleExit reads refine_idle_exit / --refine-idle-exit: a Go duration
-// ("90s", "10m"), where empty and "0" mean never.
+// ("90s", "10m") of at least MinIdleExit, where empty and "0" mean never. A
+// shorter one is refused, like any other invalid value.
 func ParseIdleExit(v string) (time.Duration, error) {
 	v = strings.TrimSpace(v)
 	if v == "" || v == "0" {
@@ -157,6 +162,12 @@ func ParseIdleExit(v string) (time.Duration, error) {
 	d, err := time.ParseDuration(v)
 	if err != nil || d < 0 {
 		return 0, fmt.Errorf("use a duration such as 10m or 90s, or 0 to keep the refiner loaded")
+	}
+	if d == 0 {
+		return 0, nil
+	}
+	if d < MinIdleExit {
+		return 0, fmt.Errorf("%s is too short: the model would be reloaded all the time; use at least %s, or 0 to keep the refiner loaded", v, MinIdleExit)
 	}
 	return d, nil
 }

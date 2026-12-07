@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 )
 
@@ -362,6 +363,7 @@ func loadFile() *Config {
 	}
 	var cfg Config
 	if err := json.Unmarshal(data, &cfg); err != nil {
+		log.Printf("[config] %s is not valid and is ignored: %v", ConfigPath(), err)
 		return nil
 	}
 	return &cfg
@@ -510,4 +512,37 @@ func (c *Config) DictateThreshold() float64 {
 		return c.DictateSpeakerThreshold
 	}
 	return DefaultDictateSpeakerThreshold
+}
+
+// UnmarshalJSON reads sound.json. refine_idle_exit is a duration string such
+// as "10m", but a bare number is accepted as seconds ("refine_idle_exit": 600),
+// which is what a hand-edited file tends to hold; anything else is an error
+// instead of a file that decodes to nothing.
+func (c *Config) UnmarshalJSON(data []byte) error {
+	type plain Config
+	aux := struct {
+		*plain
+		RefineIdleExit json.RawMessage `json:"refine_idle_exit"`
+	}{plain: (*plain)(c)}
+	if err := json.Unmarshal(data, &aux); err != nil {
+		return err
+	}
+	raw := strings.TrimSpace(string(aux.RefineIdleExit))
+	switch {
+	case raw == "" || raw == "null":
+		c.RefineIdleExit = ""
+	case raw[0] == '"':
+		var s string
+		if err := json.Unmarshal(aux.RefineIdleExit, &s); err != nil {
+			return fmt.Errorf("refine_idle_exit: %w", err)
+		}
+		c.RefineIdleExit = s
+	default:
+		var secs float64
+		if err := json.Unmarshal(aux.RefineIdleExit, &secs); err != nil {
+			return fmt.Errorf("refine_idle_exit: use a duration such as \"10m\" or a number of seconds")
+		}
+		c.RefineIdleExit = strconv.FormatFloat(secs, 'f', -1, 64) + "s"
+	}
+	return nil
 }
