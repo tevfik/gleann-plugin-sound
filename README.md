@@ -520,9 +520,15 @@ pick the wrong language for short clips (Turkish heard as Hungarian), so set it 
   backends and `--refine-model` fix the language when they start: they ignore the field and use the server's language.
   The answer's `language` is the language actually used.
 - Whisper checks the code against its language list (unknown: HTTP 400); a region form such as `pt-br` is read as `pt`.
-- A list such as `tr,en` makes whisper detect once on the first 30 seconds and transcribe with the most probable
-  candidate. If no candidate reaches a probability of 0.1 (absolute, over all languages: a heuristic), the first listed
-  language is used, so list your preferred one first.
+- A list such as `tr,en` makes whisper detect once and transcribe the whole file with the most probable candidate: a
+  file gets **one language**, chosen from its first 30 seconds of speech (leading silence is skipped for detection;
+  the transcription itself is unchanged). A recording that switches language gets the language it starts in.
+- **List the corpus's majority language first.** The first listed language is the fallback whenever detection is not
+  trustworthy:
+  - the clip has under about 3 seconds of speech (a single word is often heard as English): detection is skipped;
+  - no candidate reaches an absolute probability of 0.1, or a candidate is under half the probability of the most
+    probable language overall (a language outside your list dominates, so the candidates are noise);
+  - detection fails.
 
 ### Quick setup
 

@@ -14,10 +14,12 @@
   - An English-only whisper model (`*.en.bin`) ignores the field too: it has nothing to choose from.
   - With whisper the codes are checked against whisper's own language list: an unknown one gets HTTP 400, a region form
     such as `pt-br` is read as `pt`. Without a field nothing changes for existing callers.
-  - A list runs language detection once on the first 30 seconds, picks the most probable candidate and transcribes
-    with it. If detection fails, or no candidate reaches a probability of 0.1 (an absolute probability over all
-    languages, not a share among the candidates: a heuristic tuned on short clips), the first candidate is used, so list
-    the preferred language first.
+  - A list runs language detection once, on the first 30 seconds of speech (leading silence is skipped; the
+    transcription itself is unchanged), picks the most probable candidate and transcribes the whole file with it: a
+    file gets one language. The first candidate is used when detection fails, when the clip has under about 3 seconds
+    of speech (detection is skipped), or when the best candidate is not trustworthy: under an absolute probability of
+    0.1 (over all languages, not a share among the candidates) or under half the probability of the most probable
+    language overall, which a language outside the list can dominate. List the corpus's majority language first.
 - `plugin-serve --refine-idle-exit <duration>` (and `refine_idle_exit` in `sound.json`, also in the settings form) stops
   the `--refine-model` helper after that long without a refinement, which frees all of its memory (the model mapping
   plus what inference allocated and a running helper keeps), and starts it again on the next request, which waits for
