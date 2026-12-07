@@ -150,6 +150,7 @@ var (
 	_ core.Transcriber             = (*Engine)(nil)
 	_ core.Refiner                 = (*Engine)(nil)
 	_ pipeline.PCMFileTranscriber  = (*Engine)(nil)
+	_ pipeline.LangFileTranscriber = (*Engine)(nil)
 	_ core.LanguageLiveTranscriber = (*Engine)(nil)
 )
 
@@ -185,13 +186,13 @@ func New(o Options) (*Engine, error) {
 	return e, nil
 }
 
-// SetLanguage sets the language field; "" and "auto" omit it.
+// SetLanguage sets the engine's language: a code ("tr", a name such as
+// "turkish" or a region form such as "pt-br" is read as "tr" / "pt"), a
+// comma list of candidates ("tr,en") or ""/"auto" to leave it to the server.
+// With candidates, transcribing a file or a live session detects the language
+// once (see langSession).
 func (e *Engine) SetLanguage(lang string) {
-	lang = strings.TrimSpace(lang)
-	if strings.EqualFold(lang, "auto") {
-		lang = ""
-	}
-	e.lang = strings.ToLower(lang)
+	e.lang = strings.Join(parseLanguages(lang), ",")
 }
 
 // Close is a no-op; the engine owns no process or model.
@@ -201,6 +202,10 @@ func (e *Engine) Close() error {
 }
 
 // Refine transcribes one piece of audio (core.Refiner).
+//
+// Refine keeps no state between calls, so with a candidate list it uses the
+// first candidate; the file and live paths (TranscribePCMLang, NewLiveStreamLang)
+// are the ones that detect.
 func (e *Engine) Refine(ctx context.Context, pcm []int16) (string, error) {
 	return e.transcribe(ctx, pcm)
 }
@@ -225,7 +230,7 @@ func (e *Engine) TranscribeStreamSegments(ctx context.Context, pcm []int16) ([]c
 		return nil, nil
 	}
 	if len(pcm) <= int(directPiece/time.Second)*sampleRate {
-		text, err := e.transcribe(ctx, pcm)
+		text, err := e.newSession(e.lang).Refine(ctx, pcm)
 		if err != nil {
 			return nil, err
 		}
@@ -259,11 +264,25 @@ func (e *Engine) TranscribeFileWith(ctx context.Context, path string, fc pipelin
 
 // TranscribePCMWith runs the offline pipeline on decoded audio (16 kHz mono)
 // with this engine as the refiner: the VAD finds the speech, the labeler in fc
-// names and splits it, and every piece is one request.
+// names and splits it, and every piece is one request. The language is the
+// engine's own (SetLanguage).
 func (e *Engine) TranscribePCMWith(ctx context.Context, pcm []int16, fc pipeline.FileConfig) ([]core.Segment, error) {
+	segs, _, err := e.TranscribePCMLang(ctx, pcm, fc, e.lang)
+	return segs, err
+}
+
+// TranscribePCMLang is TranscribePCMWith in lang for this call only (a code, a
+// candidate list "tr,en", or ""/"auto" for the server's own choice). It returns
+// the language actually used: the one forced, the one detected, or the one the
+// server reported ("" when it named none). A candidate list is decided once for
+// the whole file (see langSession.detectFile), as the whisper backend does.
+func (e *Engine) TranscribePCMLang(ctx context.Context, pcm []int16, fc pipeline.FileConfig, lang string) ([]core.Segment, string, error) {
+	sess := e.newSession(lang)
+	sess.detectFile(ctx, pcm)
 	vad, closeVAD := audio.OpenVAD()
 	defer closeVAD()
-	return pipeline.TranscribeFile(ctx, pcm, vad, e, fc)
+	segs, err := pipeline.TranscribeFile(ctx, pcm, vad, sess, fc)
+	return segs, sess.Language(), err
 }
 
 // NewLiveStream starts a buffering session (see liveStream).
@@ -271,18 +290,19 @@ func (e *Engine) NewLiveStream() (core.LiveStream, error) { return e.NewLiveStre
 
 // NewLiveStreamLang starts a session with its own language.
 func (e *Engine) NewLiveStreamLang(lang string) (core.LiveStream, error) {
-	c := *e
-	c.SetLanguage(lang)
-	return &liveStream{e: &c}, nil
+	return &liveStream{sess: e.newSession(lang)}, nil
 }
 
 // liveStream suits a server that cannot stream: audio is buffered while the
 // speaker talks (the plugin's VAD decides where an utterance ends) and one
 // request is made when the utterance is flushed. Words therefore appear after
 // each pause rather than while speaking, and Pending is always empty.
+//
+// The session's language is decided like a file's, lazily: the first utterance
+// with enough speech settles a candidate list for the rest of the session.
 type liveStream struct {
-	e   *Engine
-	pcm []int16
+	sess *langSession
+	pcm  []int16
 }
 
 func (s *liveStream) Accept(_ context.Context, pcm []int16) (core.LiveUpdate, error) {
@@ -302,7 +322,7 @@ func (s *liveStream) Flush(ctx context.Context) (core.LiveUpdate, error) {
 	}
 	// The request has the same per-request limit as any other, so the longest
 	// utterance the VAD can produce still fits.
-	text, err := s.e.transcribe(ctx, pcm)
+	text, err := s.sess.Refine(ctx, pcm)
 	if err != nil {
 		if ctx.Err() != nil {
 			return u, err
@@ -323,34 +343,52 @@ func (s *liveStream) audio() time.Duration {
 func (s *liveStream) Reset()       { s.pcm = nil }
 func (s *liveStream) Close() error { s.pcm = nil; return nil }
 
-// transcribe performs one request for one piece of audio.
+// transcribe performs one request for one piece in the engine's language (the
+// first candidate when it has several).
 func (e *Engine) transcribe(ctx context.Context, pcm []int16) (string, error) {
+	r, err := e.request(ctx, pcm, first(parseLanguages(e.lang)), false)
+	return r.text, err
+}
+
+// reply is what one request returned: the text and the language the server
+// named ("" when it did not).
+type reply struct{ text, language string }
+
+// request performs one request for one piece of audio. lang "" leaves the
+// language to the server. verbose asks for response_format=verbose_json, which
+// is the only form some servers (OpenAI) report the language in; a server that
+// rejects it gives errVerboseRejected.
+func (e *Engine) request(ctx context.Context, pcm []int16, lang string, verbose bool) (reply, error) {
 	if err := ctx.Err(); err != nil {
-		return "", err
+		return reply{}, err
 	}
 	var body bytes.Buffer
 	mw := multipart.NewWriter(&body)
 	fw, err := mw.CreateFormFile("file", "audio.wav")
 	if err != nil {
-		return "", fmt.Errorf("openai backend: build request: %w", err)
+		return reply{}, fmt.Errorf("openai backend: build request: %w", err)
 	}
 	if err := writeWAV(fw, pcm); err != nil {
-		return "", fmt.Errorf("openai backend: build request: %w", err)
+		return reply{}, fmt.Errorf("openai backend: build request: %w", err)
 	}
 	_ = mw.WriteField("model", e.model)
-	if e.lang != "" {
-		_ = mw.WriteField("language", e.lang)
+	if lang != "" {
+		_ = mw.WriteField("language", lang)
 	}
-	_ = mw.WriteField("response_format", "json")
+	format := "json"
+	if verbose {
+		format = "verbose_json"
+	}
+	_ = mw.WriteField("response_format", format)
 	if err := mw.Close(); err != nil {
-		return "", fmt.Errorf("openai backend: build request: %w", err)
+		return reply{}, fmt.Errorf("openai backend: build request: %w", err)
 	}
 
 	ctx, cancel := context.WithTimeout(ctx, e.timeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, e.endpoint, &body)
 	if err != nil {
-		return "", fmt.Errorf("openai backend: build request: %w", err)
+		return reply{}, fmt.Errorf("openai backend: build request: %w", err)
 	}
 	req.Header.Set("Content-Type", mw.FormDataContentType())
 	req.Header.Set("Accept", "application/json")
@@ -360,7 +398,7 @@ func (e *Engine) transcribe(ctx context.Context, pcm []int16) (string, error) {
 
 	resp, err := e.client.Do(req)
 	if err != nil {
-		return "", e.requestError(ctx, err)
+		return reply{}, e.requestError(ctx, err)
 	}
 	defer resp.Body.Close()
 
@@ -369,27 +407,36 @@ func (e *Engine) transcribe(ctx context.Context, pcm []int16) (string, error) {
 		if to == "" {
 			to = "(no Location header)"
 		}
-		return "", fmt.Errorf("openai backend: the server redirected (%s) to %s; set remote_url to the final address (redirects are not followed, so the key and audio are not sent elsewhere)",
+		return reply{}, fmt.Errorf("openai backend: the server redirected (%s) to %s; set remote_url to the final address (redirects are not followed, so the key and audio are not sent elsewhere)",
 			resp.Status, Redact(to))
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		excerpt, _ := io.ReadAll(io.LimitReader(resp.Body, errExcerptBytes*4))
-		return "", fmt.Errorf("openai backend: server answered %s: %s", resp.Status, e.excerpt(excerpt))
+		if resp.StatusCode == http.StatusBadRequest || resp.StatusCode == http.StatusUnprocessableEntity {
+			if unsupportedLanguage(excerpt) {
+				return reply{}, &UnsupportedLanguageError{Language: lang, Detail: e.excerpt(excerpt)}
+			}
+			if verbose {
+				return reply{}, errVerboseRejected
+			}
+		}
+		return reply{}, fmt.Errorf("openai backend: server answered %s: %s", resp.Status, e.excerpt(excerpt))
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, e.maxResp+1))
 	if err != nil {
-		return "", e.requestError(ctx, err)
+		return reply{}, e.requestError(ctx, err)
 	}
 	if int64(len(data)) > e.maxResp {
-		return "", fmt.Errorf("openai backend: response larger than %d bytes", e.maxResp)
+		return reply{}, fmt.Errorf("openai backend: response larger than %d bytes", e.maxResp)
 	}
 	var out struct {
-		Text *string `json:"text"`
+		Text     *string `json:"text"`
+		Language string  `json:"language"`
 	}
 	if err := json.Unmarshal(data, &out); err != nil || out.Text == nil {
-		return "", fmt.Errorf("openai backend: unexpected answer (want {\"text\": ...}): %s", e.excerpt(data))
+		return reply{}, fmt.Errorf("openai backend: unexpected answer (want {\"text\": ...}): %s", e.excerpt(data))
 	}
-	return strings.TrimSpace(*out.Text), nil
+	return reply{text: strings.TrimSpace(*out.Text), language: normalizeLanguage(out.Language)}, nil
 }
 
 // requestError names the cause of a failed round trip. The URL error text is

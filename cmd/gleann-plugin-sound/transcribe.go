@@ -124,7 +124,15 @@ Requires ffmpeg to be installed and available on $PATH.`,
 						return derr
 					}
 					pipelined = true
-					segments, terr = ft.TranscribePCMWith(cmd.Context(), pcm, fc)
+					if lt, ok := ft.(pipeline.LangFileTranscriber); ok {
+						var used string
+						segments, used, terr = lt.TranscribePCMLang(cmd.Context(), pcm, fc, lang)
+						if terr == nil && used != "" {
+							log.Printf("[transcribe] language: %s", used)
+						}
+					} else {
+						segments, terr = ft.TranscribePCMWith(cmd.Context(), pcm, fc)
+					}
 				} else {
 					segments, terr = engine.TranscribeFile(cmd.Context(), filePath)
 				}

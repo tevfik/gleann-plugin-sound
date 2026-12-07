@@ -4,6 +4,17 @@
 
 ### Fixed
 
+- The `openai` (remote server) backend now honours the language of the request. Before, `/convert`'s `language` field,
+  `transcribe --language tr,en`, `listen --language` and `/live?lang=` did nothing for it (a single fixed code worked
+  only through the server's own setting): a candidate list was dropped and the server's default language was used and
+  reported. Now a code (or a name such as `turkish`) is sent per request; `auto` leaves it to the server; a list such
+  as `tr,en` is decided once per file or live session by asking the server to detect on the first 30 s of sound
+  (`response_format=verbose_json`, speech under 3 s does not decide), then the chosen code is sent for every piece. A
+  detected language outside the list, a reply without a language, or a server that refuses `verbose_json` use the
+  first candidate (forced, the deciding piece sent again). Plain `json` stays the format of ordinary requests, so
+  `json`-only servers keep working. The server's `unsupported_language` (400) is an error naming the language
+  (`/convert`: HTTP 400). The `language` of the `/convert` answer is the one used or detected. The whisper backend's
+  probability guards cannot apply (servers report none).
 - Speaker naming, the split at speaker changes, corrections and progress now work with the `openai` (remote server)
   backend too. Before, only the `--refine-model` path built them: with `--backend openai` a file or a `/convert`
   upload came back with timed segments but no speakers. `transcribe` and `/convert` now run the same offline

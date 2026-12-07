@@ -416,7 +416,7 @@ utterance is one request (up to the 2 minute utterance limit).
 | Server URL | `--remote-url` | `GLEANN_SOUND_REMOTE_URL` | `remote_url` |
 | Model name | `--remote-model` | `GLEANN_SOUND_REMOTE_MODEL` | `remote_model` |
 | API key (optional) | none, to keep it out of `ps` | `GLEANN_SOUND_REMOTE_API_KEY` | `remote_api_key` |
-| Language | `--language` | | `language` (empty or `auto` sends none) |
+| Language | `--language` | | `language` (a code, a list such as `tr,en`; empty or `auto` sends none) |
 
 Flags override the environment, which overrides `sound.json`. The URL is the server's base
 (`http://localhost:8000`; a trailing `/v1` is fine) and must not contain credentials. The key is
@@ -448,8 +448,21 @@ plugin entry, run them again after switching backends: the saved argument wins.
 
 Behaviour to know:
 
-- Only `file`, `model`, `language` and `response_format=json` are sent; the answer is read from
+- Only `file`, `model`, `language` and `response_format` are sent; the answer is read from
   `{"text": ...}`. Segment timestamps come from the plugin's own cuts, not from the server.
+- **Language** works per request, like the whisper backend: a code (`tr`, `turkish`, `pt-br` is read as `pt`) is
+  sent as is; `auto` or none leaves it to the server (its own default, which may itself detect). A candidate list
+  such as `tr,en` (`--language`, `listen --language`, `/live?lang=`, `/convert` field `language`) is decided **once
+  per file or live session**: one request without `language` and with `response_format=verbose_json` on the first
+  30 s of sound (leading silence skipped) reads the `language` the server reports; a language in the list is then
+  sent for every piece. Any other language, a reply without one, or a server that refuses `verbose_json` makes the
+  first listed language the one (sent forced, and the deciding piece is transcribed again with it). Under about 3 s of
+  sound nothing is detected and the first candidate is used; in a live session short utterances do not decide, the
+  first one with enough speech does. Servers give no probabilities, so the whisper backend's probability guards do
+  not apply: list the majority language first. Ordinary requests stay `json`, so a server that only offers `json`
+  (and does not return `language`) works; a list then always means its first language. A language the server
+  rejects (`unsupported_language`) is an error naming it (`/convert`: HTTP 400). The `language` of a `/convert`
+  answer is the language forced or detected, or what the server reported when it chose (`auto`).
 - `/live` works, but words appear after each pause (one request per utterance), not while speaking.
   A failed request (busy server, timeout) loses only that utterance: `/live` sends
   `{"type":"warning",...}`, `listen` and `dictate` log it, and the session goes on. `dictate` keeps
@@ -521,8 +534,9 @@ Requires **ffmpeg** on `$PATH` for audio decoding. `/convert` hands the file to 
 `-F language=tr,en`, or `auto`). It overrides the server's `--language` for that request. Whisper's own detection can
 pick the wrong language for short clips (Turkish heard as Hungarian), so set it when you know the language.
 
-- Only the **whisper** backend honours the field (it takes the language per call). The tc, openai, nemotron and ONNX
-  backends and `--refine-model` fix the language when they start: they ignore the field and use the server's language.
+- The **whisper** and **openai** (remote server, see its section) backends honour the field (they take the language per
+  call). The tc, nemotron and ONNX backends and `--refine-model` fix the language when they start: they ignore the field
+  and use the server's language.
   The answer's `language` is the language actually used.
 - Whisper checks the code against its language list (unknown: HTTP 400); a region form such as `pt-br` is read as `pt`.
 - A list such as `tr,en` makes whisper detect once and transcribe the whole file with the most probable candidate: a

@@ -1,0 +1,233 @@
+package remote
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log"
+	"strings"
+	"sync"
+
+	"github.com/tevfik/gleann-plugin-sound/internal/core"
+)
+
+// detectWindow is the audio, counted from the first sound, a file's language is
+// detected on (the whisper backend uses the same 30 s).
+const detectWindow = 30 * core.SampleRate
+
+// errVerboseRejected reports that the server refused response_format
+// verbose_json (several servers only offer json); the language cannot be
+// detected through it.
+var errVerboseRejected = errors.New("openai backend: the server does not accept response_format=verbose_json")
+
+// UnsupportedLanguageError is the server's 400 "unsupported_language": the
+// model does not know the language the request forced.
+type UnsupportedLanguageError struct {
+	Language string // the code that was sent
+	Detail   string // the server's message, shortened
+}
+
+func (e *UnsupportedLanguageError) Error() string {
+	return fmt.Sprintf("openai backend: the server does not support language %q (unsupported_language; use another code, a list such as tr,en, or auto): %s", e.Language, e.Detail)
+}
+
+// unsupportedLanguage reports whether an error body names unsupported_language.
+func unsupportedLanguage(body []byte) bool {
+	return strings.Contains(strings.ToLower(string(body)), "unsupported_language")
+}
+
+// languageNames maps the English names servers such as OpenAI report in
+// verbose_json ("turkish") to the codes used everywhere else.
+var languageNames = map[string]string{
+	"arabic": "ar", "chinese": "zh", "czech": "cs", "danish": "da", "dutch": "nl",
+	"english": "en", "finnish": "fi", "french": "fr", "german": "de", "greek": "el",
+	"hebrew": "he", "hindi": "hi", "hungarian": "hu", "indonesian": "id", "italian": "it",
+	"japanese": "ja", "korean": "ko", "norwegian": "no", "persian": "fa", "polish": "pl",
+	"portuguese": "pt", "romanian": "ro", "russian": "ru", "spanish": "es", "swedish": "sv",
+	"thai": "th", "turkish": "tr", "ukrainian": "uk", "vietnamese": "vi", "bulgarian": "bg",
+	"catalan": "ca", "croatian": "hr", "serbian": "sr", "slovak": "sk", "slovenian": "sl",
+	"azerbaijani": "az", "urdu": "ur", "bengali": "bn", "tamil": "ta", "lithuanian": "lt",
+	"latvian": "lv", "estonian": "et", "malay": "ms",
+}
+
+// normalizeLanguage reduces a language as a server or user writes it to its
+// short code: "Turkish" gives "tr", "pt-BR" gives "pt". Anything else is
+// returned lower-cased; "auto" and "" give "".
+func normalizeLanguage(l string) string {
+	l = strings.ToLower(strings.TrimSpace(l))
+	if l == "" || l == "auto" {
+		return ""
+	}
+	if c, ok := languageNames[l]; ok {
+		return c
+	}
+	if i := strings.IndexAny(l, "-_"); i > 0 {
+		l = l[:i]
+	}
+	return l
+}
+
+// parseLanguages splits a language setting ("tr", "tr,en", "auto", "") into
+// normalised, de-duplicated codes. "auto" anywhere (or nothing) gives nil.
+func parseLanguages(s string) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, c := range strings.Split(s, ",") {
+		if strings.TrimSpace(c) == "" {
+			continue
+		}
+		n := normalizeLanguage(c)
+		if n == "" { // auto
+			return nil
+		}
+		if !seen[n] {
+			seen[n] = true
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+func first(c []string) string {
+	if len(c) == 0 {
+		return ""
+	}
+	return c[0]
+}
+
+func contains(c []string, v string) bool {
+	for _, x := range c {
+		if x == v {
+			return true
+		}
+	}
+	return false
+}
+
+// langSession carries the language decision of one file, one /convert request
+// or one live session. A single code is forwarded as is; "auto" leaves the
+// choice to the server. With several candidates the language is detected once,
+// through the server (a request without language and response_format=
+// verbose_json, whose "language" is read), and then forced for every following
+// piece, so short pieces cannot flip it back and forth:
+//   - a detected language in the list is used;
+//   - another language, a reply without a language, or a server that refuses
+//     verbose_json makes the first candidate the language (the piece is sent
+//     again with it forced);
+//   - speech under core.MinDetectSpeech does not decide: such a piece is sent
+//     with the first candidate and the decision waits for a longer one.
+//
+// The server reports no probabilities, so the whisper backend's probability
+// guards cannot apply; the candidate list itself is the guard. It implements
+// core.Refiner.
+type langSession struct {
+	e     *Engine
+	codes []string // candidates; one entry is a forced language, none is auto
+
+	mu     sync.Mutex
+	chosen string // the language in force once known
+	seen   string // the language the server reported while it chose (auto)
+	warned bool
+}
+
+func (e *Engine) newSession(spec string) *langSession {
+	s := &langSession{e: e, codes: parseLanguages(spec)}
+	if len(s.codes) == 1 {
+		s.chosen = s.codes[0]
+	}
+	return s
+}
+
+var _ core.Refiner = (*langSession)(nil)
+
+func (s *langSession) Close() error { return nil }
+
+// Language is the language in use: the forced or decided one, the first
+// candidate while a list is undecided, or what the server reported in auto
+// mode ("" when it named none).
+func (s *langSession) Language() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.chosen != "" {
+		return s.chosen
+	}
+	if len(s.codes) > 1 {
+		return s.codes[0]
+	}
+	return s.seen
+}
+
+// decided reports whether a candidate list still waits for a decision.
+func (s *langSession) undecided() bool { return len(s.codes) > 1 && s.chosen == "" }
+
+// detectFile decides a candidate list from the start of the whole file before
+// any piece is sent, like the whisper backend: one request on the first 30 s of
+// sound (leading silence skipped). Under core.MinDetectSpeech of sound it does
+// nothing and every piece then uses the first candidate.
+func (s *langSession) detectFile(ctx context.Context, pcm []int16) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.undecided() {
+		return
+	}
+	start, end, ok := core.SpeechSpan(pcm)
+	if !ok || end-start < core.MinDetectSpeech {
+		log.Printf("[openai] under %ds of sound: no language detection for %v; using %s", core.MinDetectSpeech/core.SampleRate, s.codes, s.codes[0])
+		s.chosen = s.codes[0]
+		return
+	}
+	s.decide(ctx, pcm[start:min(len(pcm), start+detectWindow)])
+}
+
+// decide runs the detection request on pcm and fixes s.chosen. It returns the
+// text of that request when it was made in the chosen language. s.mu is held.
+func (s *langSession) decide(ctx context.Context, pcm []int16) (string, bool) {
+	r, err := s.e.request(ctx, pcm, "", true)
+	switch {
+	case err != nil && !errors.Is(err, errVerboseRejected):
+		return "", false // a real failure: the caller sees it on the next request
+	case err != nil:
+		s.fallback("the server does not accept verbose_json")
+	case contains(s.codes, r.language):
+		s.chosen = r.language
+		return r.text, true
+	case r.language == "":
+		s.fallback("the server reported no language")
+	default:
+		s.fallback(fmt.Sprintf("detected %q is not in the list", r.language))
+	}
+	return "", false
+}
+
+func (s *langSession) fallback(why string) {
+	s.chosen = s.codes[0]
+	if !s.warned {
+		s.warned = true
+		log.Printf("[openai] language detection: %s; using %s of %v", why, s.chosen, s.codes)
+	}
+}
+
+// Refine transcribes one piece in the session's language.
+func (s *langSession) Refine(ctx context.Context, pcm []int16) (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.undecided() {
+		if start, end, ok := core.SpeechSpan(pcm); ok && end-start >= core.MinDetectSpeech {
+			window := pcm[start:min(len(pcm), start+detectWindow)]
+			// The detection reply already is the transcript when it was made
+			// in the language that won and covered the piece to its end.
+			if text, ok := s.decide(ctx, window); ok && start+len(window) == len(pcm) {
+				return text, nil
+			}
+		}
+		if s.undecided() { // too short to decide, or the detection request failed
+			r, err := s.e.request(ctx, pcm, s.codes[0], false)
+			return r.text, err
+		}
+	}
+	r, err := s.e.request(ctx, pcm, s.chosen, false)
+	if err == nil && s.chosen == "" && r.language != "" && s.seen == "" {
+		s.seen = r.language
+	}
+	return r.text, err
+}

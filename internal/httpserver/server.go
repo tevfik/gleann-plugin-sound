@@ -33,6 +33,7 @@ import (
 	"github.com/tevfik/gleann-plugin-sound/internal/config"
 	"github.com/tevfik/gleann-plugin-sound/internal/core"
 	"github.com/tevfik/gleann-plugin-sound/internal/pipeline"
+	"github.com/tevfik/gleann-plugin-sound/internal/remote"
 	"github.com/tevfik/gleann/modules/settings"
 )
 
@@ -733,6 +734,12 @@ func (s *Server) handleConvert(w http.ResponseWriter, r *http.Request) {
 			if s.refinerRefused(w, err) {
 				return
 			}
+			// A language the remote model does not know is the caller's input.
+			var ule *remote.UnsupportedLanguageError
+			if errors.As(err, &ule) {
+				writeError(w, http.StatusBadRequest, ule.Error())
+				return
+			}
 			writeError(w, http.StatusInternalServerError, fmt.Sprintf("transcription failed: %v", err))
 			return
 		}
@@ -852,9 +859,21 @@ func (s *Server) transcribe(ctx context.Context, engine core.Transcriber, lt cor
 		if err != nil {
 			return nil, "", fmt.Errorf("decode: %w", err)
 		}
-		segs, err := ft.TranscribePCMWith(ctx, pcm, pipeline.FileConfig{
-			Corrector: s.corrector, Speakers: s.speakers, Progress: convertProgress(),
-		})
+		fc := pipeline.FileConfig{Corrector: s.corrector, Speakers: s.speakers, Progress: convertProgress()}
+		if lt, ok := ft.(pipeline.LangFileTranscriber); ok {
+			// The request's language (or, without one, the server's) goes to
+			// the server per call; a list is decided once for the file.
+			spec := s.language
+			if rl.set {
+				spec = rl.spec()
+			}
+			segs, used, err := lt.TranscribePCMLang(ctx, pcm, fc, spec)
+			if used == "" {
+				used = s.language
+			}
+			return segs, used, err
+		}
+		segs, err := ft.TranscribePCMWith(ctx, pcm, fc)
 		return segs, s.language, err
 	}
 	if !perRequest || !rl.set {
@@ -902,6 +921,18 @@ type reqLanguage struct {
 	code  string
 	codes []string
 	set   bool
+}
+
+// spec is the request's language as one setting string: "auto", a code, or
+// the comma list of candidates.
+func (rl reqLanguage) spec() string {
+	switch {
+	case rl.code != "":
+		return rl.code
+	case len(rl.codes) > 0:
+		return strings.Join(rl.codes, ",")
+	}
+	return "auto"
 }
 
 // requestLanguage validates the "language" form field of /convert: empty is

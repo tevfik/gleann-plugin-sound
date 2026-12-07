@@ -6,8 +6,9 @@ import "context"
 // call, without touching state shared with other callers (whisper.cpp builds
 // its parameters for every call). Only such engines honour the per-request
 // "language" of /convert. Engines that fix the language when a helper or a
-// session starts (tc, openai, nemotron, onnx) do not implement it: /convert
-// ignores the field for them and uses the server's language.
+// session starts (tc, nemotron, onnx) do not implement it: /convert ignores the
+// field for them and uses the server's language. The openai backend takes it per
+// request through pipeline.LangFileTranscriber instead.
 type LanguageTranscriber interface {
 	// PerRequestLanguage reports whether the language can be chosen per call.
 	PerRequestLanguage() bool

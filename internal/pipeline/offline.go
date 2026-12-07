@@ -36,6 +36,15 @@ type PCMFileTranscriber interface {
 	TranscribePCMWith(ctx context.Context, pcm []int16, cfg FileConfig) ([]core.Segment, error)
 }
 
+// LangFileTranscriber is a PCMFileTranscriber that takes the language per call
+// ("" or "auto" leaves it to the server, a code forces it, "tr,en" lists
+// candidates) and returns the language actually used. /convert uses it for the
+// request's language field.
+type LangFileTranscriber interface {
+	PCMFileTranscriber
+	TranscribePCMLang(ctx context.Context, pcm []int16, cfg FileConfig, lang string) ([]core.Segment, string, error)
+}
+
 type span struct{ start, end int }
 
 // TranscribeFile transcribes a whole recording offline: the VAD finds the
