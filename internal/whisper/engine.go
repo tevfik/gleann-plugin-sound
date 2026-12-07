@@ -102,7 +102,8 @@ func (e *Engine) SetLanguage(lang string) {
 
 // DetectLanguage runs whisper's language detection on the start of the audio
 // and returns the most probable of the candidate codes ("" when none is a
-// language the model knows). Detection uses the first 30 seconds only.
+// language the model knows). Detection uses the first 30 seconds of the PCM it is given (the caller trims
+// leading silence).
 func (e *Engine) DetectLanguage(ctx context.Context, pcmData []int16, candidates []string) (string, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -143,14 +144,14 @@ func (e *Engine) DetectLanguage(ctx context.Context, pcmData []int16, candidates
 		}
 		return probs[id], true
 	}
-	// "" when no candidate reaches the floor: the caller uses the first one.
-	best := core.ChooseCandidate(candidates, probOf)
 	top := 0
 	for i, p := range probs {
 		if p > probs[top] {
 			top = i
 		}
 	}
+	// "" when no candidate passes the guards: the caller uses the first one.
+	best := core.ChooseCandidate(candidates, probOf, probs[top])
 	var ps []string
 	for _, c := range candidates {
 		cc := C.CString(c)

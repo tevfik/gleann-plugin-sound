@@ -840,16 +840,25 @@ func (s *Server) transcribe(ctx context.Context, engine core.Transcriber, lt cor
 	if len(rl.codes) > 1 {
 		lang = rl.codes[0]
 		if det, ok := engine.(core.LanguageDetector); ok {
-			// Detect once, keep the most probable candidate; with none clear
-			// enough (or a failed detection) the first listed one is used.
-			picked, derr := det.DetectLanguage(ctx, pcm, rl.codes)
+			// Detect once on the first 30 s of speech (leading silence is
+			// skipped), keep the most probable candidate; for a clip with
+			// under MinDetectSpeech of speech, no clear candidate, or a
+			// failed detection, the first listed one is used. The
+			// transcription below still gets the whole PCM.
+			start, end, found := core.SpeechSpan(pcm)
 			switch {
-			case derr != nil:
-				log.Printf("[plugin-serve] language detection failed: %v; using %s", derr, lang)
-			case picked == "":
-				log.Printf("[plugin-serve] no language of %v above the detection floor %.2f; using %s", rl.codes, core.MinCandidateProb, lang)
+			case !found || end-start < core.MinDetectSpeech:
+				log.Printf("[plugin-serve] under %ds of speech: no language detection for %v; using %s", core.MinDetectSpeech/core.SampleRate, rl.codes, lang)
 			default:
-				lang = picked
+				picked, derr := det.DetectLanguage(ctx, pcm[start:], rl.codes)
+				switch {
+				case derr != nil:
+					log.Printf("[plugin-serve] language detection failed: %v; using %s", derr, lang)
+				case picked == "":
+					log.Printf("[plugin-serve] no language of %v passed the detection guards (floor %.2f, %.0f%% of the top language); using %s", rl.codes, core.MinCandidateProb, core.RelativeCandidateProb*100, lang)
+				default:
+					lang = picked
+				}
 			}
 		}
 	}

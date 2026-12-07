@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"math"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -49,6 +50,8 @@ type perCallEngine struct {
 	seen   []string
 	heard  string // language the detector hears; "" = no candidate clear
 	probed []string
+	gotPCM []int // length of the PCM each detection call received
+	segPCM []int // length of the PCM each transcription call received
 }
 
 func (e *perCallEngine) record(l string) { e.mu.Lock(); e.seen = append(e.seen, l); e.mu.Unlock() }
@@ -67,13 +70,17 @@ func (e *perCallEngine) ResolveLanguage(c string) (string, bool) {
 	}
 	return "", false
 }
-func (e *perCallEngine) TranscribeSegmentsLang(_ context.Context, _ []int16, lang string) ([]core.Segment, error) {
+func (e *perCallEngine) TranscribeSegmentsLang(_ context.Context, pcm []int16, lang string) ([]core.Segment, error) {
+	e.mu.Lock()
+	e.segPCM = append(e.segPCM, len(pcm))
+	e.mu.Unlock()
 	e.record(lang)
 	return []core.Segment{{Start: 0, End: time.Second, Text: "x"}}, nil
 }
-func (e *perCallEngine) DetectLanguage(_ context.Context, _ []int16, cands []string) (string, error) {
+func (e *perCallEngine) DetectLanguage(_ context.Context, pcm []int16, cands []string) (string, error) {
 	e.mu.Lock()
 	e.probed = cands
+	e.gotPCM = append(e.gotPCM, len(pcm))
 	e.mu.Unlock()
 	return e.heard, nil
 }
@@ -106,8 +113,29 @@ func serve(t *testing.T, eng core.Transcriber, serverLang string) *httptest.Serv
 	t.Helper()
 	// Hermetic: the per-call path decodes the upload itself; use a stub so the
 	// tests need no ffmpeg (CI runners may not have it).
+	return serveWithPCM(t, eng, serverLang, speechPCM(0, 5))
+}
+
+// speechPCM is lead seconds of silence followed by secs of a tone loud enough
+// to count as speech, then 1 s of silence.
+func speechPCM(lead, secs float64) []int16 {
+	out := make([]int16, int(lead*core.SampleRate))
+	out = append(out, toneSamples(secs)...)
+	return append(out, make([]int16, core.SampleRate)...)
+}
+
+func toneSamples(secs float64) []int16 {
+	out := make([]int16, int(secs*core.SampleRate))
+	for i := range out {
+		out[i] = int16(8000 * math.Sin(2*math.Pi*220*float64(i)/core.SampleRate))
+	}
+	return out
+}
+
+func serveWithPCM(t *testing.T, eng core.Transcriber, serverLang string, pcm []int16) *httptest.Server {
+	t.Helper()
 	prev := decodeFile
-	decodeFile = func(context.Context, string) ([]int16, error) { return make([]int16, 1600), nil }
+	decodeFile = func(context.Context, string) ([]int16, error) { return pcm, nil }
 	t.Cleanup(func() { decodeFile = prev })
 	s := New(func() (core.Transcriber, error) { return eng, nil }, serverLang, 0)
 	ts := httptest.NewServer(s.Handler())
@@ -284,5 +312,49 @@ func TestRequestLanguageList(t *testing.T) {
 		if _, err := requestLanguage(bad); err == nil {
 			t.Errorf("%q accepted", bad)
 		}
+	}
+}
+
+// Under about 3 s of speech detection is skipped and the first listed language
+// is used, even when the detector would have said otherwise.
+func TestConvertShortClipSkipsDetection(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		pcm  []int16
+		want string // language used
+		ran  bool   // detection ran
+	}{
+		{"1 s word", speechPCM(0, 1), "tr", false},
+		{"1 s word after silence", speechPCM(4, 1), "tr", false},
+		{"2.5 s", speechPCM(0, 2.5), "tr", false},
+		{"digital silence", make([]int16, 5*core.SampleRate), "tr", false},
+		{"3.5 s", speechPCM(0, 3.5), "en", true},
+	} {
+		eng := &perCallEngine{heard: "en"}
+		ts := serveWithPCM(t, eng, "de", tc.pcm)
+		resp, out := convertWithLanguage(t, ts.URL, "tr,en", true)
+		if resp.StatusCode != 200 || out["language"] != tc.want {
+			t.Errorf("%s: status %d language %v, want %s", tc.name, resp.StatusCode, out["language"], tc.want)
+		}
+		if ran := len(eng.gotPCM) > 0; ran != tc.ran {
+			t.Errorf("%s: detection ran %v, want %v", tc.name, ran, tc.ran)
+		}
+	}
+}
+
+// Detection sees the audio from the first speech on; the transcription still
+// gets the whole PCM, so its output does not change.
+func TestConvertDetectionSkipsLeadingSilence(t *testing.T) {
+	pcm := speechPCM(20, 6) // 20 s silence, 6 s speech, 1 s silence
+	eng := &perCallEngine{heard: "en"}
+	ts := serveWithPCM(t, eng, "de", pcm)
+	if _, out := convertWithLanguage(t, ts.URL, "tr,en", true); out["language"] != "en" {
+		t.Fatalf("language %v", out["language"])
+	}
+	if len(eng.gotPCM) != 1 || eng.gotPCM[0] >= len(pcm)-19*core.SampleRate || eng.gotPCM[0] < 7*core.SampleRate {
+		t.Errorf("detection got %v samples of %d", eng.gotPCM, len(pcm))
+	}
+	if len(eng.segPCM) != 1 || eng.segPCM[0] != len(pcm) {
+		t.Errorf("transcription got %v samples, want the whole %d", eng.segPCM, len(pcm))
 	}
 }

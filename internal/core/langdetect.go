@@ -52,12 +52,20 @@ func bestCandidateProb(candidates []string, prob func(code string) (float32, boo
 	return best, bestP
 }
 
-// ChooseCandidate is BestCandidate with the MinCandidateProb floor: it returns
-// "" when the best candidate is not likely enough (the caller then uses the
-// first candidate).
-func ChooseCandidate(candidates []string, prob func(code string) (float32, bool)) string {
+// RelativeCandidateProb is the share of the most probable language overall
+// that the best candidate must reach. When another language dominates (ro 0.7
+// while tr 0.07 and en 0.09), a candidate that merely clears the absolute floor
+// is noise, and the first listed language is the better answer.
+const RelativeCandidateProb float32 = 0.5
+
+// ChooseCandidate is BestCandidate with two guards: the best candidate needs
+// an absolute probability of at least MinCandidateProb and at least
+// RelativeCandidateProb of top, the probability of the most probable language
+// overall (any language, not only the candidates). It returns "" otherwise
+// (the caller then uses the first candidate).
+func ChooseCandidate(candidates []string, prob func(code string) (float32, bool), top float32) string {
 	best, p := bestCandidateProb(candidates, prob)
-	if best == "" || p < MinCandidateProb {
+	if best == "" || p < MinCandidateProb || p < RelativeCandidateProb*top {
 		return ""
 	}
 	return best
