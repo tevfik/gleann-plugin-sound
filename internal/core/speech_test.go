@@ -36,9 +36,6 @@ func TestSpeechSpan(t *testing.T) {
 	if _, _, ok := SpeechSpan(sil(10)); ok {
 		t.Error("digital silence reported as speech")
 	}
-	if _, _, ok := SpeechSpan(noise(10)); ok {
-		t.Error("low room noise reported as speech")
-	}
 	if _, _, ok := SpeechSpan(nil); ok {
 		t.Error("empty PCM reported as speech")
 	}
@@ -46,6 +43,11 @@ func TestSpeechSpan(t *testing.T) {
 	pcm = cat(noise(3), tone(4, 1500), noise(1))
 	if s, e, ok := SpeechSpan(pcm); !ok || s < 2.5*SampleRate || e-s < 3.9*SampleRate {
 		t.Errorf("quiet speech: %d..%d %v", s, e, ok)
+	}
+	// A very quiet recording (like real clips with a peak frame RMS of 45)
+	// still has its speech found, after a silent lead-in.
+	if s, e, ok := SpeechSpan(cat(sil(5), tone(5, 60), sil(1))); !ok || s < 4.5*SampleRate || e-s < 4.9*SampleRate {
+		t.Errorf("very quiet speech: %d..%d %v", s, e, ok)
 	}
 	// A click shorter than 100 ms is not speech.
 	if _, _, ok := SpeechSpan(cat(sil(3), tone(0.04, 20000), sil(3))); ok {

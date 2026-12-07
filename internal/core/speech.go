@@ -1,6 +1,9 @@
 package core
 
-import "math"
+import (
+	"math"
+	"sort"
+)
 
 const (
 	// MinDetectSpeech is the speech duration below which language detection
@@ -14,13 +17,15 @@ const (
 	speechFrame    = SampleRate / 50 // 20 ms
 	speechRunMin   = 5               // frames in a row that make speech (100 ms)
 	speechPadding  = 10              // frames kept before the first speech (200 ms)
-	speechAbsFloor = 100.0           // frame RMS never counted as speech
-	speechRelative = 0.05            // of the loudest frame's RMS
+	speechAbsFloor = 2.0             // frame RMS never counted as speech (digital silence)
+	speechRelative = 0.01            // of the loudest frame's RMS
+	speechNoiseMul = 3.0             // times the quiet end (10th percentile) of the frame RMS
 )
 
 // SpeechSpan returns the sample range [start, end) from the first to the last
 // stretch of audio that is clearly louder than the background, found with a
-// cheap per-frame energy threshold relative to the loudest frame. It is not a
+// cheap per-frame energy threshold relative to the loudest frame and to the
+// background level. It is not a
 // VAD: it only has to tell digital or room silence from sound. ok is false when
 // no such stretch exists.
 func SpeechSpan(pcm []int16) (start, end int, ok bool) {
@@ -40,7 +45,16 @@ func SpeechSpan(pcm []int16) (start, end int, ok bool) {
 			peak = rms[f]
 		}
 	}
-	thr := math.Max(speechAbsFloor, peak*speechRelative)
+	// Real recordings can be very quiet (a whole clip with a peak frame RMS
+	// of 45), so no fixed level is safe: the threshold follows the clip's own
+	// loudest frames and its background level.
+	sorted := append([]float64(nil), rms...)
+	sort.Float64s(sorted)
+	// The background term is capped at 15% of the peak so a clip that is noisy
+	// throughout (an old radio recording) still has frames above it: when in
+	// doubt the audio counts as speech and detection simply runs.
+	noise := math.Min(speechNoiseMul*sorted[n/10], 0.15*peak)
+	thr := math.Max(speechAbsFloor, math.Max(peak*speechRelative, noise))
 	first, last, run := -1, -1, 0
 	for f, r := range rms {
 		if r > thr {
