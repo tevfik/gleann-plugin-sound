@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Speaker naming, the split at speaker changes, corrections and progress now work with the `openai` (remote server)
+  backend too. Before, only the `--refine-model` path built them: with `--backend openai` a file or a `/convert`
+  upload came back with timed segments but no speakers. `transcribe` and `/convert` now run the same offline
+  pipeline as the refine path, with the remote server as the recogniser of each piece; the voice prints stay on this
+  machine (TitaNet runs on the client CPU) and the server still only receives short audio pieces. `--speakers` keeps its
+  meaning (on once voices are enrolled, `--speakers=false` off, numbering when nobody is enrolled). `listen`,
+  `dictate` and `/live` already labelled with any backend and are unchanged. The whisper build (no `onnx` tag) has no
+  speaker model, as before.
+
 ## [v1.3.5] — 2026-12-07
 
 ### Added

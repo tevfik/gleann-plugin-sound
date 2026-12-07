@@ -67,24 +67,13 @@ Requires ffmpeg to be installed and available on $PATH.`,
 					return fmt.Errorf("refiner: %w", rerr)
 				}
 				defer ref.Close()
-				fc := pipeline.FileConfig{
-					Progress: func(done, total time.Duration) {
-						log.Printf("[transcribe] %s / %s", fmtClock(done), fmtClock(total))
-					},
+				fc, closeFC, ferr := newFileConfig(cmd)
+				if ferr != nil {
+					return ferr
 				}
-				if cfg := config.Load(); cfg != nil {
-					fc.Corrector = core.NewCorrector(cfg.Corrections)
-				}
-				if sp, _ := cmd.Flags().GetBool("speakers"); sp || !cmd.Flags().Changed("speakers") {
-					labeler, closeSp, lerr := newSpeakerLabeler(sp)
-					if lerr != nil {
-						return fmt.Errorf("speakers: %w", lerr)
-					}
-					defer closeSp()
-					fc.Speakers = labeler
-				}
+				defer closeFC()
 				log.Printf("[transcribe] decoding %s", filePath)
-				pcm, derr := core.DecodeFile(cmd.Context(), filePath)
+				pcm, derr := decodeMedia(cmd.Context(), filePath)
 				if derr != nil {
 					return derr
 				}
@@ -119,7 +108,23 @@ Requires ffmpeg to be installed and available on $PATH.`,
 				// ── Run transcription ──────────────────────────────
 				log.Printf("[transcribe] processing file: %s", filePath)
 				var terr error
-				segments, terr = engine.TranscribeFile(cmd.Context(), filePath)
+				if ft, ok := engine.(pipeline.PCMFileTranscriber); ok {
+					// Remote server: same speakers, corrections and progress
+					// as the refine path above, computed on this machine.
+					fc, closeFC, ferr := newFileConfig(cmd)
+					if ferr != nil {
+						return ferr
+					}
+					defer closeFC()
+					log.Printf("[transcribe] decoding %s", filePath)
+					pcm, derr := decodeMedia(cmd.Context(), filePath)
+					if derr != nil {
+						return derr
+					}
+					segments, terr = ft.TranscribePCMWith(cmd.Context(), pcm, fc)
+				} else {
+					segments, terr = engine.TranscribeFile(cmd.Context(), filePath)
+				}
 				if terr != nil {
 					return fmt.Errorf("transcription failed: %w", terr)
 				}
@@ -184,6 +189,38 @@ Requires ffmpeg to be installed and available on $PATH.`,
 
 	return cmd
 }
+
+// decodeMedia decodes a media file to 16 kHz mono PCM; a variable so tests
+// need no ffmpeg.
+var decodeMedia = core.DecodeFile
+
+// newFileConfig builds the options of an offline transcription: progress on
+// the log, the corrections from sound.json and, with --speakers semantics
+// (auto-on once voices are enrolled, --speakers=false off, --speakers numbers
+// unenrolled voices), the speaker labeler. The returned func releases it. It is
+// shared by the refine path and the remote (openai) path.
+func newFileConfig(cmd *cobra.Command) (pipeline.FileConfig, func(), error) {
+	fc := pipeline.FileConfig{
+		Progress: func(done, total time.Duration) {
+			log.Printf("[transcribe] %s / %s", fmtClock(done), fmtClock(total))
+		},
+	}
+	if cfg := config.Load(); cfg != nil {
+		fc.Corrector = core.NewCorrector(cfg.Corrections)
+	}
+	closeFC := func() {}
+	if sp, _ := cmd.Flags().GetBool("speakers"); sp || !cmd.Flags().Changed("speakers") {
+		labeler, closeSp, lerr := speakerLabelerFor(sp)
+		if lerr != nil {
+			return fc, closeFC, fmt.Errorf("speakers: %w", lerr)
+		}
+		fc.Speakers, closeFC = labeler, closeSp
+	}
+	return fc, closeFC, nil
+}
+
+// speakerLabelerFor is newSpeakerLabeler; a variable so tests need no model.
+var speakerLabelerFor = newSpeakerLabeler
 
 // jsonSegment is the JSONL output format for a single transcription segment.
 type jsonSegment struct {

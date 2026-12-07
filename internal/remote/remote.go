@@ -149,6 +149,7 @@ type Engine struct {
 var (
 	_ core.Transcriber             = (*Engine)(nil)
 	_ core.Refiner                 = (*Engine)(nil)
+	_ pipeline.PCMFileTranscriber  = (*Engine)(nil)
 	_ core.LanguageLiveTranscriber = (*Engine)(nil)
 )
 
@@ -239,15 +240,30 @@ func (e *Engine) TranscribeStreamSegments(ctx context.Context, pcm []int16) ([]c
 }
 
 // TranscribeFile decodes the file (honouring the duration cap carried by ctx),
-// finds speech with the VAD and sends each stretch as its own request.
+// finds speech with the VAD and sends each stretch as its own request. It adds
+// no speaker names or corrections; TranscribeFileWith does.
 func (e *Engine) TranscribeFile(ctx context.Context, path string) ([]core.Segment, error) {
+	return e.TranscribeFileWith(ctx, path, pipeline.FileConfig{})
+}
+
+// TranscribeFileWith is TranscribeFile with the offline pipeline's options:
+// speaker names (and the split at speaker changes, done on this machine, so
+// voice prints never reach the server), corrections and progress.
+func (e *Engine) TranscribeFileWith(ctx context.Context, path string, fc pipeline.FileConfig) ([]core.Segment, error) {
 	pcm, err := core.DecodeFile(ctx, path)
 	if err != nil {
 		return nil, fmt.Errorf("openai backend: %w", err)
 	}
+	return e.TranscribePCMWith(ctx, pcm, fc)
+}
+
+// TranscribePCMWith runs the offline pipeline on decoded audio (16 kHz mono)
+// with this engine as the refiner: the VAD finds the speech, the labeler in fc
+// names and splits it, and every piece is one request.
+func (e *Engine) TranscribePCMWith(ctx context.Context, pcm []int16, fc pipeline.FileConfig) ([]core.Segment, error) {
 	vad, closeVAD := audio.OpenVAD()
 	defer closeVAD()
-	return pipeline.TranscribeFile(ctx, pcm, vad, e, pipeline.FileConfig{})
+	return pipeline.TranscribeFile(ctx, pcm, vad, e, fc)
 }
 
 // NewLiveStream starts a buffering session (see liveStream).

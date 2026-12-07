@@ -780,6 +780,17 @@ func (s *Server) handleConvert(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// convertProgress logs the progress of a long /convert about once a minute.
+func convertProgress() func(done, total time.Duration) {
+	var last time.Time
+	return func(done, total time.Duration) {
+		if now := time.Now(); done >= total || now.Sub(last) >= time.Minute {
+			last = now
+			log.Printf("[plugin-serve] transcribed %s of %s", done.Round(time.Second), total.Round(time.Second))
+		}
+	}
+}
+
 // resolveRequestLanguage maps the requested codes to the ones the engine
 // uses (a region form such as pt-br gives pt) and returns a message for the
 // 400 answer when the engine does not know one of them.
@@ -828,6 +839,18 @@ var decodeFile = core.DecodeFile
 // transcribes in its own (the server's) language, whatever the request said,
 // and the answer reports s.language.
 func (s *Server) transcribe(ctx context.Context, engine core.Transcriber, lt core.LanguageTranscriber, perRequest bool, path string, rl reqLanguage) ([]core.Segment, string, error) {
+	if ft, ok := engine.(pipeline.PCMFileTranscriber); ok {
+		// A remote server: the speaker labels, the split at speaker changes
+		// and the corrections happen here, exactly as on the refiner path.
+		pcm, err := s.decodeUpload(ctx, path)
+		if err != nil {
+			return nil, "", fmt.Errorf("decode: %w", err)
+		}
+		segs, err := ft.TranscribePCMWith(ctx, pcm, pipeline.FileConfig{
+			Corrector: s.corrector, Speakers: s.speakers, Progress: convertProgress(),
+		})
+		return segs, s.language, err
+	}
 	if !perRequest || !rl.set {
 		segs, err := engine.TranscribeFile(ctx, path)
 		return segs, s.language, err

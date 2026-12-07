@@ -28,6 +28,14 @@ type FileConfig struct {
 	Progress func(done, total time.Duration)
 }
 
+// PCMFileTranscriber is an engine that can run TranscribeFile on decoded audio
+// with the caller's FileConfig (speakers, corrections, progress). The remote
+// engine implements it; /convert and `transcribe` use it so a remote server
+// gets the same speaker naming as the local refine path.
+type PCMFileTranscriber interface {
+	TranscribePCMWith(ctx context.Context, pcm []int16, cfg FileConfig) ([]core.Segment, error)
+}
+
 type span struct{ start, end int }
 
 // TranscribeFile transcribes a whole recording offline: the VAD finds the

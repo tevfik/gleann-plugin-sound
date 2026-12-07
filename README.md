@@ -370,6 +370,11 @@ turns it off. Utterances in which people answer each other without a pause are s
 at speaker changes before refining, so each person's words are transcribed and labelled
 separately.
 
+This works with the `openai` backend (a transcription server on another machine) as well: the voice
+prints and the speaker model stay on this machine, the server only gets the short audio pieces to
+transcribe, and `transcribe` and the `/convert` route of `plugin-serve` return the same speaker
+names and turn splits as with a local model.
+
 Measured by `speakers test --turns` on 4 real speakers spliced into a labelled 4-minute
 meeting, with a Turkish news broadcast mixed in as the "TV" (share of speech time):
 
