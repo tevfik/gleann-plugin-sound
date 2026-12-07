@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [v1.3.6] — 2026-12-07
+
 ### Fixed
 
 - The `openai` (remote server) backend now honours the language of the request. Before, `/convert`'s `language` field,
