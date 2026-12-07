@@ -59,11 +59,16 @@ func SpeechSpan(pcm []int16) (start, end int, ok bool) {
 	}
 	// The statistics window starts at the first frame above the floor, so a
 	// long digital-silence lead-in (over 60 s) does not fill it.
-	lead := 0
-	for lead < n && rms[lead] <= speechAbsFloor {
-		lead++
+	lead, loud := n, 0
+	for f, r := range rms {
+		if r > speechAbsFloor {
+			if lead == n {
+				lead = f
+			}
+			loud++
+		}
 	}
-	if lead == n {
+	if loud < speechRunMin { // silent, or only a click
 		return 0, 0, false
 	}
 	stat := rms[lead:]
