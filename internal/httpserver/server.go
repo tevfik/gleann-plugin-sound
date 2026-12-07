@@ -235,7 +235,8 @@ func (s *Server) SetRefiner(r core.Refiner) { s.refiner = r }
 
 // SetDecoder replaces how /convert decodes an upload to 16 kHz mono PCM
 // (default: ffmpeg), so tests need no ffmpeg. The container check that runs
-// ffmpeg before decoding is skipped with it.
+// ffmpeg before decoding and the ffmpeg dependency gate in front of /convert
+// are skipped with it.
 func (s *Server) SetDecoder(f func(context.Context, string) ([]int16, error)) { s.decode = f }
 
 // decodeUpload decodes an upload with the configured decoder.
@@ -569,7 +570,8 @@ func (s *Server) handleConvert(w http.ResponseWriter, r *http.Request) {
 	// S4 honest fail-fast: if the (cached) dependency probe says ffmpeg is
 	// absent, answer 503 with an install hint instead of accepting an
 	// upload that every later step would fail on.
-	if !s.dependencies(r.Context())["ffmpeg"].OK {
+	// A replaced decoder (SetDecoder) needs no ffmpeg, so it skips the gate.
+	if s.decode == nil && !s.dependencies(r.Context())["ffmpeg"].OK {
 		writeDependencyMissing(w)
 		return
 	}
