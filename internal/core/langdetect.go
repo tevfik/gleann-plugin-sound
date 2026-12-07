@@ -21,8 +21,8 @@ type LanguageTranscriber interface {
 
 // LanguageDetector is implemented by engines that can tell which language is
 // spoken (whisper.cpp). DetectLanguage returns the most probable of the
-// candidate codes for the audio, or "" when no candidate reaches
-// MinCandidateProb.
+// candidate codes for the audio, or "" when no candidate passes the guards of
+// ChooseCandidate (MinCandidateProb and RelativeCandidateProb).
 type LanguageDetector interface {
 	DetectLanguage(ctx context.Context, pcm []int16, candidates []string) (string, error)
 }

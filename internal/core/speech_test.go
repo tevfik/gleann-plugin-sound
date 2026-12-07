@@ -57,4 +57,20 @@ func TestSpeechSpan(t *testing.T) {
 	if s, e, ok := SpeechSpan(cat(sil(2), tone(1, 8000), sil(2))); !ok || e-s >= MinDetectSpeech {
 		t.Errorf("1 s word: %d..%d %v", s, e, ok)
 	}
+	// Quiet speech (words with pauses) first, much louder speech after it: the
+	// start stays at the quiet part. Fails with a relative threshold of 5% of
+	// the peak.
+	var quiet []int16
+	for i := 0; i < 8; i++ {
+		quiet = append(quiet, cat(tone(1, 300), sil(1))...)
+	}
+	if s, _, ok := SpeechSpan(cat(quiet, tone(40, 20000))); !ok || s > SampleRate {
+		t.Errorf("quiet then loud: start %d %v", s, ok)
+	}
+	// A recording that is quiet throughout over a low noise bed (peak frame
+	// RMS around 45, like real clips): still read as speech, not as short.
+	bed := func(secs float64) []int16 { return tone(secs, 12) }
+	if s, e, ok := SpeechSpan(cat(bed(1), tone(8, 60), bed(1))); !ok || e-s < 7*SampleRate {
+		t.Errorf("quiet throughout: %d..%d %v", s, e, ok)
+	}
 }
