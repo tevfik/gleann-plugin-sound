@@ -183,7 +183,17 @@ func (h *helper) died() (bool, error) {
 	}
 }
 
+// helperLoadTimeout is how long a helper may take to print its ready line,
+// that is, to load the model.
+const helperLoadTimeout = 3 * time.Minute
+
 func startHelper(mode, model, lang string, attRight int) (*helper, error) {
+	return startHelperCtx(context.Background(), mode, model, lang, attRight)
+}
+
+// startHelperCtx is startHelper, except that ending ctx during the model load
+// kills the helper and fails the start.
+func startHelperCtx(ctx context.Context, mode, model, lang string, attRight int) (*helper, error) {
 	bin, err := FindHelper()
 	if err != nil {
 		return nil, err
@@ -193,6 +203,7 @@ func startHelper(mode, model, lang string, attRight int) (*helper, error) {
 		args = append(args, strconv.Itoa(attRight))
 	}
 	cmd := exec.Command(bin, args...)
+	dieWithParent(cmd)
 	if os.Getenv("GLEANN_ASR_DEBUG") != "" {
 		cmd.Stderr = os.Stderr
 	}
@@ -235,10 +246,14 @@ func startHelper(mode, model, lang string, attRight int) (*helper, error) {
 			}
 			return nil, fmt.Errorf("asr helper (%s) failed to load %s: %w", mode, model, r.err)
 		}
-	case <-time.After(3 * time.Minute):
+	case <-time.After(helperLoadTimeout):
 		_ = cmd.Process.Kill()
 		<-h.done
 		return nil, fmt.Errorf("asr helper timed out loading %s", model)
+	case <-ctx.Done():
+		_ = cmd.Process.Kill()
+		<-h.done
+		return nil, fmt.Errorf("asr helper (%s) load of %s cancelled: %w", mode, model, ctx.Err())
 	}
 	log.Printf("[tc] %s helper ready: %s", mode, h.label)
 	return h, nil

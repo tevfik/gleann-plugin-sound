@@ -197,10 +197,15 @@ func TestIdleExitWakeFailureIsUnavailable(t *testing.T) {
 	if _, err := r.Refine(context.Background(), pcm3()); !errors.Is(err, ErrRefinerUnavailable) {
 		t.Fatalf("Refine with a failing start: %v, want ErrRefinerUnavailable", err)
 	}
-	if st := r.Status(); st != "idle" {
-		t.Errorf("status = %q after a failed start from idle, want idle", st)
+	if st := r.Status(); st != "idle-failed" {
+		t.Errorf("status = %q after a failed start from idle, want idle-failed", st)
 	}
 	noFailureAccounting(t, r)
+	// The back-off refuses the next start; once it has run out the call
+	// tries again and succeeds.
+	r.mu.Lock()
+	r.wakeRetryAt = time.Now().Add(-time.Second)
+	r.mu.Unlock()
 	refineOK(t, r)
 }
 
@@ -261,7 +266,7 @@ func TestCloseDuringIdleStopWaitsForProcess(t *testing.T) {
 // process to go away, then starts a new one: two models are never loaded at
 // once.
 func TestCallDuringIdleStopStartsAfterOldIsGone(t *testing.T) {
-	t.Setenv("GLEANN_TEST_HELPER_QUIT_DELAY_MS", "300")
+	t.Setenv("GLEANN_TEST_HELPER_QUIT_DELAY_MS", "400") // under helper.close's 500 ms kill
 	r, _ := newCountingRefiner(t, false)
 	defer r.Close()
 	fastSup(r.sup)
@@ -278,7 +283,19 @@ func TestCallDuringIdleStopStartsAfterOldIsGone(t *testing.T) {
 	r.SetIdleExit(50 * time.Millisecond)
 	waitStopping(t, r)
 	r.SetIdleExit(0)
+	// The call below starts while the stop is under way (the old process
+	// needs 400 ms to quit), so it must wait for it.
+	r.mu.Lock()
+	stopping := r.stopDone != nil
+	r.mu.Unlock()
+	if !stopping {
+		t.Fatal("the idle stop was already over before the call started; the test proves nothing")
+	}
+	start := time.Now()
 	refineOK(t, r)
+	if d := time.Since(start); d < 200*time.Millisecond {
+		t.Errorf("the call returned after %v, it did not wait for the old process", d)
+	}
 	if spawns.Load() != 1 || !oldGone.Load() {
 		t.Errorf("spawns = %d, old helper gone at spawn = %v; want 1 and true", spawns.Load(), oldGone.Load())
 	}

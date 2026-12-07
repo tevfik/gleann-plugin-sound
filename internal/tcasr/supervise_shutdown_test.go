@@ -70,7 +70,7 @@ func TestNoRestartAfterClose(t *testing.T) {
 	}
 }
 
-// Close that lands while a replacement is being spawned: the replacement is
+// Close that lands while a replacement is being spawned waits for it: the replacement is
 // reaped, not adopted and not leaked.
 func TestCloseDuringRestartSpawnReapsReplacement(t *testing.T) {
 	helperFake(t)
@@ -97,14 +97,30 @@ func TestCloseDuringRestartSpawnReapsReplacement(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("restart never started")
 	}
-	_ = r.Close()
+	// Close waits for the start in flight, so it returns only once the
+	// replacement has been reaped.
+	closed := make(chan struct{})
+	go func() {
+		_ = r.Close()
+		close(closed)
+	}()
+	select {
+	case <-closed:
+		t.Fatal("Close returned while a replacement was still being spawned")
+	case <-time.After(100 * time.Millisecond):
+	}
 	close(release)
+	select {
+	case <-closed:
+	case <-time.After(3 * time.Second):
+		t.Fatal("Close did not return after the spawn finished")
+	}
 	waitFor(t, 3*time.Second, func() bool { return spawned.Load() != nil && !loopRunning(r) }, "restart pass did not finish")
 	h := spawned.Load()
 	select {
 	case <-h.done:
-	case <-time.After(3 * time.Second):
-		t.Fatal("replacement spawned during Close was leaked (not reaped)")
+	default:
+		t.Fatal("replacement spawned during Close was leaked (not reaped when Close returned)")
 	}
 	if h.cmd.ProcessState == nil {
 		t.Error("replacement has no ProcessState: not collected")

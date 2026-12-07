@@ -304,7 +304,14 @@ and what inference allocated, which a running sidecar keeps. The next utterance 
 for the model to load, so that request is slower by the load time. A call in progress is never cut short, and the clock
 starts again when the last call ends. While stopped, `/health` reports `"refiner": "idle"` and stays `"status": "ok"`;
 the stop is not counted as a crash. If starting it again fails (for example, the memory is in use by then), that request
-gets 503 with `Retry-After` and the next one tries again. The default `0` keeps the sidecar loaded.
+gets 503 with `Retry-After`, and further requests are refused at once (no new load) until a back-off has run out
+(30 s, doubling to 10 minutes); `/health` then reports `"refiner": "idle-failed"`, still with `"status": "ok"`, and a
+start that works clears it. The shortest accepted time is `1m`; a number in `sound.json` is read as seconds. The
+default `0` keeps the sidecar loaded.
+
+`/live` while the sidecar is being woken: the session's refine worker blocks for the load (up to 3 minutes); live
+text keeps flowing, and utterances that arrive beyond the refine queue are not refined and keep their live text.
+`/convert` waits for the load (its time limit is 30 minutes).
 
 ### Accuracy on real speech
 

@@ -25,8 +25,19 @@
   - A call in progress keeps the helper; the clock starts when the last call ends. Calls that arrive while it is being
     started again share that one start, and a new helper is started only after the stopped one has exited.
   - The stop is not a crash: no restart, no back-off, nothing counted toward `down`. `/health` reports
-    `"refiner": "idle"` and stays healthy. A start from idle that fails answers 503 with `Retry-After` (state stays
-    `idle`; the next request tries again).
+    `"refiner": "idle"` and stays healthy (`/health` `status` is `ok` in every refiner state; the `refiner` field
+    says what refinement can do).
+  - A start from idle that fails answers 503 with `Retry-After` and is counted. Further requests are refused at once,
+    without loading the model again, until a back-off has run out: 30 s, doubling with every failure in a row, up to
+    10 minutes. `/health` reports `"refiner": "idle-failed"` meanwhile (the helper is stopped and the last start
+    failed); a start that works clears it. It never counts toward `down`.
+  - `refine_idle_exit` / `--refine-idle-exit` must be at least `1m` (a shorter value is refused like any invalid one,
+    with a message), or `0` to keep the helper loaded. In `sound.json` a plain number is read as seconds
+    (`"refine_idle_exit": 600`); a value that cannot be read is logged instead of the file being silently ignored.
+  - Shutdown waits for a start in flight: `Close` ends a model load in progress and returns only after the woken
+    helper is gone. On Linux the helper processes also get `PDEATHSIG`, so they die with the plugin if it crashes.
+  - While the helper is being woken, a `/live` session's refine worker blocks on the load; utterances beyond the
+    refine queue keep their live text.
   - Only the refiner has it. The `tc` backend's batch helper (`/convert` without a refine model) and the per-session
     `/live` helpers are unchanged; `listen` and `dictate` keep their refiner loaded.
 
@@ -56,6 +67,12 @@
   `whisper-medium.en`) answer HTTP 401, so a download fails with that explanation, and the catalog marks them as
   blocked unless installed. Id, file name and layout are unchanged, an installed copy stays listed and usable
   (`models verify` reports its files as `unpinned`), `models download --all` skips them.
+
+- Retry accounting after a helper death (the refiner, also with the idle exit off): the call
+  that ran into the death is retried once on the replacement, and a successful retry now counts as a successful call,
+  so the failure count starts over at once instead of at a later call; a replacement that dies under the retry counts
+  as a failed start (before, it could count as an idle death when the retry ran 30 s or longer). Nothing else about
+  restarts, back-off or `down` changed.
 
 ## [v1.3.3] — 2026-12-04
 

@@ -89,15 +89,21 @@ func (r *Refiner) Refine(ctx context.Context, pcm []int16) (string, error) {
 // "idle", and /health stays healthy.
 func (r *Refiner) SetIdleExit(d time.Duration) { r.sup.setIdleExit(d) }
 
-// Status is "off", "up", "restarting", "down" or "idle" for /health.
+// Status is "off", "up", "restarting", "down", "idle" or "idle-failed" for
+// /health. "idle-failed" is an idle (stopped) helper whose last start failed:
+// requests are refused with ErrRefinerUnavailable and a RetryAfter until a
+// back-off (30 s, doubling to 10 minutes) has run out; a start that works
+// clears it.
 func (r *Refiner) Status() string { return r.sup.status() }
 
 // RetryAfter is the seconds a refused /convert should tell the caller to
 // wait; it is the supervision's own back-off, not a made-up number.
 func (r *Refiner) RetryAfter() int { return r.sup.retryAfter() }
 
-// Alive reports whether a healthy sidecar is up right now. It never waits on
-// the helper's mutex during a long Refine (it reads the supervisor's state).
+// Alive reports whether the sidecar process is up right now: false while it
+// is restarting, down, or stopped for being idle (a healthy state; use Status
+// to tell them apart). It never waits on the helper's mutex during a long
+// Refine (it reads the supervisor's state).
 func (r *Refiner) Alive() bool { return r.sup.status() == stateUp }
 
 func (r *Refiner) Close() error {

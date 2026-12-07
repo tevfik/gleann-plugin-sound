@@ -92,7 +92,8 @@ func killHelperSync(h *helper) {
 // tests kill it through the supervision hooks. GLEANN_TEST_HELPER_DELAY_MS
 // makes every 'T' take that long (a call in progress), and
 // GLEANN_TEST_HELPER_QUIT_DELAY_MS makes quitting take that long (a process
-// that is slow to go away).
+// that is slow to go away). GLEANN_TEST_HELPER_READY_DELAY_MS delays the
+// handshake (a slow model load).
 func TestMain(m *testing.M) {
 	if os.Getenv("GLEANN_TEST_HELPER_TAG") == "" {
 		os.Exit(m.Run())
@@ -100,6 +101,9 @@ func TestMain(m *testing.M) {
 	textReply := fakeText
 	if v := os.Getenv("GLEANN_TEST_HELPER_TEXT"); v != "" {
 		textReply = v
+	}
+	if v, _ := strconv.Atoi(os.Getenv("GLEANN_TEST_HELPER_READY_DELAY_MS")); v > 0 {
+		time.Sleep(time.Duration(v) * time.Millisecond) // a slow model load
 	}
 	fmt.Print(fakeReady) // handshake
 	if os.Getenv("GLEANN_TEST_HELPER_EXIT_AFTER_READY") != "" {
