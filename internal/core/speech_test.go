@@ -115,4 +115,14 @@ func TestSpeechSpan(t *testing.T) {
 	if s, e, ok := SpeechSpan(noise(10)); !ok || e-s < 9*SampleRate {
 		t.Errorf("steady noise: %d..%d %v", s, e, ok)
 	}
+
+	// Over 60 s of digital silence, then speech: the statistics window starts
+	// at the first sound, so the speech is found (not "silent").
+	if s, e, ok := SpeechSpan(cat(sil(70), tone(20, 8000))); !ok || s < 69*SampleRate || e-s < 19*SampleRate {
+		t.Errorf("70 s silence then speech: %d..%d %v", s, e, ok)
+	}
+	// A file that is silent throughout stays silent.
+	if _, _, ok := SpeechSpan(sil(90)); ok {
+		t.Error("90 s of silence reported as sound")
+	}
 }

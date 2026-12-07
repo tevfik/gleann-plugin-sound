@@ -23,8 +23,8 @@ const (
 )
 
 // speechStatFrames bounds the frames (60 s) the loudness statistics are taken
-// from, so a loud event late in a long recording cannot lift the threshold for
-// its opening.
+// from (counted from the first sound), so a loud event late in a long recording
+// cannot lift the threshold for its opening.
 const speechStatFrames = 60 * 50
 
 // SpeechSpan returns the sample range [start, end) from the first to the last
@@ -57,7 +57,16 @@ func SpeechSpan(pcm []int16) (start, end int, ok bool) {
 		}
 		rms[f] = math.Sqrt(sum / speechFrame)
 	}
-	stat := rms
+	// The statistics window starts at the first frame above the floor, so a
+	// long digital-silence lead-in (over 60 s) does not fill it.
+	lead := 0
+	for lead < n && rms[lead] <= speechAbsFloor {
+		lead++
+	}
+	if lead == n {
+		return 0, 0, false
+	}
+	stat := rms[lead:]
 	if len(stat) > speechStatFrames {
 		stat = stat[:speechStatFrames]
 	}
