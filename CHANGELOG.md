@@ -41,6 +41,14 @@
   - Only the refiner has it. The `tc` backend's batch helper (`/convert` without a refine model) and the per-session
     `/live` helpers are unchanged; `listen` and `dictate` keep their refiner loaded.
 
+### Fixed
+
+- Retry accounting after a helper death (the refiner, also with the idle exit off): the call
+  that ran into the death is retried once on the replacement, and a successful retry now counts as a successful call,
+  so the failure count starts over at once instead of at a later call; a replacement that dies under the retry counts
+  as a failed start (before, it could count as an idle death when the retry ran 30 s or longer). Nothing else about
+  restarts, back-off or `down` changed.
+
 ## [v1.3.4] — 2026-12-05
 
 ### Changed
@@ -67,12 +75,6 @@
   `whisper-medium.en`) answer HTTP 401, so a download fails with that explanation, and the catalog marks them as
   blocked unless installed. Id, file name and layout are unchanged, an installed copy stays listed and usable
   (`models verify` reports its files as `unpinned`), `models download --all` skips them.
-
-- Retry accounting after a helper death (the refiner, also with the idle exit off): the call
-  that ran into the death is retried once on the replacement, and a successful retry now counts as a successful call,
-  so the failure count starts over at once instead of at a later call; a replacement that dies under the retry counts
-  as a failed start (before, it could count as an idle death when the retry ran 30 s or longer). Nothing else about
-  restarts, back-off or `down` changed.
 
 ## [v1.3.3] — 2026-12-04
 
