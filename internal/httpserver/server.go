@@ -848,7 +848,7 @@ func (s *Server) transcribe(ctx context.Context, engine core.Transcriber, lt cor
 			start, end, found := core.SpeechSpan(pcm)
 			switch {
 			case !found || end-start < core.MinDetectSpeech:
-				log.Printf("[plugin-serve] under %ds of speech: no language detection for %v; using %s", core.MinDetectSpeech/core.SampleRate, rl.codes, lang)
+				log.Printf("[plugin-serve] under %ds of sound: no language detection for %v; using %s", core.MinDetectSpeech/core.SampleRate, rl.codes, lang)
 			default:
 				picked, derr := det.DetectLanguage(ctx, pcm[start:], rl.codes)
 				switch {

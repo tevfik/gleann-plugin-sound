@@ -521,11 +521,13 @@ pick the wrong language for short clips (Turkish heard as Hungarian), so set it 
   The answer's `language` is the language actually used.
 - Whisper checks the code against its language list (unknown: HTTP 400); a region form such as `pt-br` is read as `pt`.
 - A list such as `tr,en` makes whisper detect once and transcribe the whole file with the most probable candidate: a
-  file gets **one language**, chosen from its first 30 seconds of speech (leading silence is skipped for detection;
-  the transcription itself is unchanged). A recording that switches language gets the language it starts in.
+  file gets **one language**, chosen from the 30 seconds that start at the first sound (leading silence is skipped for
+  detection; the transcription itself is unchanged). A recording that switches language gets the language it starts in.
 - **List the corpus's majority language first.** The first listed language is the fallback whenever detection is not
   trustworthy:
-  - the clip has under about 3 seconds of speech (a single word is often heard as English): detection is skipped;
+  - the sound in the clip spans under about 3 seconds, from its first to its last loud moment (a single word is often
+    heard as English): detection is skipped. Pauses and background noise count toward the span, so this is a cheap
+    energy check, not a speech detector; a clip that is silent also skips detection;
   - no candidate reaches an absolute probability of 0.1, or a candidate is under half the probability of the most
     probable language overall (a language outside your list dominates, so the candidates are noise);
   - detection fails.

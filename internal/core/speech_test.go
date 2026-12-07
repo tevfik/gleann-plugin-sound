@@ -73,4 +73,46 @@ func TestSpeechSpan(t *testing.T) {
 	if s, e, ok := SpeechSpan(cat(bed(1), tone(8, 60), bed(1))); !ok || e-s < 7*SampleRate {
 		t.Errorf("quiet throughout: %d..%d %v", s, e, ok)
 	}
+
+	// A noise bed with 10 s of speech and one loud click: the click must not
+	// make the clip read as short or silent (it did when the peak was the
+	// maximum frame).
+	bedTone := func(secs float64) []int16 { return tone(secs, 1000) }
+	click := tone(0.04, 30000)
+	if s, e, ok := SpeechSpan(cat(bedTone(3), click, bedTone(2), tone(10, 2500), bedTone(2))); !ok || e-s < 3*SampleRate {
+		t.Errorf("bed + click: %d..%d %v", s, e, ok)
+	}
+	// Speech with no quiet frames at all, then a click.
+	if s, e, ok := SpeechSpan(cat(tone(10, 2500), click)); !ok || e-s < 3*SampleRate {
+		t.Errorf("speech + click: %d..%d %v", s, e, ok)
+	}
+	// A 200 ms burst, 20 s of silence, then speech: the trim is lost (the
+	// burst counts as sound) but detection still runs, as before this lane.
+	if s, e, ok := SpeechSpan(cat(tone(0.2, 8000), sil(20), tone(6, 8000))); !ok || e-s < 3*SampleRate {
+		t.Errorf("burst before silence: %d..%d %v", s, e, ok)
+	}
+	// A DC offset is not sound: silence with an offset is silent, and the
+	// lead-in before speech over an offset is still trimmed.
+	dc := func(secs float64, off int16) []int16 {
+		o := make([]int16, int(secs*SampleRate))
+		for i := range o {
+			o[i] = off
+		}
+		return o
+	}
+	if _, _, ok := SpeechSpan(dc(10, 800)); ok {
+		t.Error("a DC offset alone reported as sound")
+	}
+	withDC := tone(5, 8000)
+	for i := range withDC {
+		withDC[i] += 800
+	}
+	if s, _, ok := SpeechSpan(cat(dc(10, 800), withDC)); !ok || s < 9*SampleRate {
+		t.Errorf("speech over a DC offset: start %d %v", s, ok)
+	}
+	// Sound that never stands out (steady noise): the whole clip, so
+	// detection runs.
+	if s, e, ok := SpeechSpan(noise(10)); !ok || e-s < 9*SampleRate {
+		t.Errorf("steady noise: %d..%d %v", s, e, ok)
+	}
 }
