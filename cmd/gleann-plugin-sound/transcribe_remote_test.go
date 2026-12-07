@@ -108,7 +108,8 @@ func runTranscribe(t *testing.T, srvURL string, extra ...string) []jsonSegment {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
-	if err := config.Save(&config.Config{Corrections: map[string]string{"gılan": "gleann"}}); err != nil {
+	t.Setenv("GLEANN_SILERO_VAD", "")
+	if err := config.Save(&config.Config{Corrections: map[string]string{"gılan": "gleann", "words": "words words"}}); err != nil {
 		t.Fatal(err)
 	}
 	oldDecode := decodeMedia
@@ -165,10 +166,10 @@ func TestTranscribeRemoteNamesSpeakersAndSplitsAtTheChange(t *testing.T) {
 	if len(segs) != 2 {
 		t.Fatalf("segments = %+v", segs)
 	}
-	if segs[0].Speaker != "Alice" || segs[0].Text != "loud words" || segs[1].Speaker != "Bob" {
+	if segs[0].Speaker != "Alice" || segs[0].Text != "loud words words" || segs[1].Speaker != "Bob" {
 		t.Errorf("segments = %+v", segs)
 	}
-	if segs[1].Text != "quiet words gleann" {
+	if segs[1].Text != "quiet words words gleann" {
 		t.Errorf("correction not applied: %q", segs[1].Text)
 	}
 	if segs[0].EndMs > segs[1].StartMs+1 || segs[1].StartMs < 4000 || segs[1].StartMs > 6000 {

@@ -59,6 +59,7 @@ Requires ffmpeg to be installed and available on $PATH.`,
 			log.Println("[transcribe] initialising...")
 
 			var segments []core.Segment
+			pipelined := false // the offline pipeline applied the corrections already
 			refineModel = resolveRefineModel(refineModel)
 			if refineModel != "" {
 				// Offline path with the accurate model (and speaker names).
@@ -67,6 +68,7 @@ Requires ffmpeg to be installed and available on $PATH.`,
 					return fmt.Errorf("refiner: %w", rerr)
 				}
 				defer ref.Close()
+				pipelined = true
 				fc, closeFC, ferr := newFileConfig(cmd)
 				if ferr != nil {
 					return ferr
@@ -121,6 +123,7 @@ Requires ffmpeg to be installed and available on $PATH.`,
 					if derr != nil {
 						return derr
 					}
+					pipelined = true
 					segments, terr = ft.TranscribePCMWith(cmd.Context(), pcm, fc)
 				} else {
 					segments, terr = engine.TranscribeFile(cmd.Context(), filePath)
@@ -159,7 +162,9 @@ Requires ffmpeg to be installed and available on $PATH.`,
 				corr = core.NewCorrector(cfg.Corrections)
 			}
 			for _, seg := range segments {
-				seg.Text = corr.Apply(seg.Text)
+				if !pipelined {
+					seg.Text = corr.Apply(seg.Text)
+				}
 				js := newJSONSegment(seg)
 				if err := stdoutEnc.Encode(js); err != nil {
 					return fmt.Errorf("failed to write JSON: %w", err)

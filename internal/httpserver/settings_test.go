@@ -255,6 +255,7 @@ func TestChangingRemoteURLWithATokenClearsTheKeyAndSaysSo(t *testing.T) {
 
 // /convert through the real engine: duration cap and corrections still apply.
 func TestConvertWithTheRemoteEngine(t *testing.T) {
+	isolateHome(t)
 	if _, err := exec.LookPath("ffmpeg"); err != nil {
 		t.Skip("ffmpeg not installed")
 	}

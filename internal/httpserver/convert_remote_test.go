@@ -74,6 +74,7 @@ func twoTestVoices() []int16 {
 // /convert with the openai backend labels speakers like the refiner path: the
 // plugin's labeler names and splits, the server only sees the pieces.
 func TestConvertWithTheRemoteEngineNamesSpeakers(t *testing.T) {
+	isolateHome(t)
 	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_ = r.ParseMultipartForm(32 << 20)
 		f, _ := r.MultipartForm.File["file"][0].Open()
@@ -93,7 +94,7 @@ func TestConvertWithTheRemoteEngineNamesSpeakers(t *testing.T) {
 	for _, withSpeakers := range []bool{true, false} {
 		s := New(factory, "tr", 0)
 		s.SetDecoder(func(context.Context, string) ([]int16, error) { return twoTestVoices(), nil })
-		s.SetCorrector(core.NewCorrector(map[string]string{"gılan": "gleann"}))
+		s.SetCorrector(core.NewCorrector(map[string]string{"gılan": "gleann", "words": "words words"}))
 		if withSpeakers {
 			s.SetSpeakers(testLabeler{})
 		}
@@ -124,11 +125,21 @@ func TestConvertWithTheRemoteEngineNamesSpeakers(t *testing.T) {
 			t.Fatalf("segments = %+v", got.Segments)
 		}
 		a, b := got.Segments[0], got.Segments[1]
-		if a.Speaker != "Alice" || b.Speaker != "Bob" || a.Text != "loud words" || b.Text != "quiet words gleann" {
+		if a.Speaker != "Alice" || b.Speaker != "Bob" || a.Text != "loud words words" || b.Text != "quiet words words gleann" {
 			t.Errorf("segments = %+v", got.Segments)
 		}
 		if b.Start < 4 || b.Start > 6 {
 			t.Errorf("split at %.2f s", b.Start)
 		}
 	}
+}
+
+// isolateHome keeps a test away from the real ~/.gleann (the VAD loads a
+// Silero model from there when it exists).
+func isolateHome(t *testing.T) {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("GLEANN_SILERO_VAD", "")
 }

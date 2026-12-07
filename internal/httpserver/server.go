@@ -667,6 +667,8 @@ func (s *Server) handleConvert(w http.ResponseWriter, r *http.Request) {
 	usedLang := s.language
 
 	var segments []core.Segment
+	// pipelined: the offline pipeline already applied the corrections (once only).
+	pipelined := s.refiner != nil
 	if s.refiner != nil {
 		// A refiner that has given up restarting would refuse every piece:
 		// say so before spending CPU on the decode.
@@ -719,6 +721,7 @@ func (s *Server) handleConvert(w http.ResponseWriter, r *http.Request) {
 		// Hold the mutex so concurrent requests are serialised
 		// (whisper engine is NOT thread-safe).
 		s.mu.Lock()
+		_, pipelined = engine.(pipeline.PCMFileTranscriber)
 		segments, usedLang, err = s.transcribe(ctx, engine, lt, perRequest, tmpPath, reqLang)
 		s.mu.Unlock()
 		if err != nil {
@@ -750,7 +753,10 @@ func (s *Server) handleConvert(w http.ResponseWriter, r *http.Request) {
 	segs := make([]jsonSeg, 0, len(segments))
 	texts := make([]string, 0, len(segments))
 	for _, sg := range segments {
-		t := strings.TrimSpace(s.corrector.Apply(sg.Text))
+		t := strings.TrimSpace(sg.Text)
+		if !pipelined {
+			t = strings.TrimSpace(s.corrector.Apply(t))
+		}
 		if t == "" {
 			continue
 		}
