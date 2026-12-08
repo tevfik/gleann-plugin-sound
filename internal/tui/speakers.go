@@ -7,6 +7,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/tevfik/gleann-plugin-sound/internal/config"
+	"github.com/tevfik/gleann-plugin-sound/internal/core"
 	"github.com/tevfik/gleann-plugin-sound/internal/speaker"
 	"github.com/tevfik/gleann/modules/settings"
 )
@@ -37,6 +38,8 @@ const (
 	rowAdd
 	rowMatch
 	rowThreshold
+	rowScore        // show the match score next to names (speaker_score)
+	rowTranscribeTh // transcription match threshold (speaker_threshold)
 	rowBack
 )
 
@@ -71,8 +74,10 @@ type SpeakersModel struct {
 }
 
 const (
-	keyMatch     = "dictate_speaker_match"
-	keyThreshold = "dictate_speaker_threshold"
+	keyMatch      = "dictate_speaker_match"
+	keyThreshold  = "dictate_speaker_threshold"
+	keyScore      = "speaker_score"
+	keyTranscribe = "speaker_threshold"
 )
 
 // matchOn reports whether dictation types only enrolled voices.
@@ -80,6 +85,19 @@ func (m SpeakersModel) matchOn() bool { return m.prefs.Value(m.cfg, keyMatch) ==
 
 // matchTh is the voice threshold dictation uses.
 func (m SpeakersModel) matchTh() float64 { return m.cfg.DictateThreshold() }
+
+// scoreOn reports whether names are shown with their match score.
+func (m SpeakersModel) scoreOn() bool { return m.prefs.Value(m.cfg, keyScore) == true }
+
+// preview shows how a name looks with the current score setting, using the
+// first enrolled name.
+func (m SpeakersModel) preview() string {
+	name := "Alex"
+	if m.reg != nil && m.reg.Len() > 0 {
+		name = m.reg.Profiles[0].Name
+	}
+	return core.FormatSpeaker(name, 0.82, "", m.scoreOn())
+}
 
 // NewSpeakersModel loads the registry at path.
 func NewSpeakersModel(path string) SpeakersModel {
@@ -111,6 +129,12 @@ func (m SpeakersModel) rows() []spRow {
 	rows = append(rows, spRow{kind: rowAdd}, spRow{kind: rowMatch})
 	if m.prefs.Visible(m.cfg, keyThreshold) {
 		rows = append(rows, spRow{kind: rowThreshold})
+	}
+	if m.prefs.Visible(m.cfg, keyScore) {
+		rows = append(rows, spRow{kind: rowScore})
+	}
+	if m.prefs.Visible(m.cfg, keyTranscribe) {
+		rows = append(rows, spRow{kind: rowTranscribeTh})
 	}
 	return append(rows, spRow{kind: rowBack})
 }
@@ -164,12 +188,15 @@ func (m SpeakersModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.cursor++
 		}
 	case "left", "right":
-		if rows[m.cursor].kind == rowThreshold {
-			dir := 1
-			if key.String() == "left" {
-				dir = -1
-			}
+		dir := 1
+		if key.String() == "left" {
+			dir = -1
+		}
+		switch rows[m.cursor].kind {
+		case rowThreshold:
 			m.updateMatch(func(c *config.Config) error { return m.prefs.Step(c, keyThreshold, dir) })
+		case rowTranscribeTh:
+			m.updateTranscription(func(c *config.Config) error { return m.prefs.Step(c, keyTranscribe, dir) })
 		}
 	case "enter", " ":
 		switch r := rows[m.cursor]; r.kind {
@@ -181,6 +208,10 @@ func (m SpeakersModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.updateMatch(func(c *config.Config) error { return m.prefs.Step(c, keyMatch, 1) })
 		case rowThreshold:
 			m.updateMatch(func(c *config.Config) error { return m.prefs.Reset(c, keyThreshold) })
+		case rowScore:
+			m.updateTranscription(func(c *config.Config) error { return m.prefs.Step(c, keyScore, 1) })
+		case rowTranscribeTh:
+			m.updateTranscription(func(c *config.Config) error { return m.prefs.Reset(c, keyTranscribe) })
 		case rowBack:
 			m.done = true
 			return m, tea.Quit
@@ -251,20 +282,9 @@ var restartDictate = RestartDaemon
 // updateMatch changes the dictate voice-match settings, saves them and
 // restarts a running dictate daemon so they take effect.
 func (m *SpeakersModel) updateMatch(change func(*config.Config) error) {
-	cfg := config.Load()
-	if cfg == nil {
-		m.err = fmt.Errorf("no configuration yet: run Setup first")
+	if !m.save(change) {
 		return
 	}
-	if err := change(cfg); err != nil {
-		m.err = err
-		return
-	}
-	if err := config.Save(cfg); err != nil {
-		m.err = err
-		return
-	}
-	m.err, m.cfg = nil, cfg
 	switch restarted, err := restartDictate(); {
 	case err != nil:
 		m.notice = fmt.Sprintf("Saved, but restarting the dictate daemon failed (%v): restart it from the Daemon menu.", err)
@@ -273,6 +293,35 @@ func (m *SpeakersModel) updateMatch(change func(*config.Config) error) {
 	default:
 		m.notice = "Saved. It applies the next time dictate starts."
 	}
+}
+
+// updateTranscription changes a setting of transcripts (match score, match
+// threshold). Dictation does not read them, so no daemon is restarted; 'transcribe'
+// and 'listen' read sound.json when they start, plugin-serve needs a restart.
+func (m *SpeakersModel) updateTranscription(change func(*config.Config) error) {
+	if m.save(change) {
+		m.notice = "Saved. 'transcribe' and 'listen' use it from the next run; restart plugin-serve to apply it there."
+	}
+}
+
+// save applies change to sound.json and keeps the result; false on an error,
+// which is shown on the screen.
+func (m *SpeakersModel) save(change func(*config.Config) error) bool {
+	cfg := config.Load()
+	if cfg == nil {
+		m.err = fmt.Errorf("no configuration yet: run Setup first")
+		return false
+	}
+	if err := change(cfg); err != nil {
+		m.err = err
+		return false
+	}
+	if err := config.Save(cfg); err != nil {
+		m.err = err
+		return false
+	}
+	m.err, m.cfg = nil, cfg
+	return true
 }
 
 func (m SpeakersModel) updateNaming(key tea.KeyMsg) (tea.Model, tea.Cmd) {
@@ -350,8 +399,13 @@ func (m SpeakersModel) View() string {
 		b.WriteString(ErrorBadge.Render("  "+m.err.Error()) + "\n")
 	}
 	hint := "  ↑/↓ navigate • enter select • esc back"
-	if rows := m.rows(); m.cursor < len(rows) && rows[m.cursor].kind == rowThreshold {
-		hint = "  ←/→ change threshold • enter reset to default • ↑/↓ navigate • esc back"
+	if rows := m.rows(); m.cursor < len(rows) {
+		switch rows[m.cursor].kind {
+		case rowThreshold, rowTranscribeTh:
+			hint = "  ←/→ change threshold • enter reset to default • ↑/↓ navigate • esc back"
+		case rowScore:
+			hint = "  enter show/hide the score • ↑/↓ navigate • esc back"
+		}
 	}
 	b.WriteString(StatusBarStyle.Render(hint) + "\n")
 	return b.String()
@@ -385,6 +439,20 @@ func (m SpeakersModel) rowText(r spRow) (icon, title, desc string) {
 		}
 		return "🎚 ", "Match threshold  " + val,
 			"Others still typed: raise it. Your own words dropped: lower it. The dictate log shows each score."
+	case rowScore:
+		state := "off"
+		if m.scoreOn() {
+			state = "on"
+		}
+		return "📊", "Show match score  [" + state + "]",
+			"Preview: " + m.preview() + "  • cosine similarity, not a probability; JSON always has it"
+	case rowTranscribeTh:
+		val := fmt.Sprintf("◂ %s ▸", m.prefs.Display(m.cfg, keyTranscribe))
+		if m.prefs.IsDefault(m.cfg, keyTranscribe) {
+			val += "  (default)"
+		}
+		return "🎚 ", "Transcription match threshold  " + val,
+			"Below this score a stretch is labelled “?” in transcripts. Raise it for fewer wrong names, lower it for fewer “?”."
 	default:
 		return "← ", "Back", "Return to the main menu"
 	}

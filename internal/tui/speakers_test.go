@@ -2,9 +2,11 @@ package tui
 
 import (
 	"path/filepath"
+	"strings"
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/tevfik/gleann-plugin-sound/internal/config"
 	"github.com/tevfik/gleann-plugin-sound/internal/speaker"
 )
 
@@ -146,5 +148,125 @@ func TestSpeakersNameKeepsSingleSpaces(t *testing.T) {
 	m = press(m, keyEnter, runes("Test"), tea.KeyMsg{Type: tea.KeySpace, Runes: []rune{' '}}, runes("Kişi"))
 	if m.input != "Test Kişi" {
 		t.Errorf("name = %q", m.input)
+	}
+}
+
+// scoreHome gives a test its own sound.json and a dictate daemon that is never
+// touched (the transcription rows must not restart it at all).
+func scoreHome(t *testing.T) *int {
+	t.Helper()
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("USERPROFILE", t.TempDir())
+	if err := config.Save(&config.Config{Completed: true}); err != nil {
+		t.Fatal(err)
+	}
+	restarts := new(int)
+	restartDictate = func() (bool, error) { *restarts++; return true, nil }
+	t.Cleanup(func() { restartDictate = RestartDaemon })
+	return restarts
+}
+
+func TestSpeakersShowMatchScoreToggleAndPreview(t *testing.T) {
+	restarts := scoreHome(t)
+	m := moveTo(t, NewSpeakersModel(seeded(t, "Tevfik")), rowScore)
+	if !strings.Contains(m.View(), "Show match score  [off]") || !strings.Contains(m.View(), "Preview: Tevfik  •") {
+		t.Fatalf("off view:\n%s", m.View())
+	}
+	if strings.Contains(m.View(), "Preview: Tevfik (0.82)") {
+		t.Fatal("preview shows a score while the option is off")
+	}
+	m = press(m, keyEnter)
+	if !config.Load().SpeakerScore || !m.scoreOn() {
+		t.Fatal("toggle on was not saved")
+	}
+	if v := m.View(); !strings.Contains(v, "Show match score  [on]") || !strings.Contains(v, "Preview: Tevfik (0.82)") {
+		t.Fatalf("on view:\n%s", v)
+	}
+	m = press(m, keyEnter)
+	if config.Load().SpeakerScore || m.scoreOn() || strings.Contains(m.View(), "Preview: Tevfik (0.82)") {
+		t.Fatal("toggle off was not saved")
+	}
+	if *restarts != 0 {
+		t.Errorf("dictate daemon restarted %d times for a transcript setting", *restarts)
+	}
+}
+
+func TestSpeakersPreviewWithoutVoices(t *testing.T) {
+	scoreHome(t)
+	m := moveTo(t, NewSpeakersModel(seeded(t)), rowScore)
+	if got := m.preview(); got != "Alex" {
+		t.Errorf("off preview = %q", got)
+	}
+	m = press(m, keyEnter)
+	if got := m.preview(); got != "Alex (0.82)" {
+		t.Errorf("on preview = %q", got)
+	}
+}
+
+func TestSpeakersTranscriptionThresholdRow(t *testing.T) {
+	restarts := scoreHome(t)
+	m := moveTo(t, NewSpeakersModel(seeded(t)), rowTranscribeTh)
+	if v := m.View(); !strings.Contains(v, "0.35") || !strings.Contains(v, "(default)") || !strings.Contains(v, "labelled “?”") {
+		t.Fatalf("view:\n%s", v)
+	}
+	m = press(m, keyRight)
+	if got := config.Load().SpeakerThreshold; got != 0.40 {
+		t.Errorf("after →: %.2f, want 0.40", got)
+	}
+	m = press(m, keyLeft, keyLeft)
+	if got := config.Load().SpeakerThreshold; got != 0.30 {
+		t.Errorf("after ← ←: %.2f, want 0.30", got)
+	}
+	if strings.Contains(m.View(), "(default)") {
+		t.Error("0.30 is not the default")
+	}
+	m = press(m, keyEnter) // reset: stored as unset
+	if c := config.Load(); c.SpeakerThreshold != 0 {
+		t.Errorf("reset stored %.2f", c.SpeakerThreshold)
+	}
+	m = press(m, keyRight, keyLeft) // back on the default stays unset
+	if c := config.Load(); c.SpeakerThreshold != 0 {
+		t.Errorf("default stored explicitly: %.2f", c.SpeakerThreshold)
+	}
+	// Bounds of the schema: 0.20 to 0.95.
+	for i := 0; i < 20; i++ {
+		m = press(m, keyLeft)
+	}
+	if got := config.Load().SpeakerThreshold; got != 0.20 {
+		t.Errorf("lower bound %.2f", got)
+	}
+	for i := 0; i < 20; i++ {
+		m = press(m, keyRight)
+	}
+	if got := config.Load().SpeakerThreshold; got != 0.95 {
+		t.Errorf("upper bound %.2f", got)
+	}
+	if *restarts != 0 {
+		t.Errorf("dictate daemon restarted %d times", *restarts)
+	}
+}
+
+func TestSpeakersScoreRowsAreReachableAndOrdered(t *testing.T) {
+	scoreHome(t)
+	m := NewSpeakersModel(seeded(t, "Ali"))
+	var kinds []spRowKind
+	for _, r := range m.rows() {
+		kinds = append(kinds, r.kind)
+	}
+	n := len(kinds)
+	if kinds[n-3] != rowScore || kinds[n-2] != rowTranscribeTh || kinds[n-1] != rowBack {
+		t.Errorf("row order %v", kinds)
+	}
+	// The dictate threshold row still appears under its toggle only.
+	m = moveTo(t, m, rowMatch)
+	m = press(m, keyEnter)
+	found := false
+	for _, r := range m.rows() {
+		if r.kind == rowThreshold {
+			found = true
+		}
+	}
+	if !found {
+		t.Error("dictate threshold row missing with matching on")
 	}
 }
