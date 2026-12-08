@@ -201,6 +201,7 @@ Requires ffmpeg to be installed and available on $PATH.`,
 	cmd.Flags().Bool("speakers", false,
 		"Name the speakers (on by default once voices are enrolled with 'speakers enroll'; --speakers=false disables)")
 	addSpeakerScoreFlag(cmd, "the speaker_label field")
+	addSpeakerMethodFlag(cmd, "")
 	cmd.Flags().StringVarP(&outputFile, "output", "o", "",
 		"Also write the JSONL to this file or directory (default: stdout only)")
 	cmd.Flags().String("language", "",
@@ -216,7 +217,7 @@ var decodeMedia = core.DecodeFile
 // newFileConfig builds the options of an offline transcription: progress on
 // the log, the corrections from sound.json and, with --speakers semantics
 // (auto-on once voices are enrolled, --speakers=false off, --speakers numbers
-// unenrolled voices), the speaker labeler. The returned func releases it. It is
+// unenrolled voices), the speaker labeler and --speaker-method. The returned func releases it. It is
 // shared by the refine path and the remote (openai) path.
 func newFileConfig(cmd *cobra.Command) (pipeline.FileConfig, func(), error) {
 	fc := pipeline.FileConfig{
@@ -228,6 +229,11 @@ func newFileConfig(cmd *cobra.Command) (pipeline.FileConfig, func(), error) {
 		fc.Corrector = core.NewCorrector(cfg.Corrections)
 	}
 	closeFC := func() {}
+	method, merr := speakerMethodFor(cmd)
+	if merr != nil {
+		return fc, closeFC, merr
+	}
+	fc.SpeakerMethod = method
 	if sp, _ := cmd.Flags().GetBool("speakers"); sp || !cmd.Flags().Changed("speakers") {
 		labeler, closeSp, lerr := speakerLabelerFor(sp)
 		if lerr != nil {
@@ -262,6 +268,9 @@ type jsonSegment struct {
 	// unmatched stretch. Omitted without enrolled voices.
 	SpeakerScore *float64 `json:"speaker_score,omitempty"`
 	SpeakerBest  string   `json:"speaker_best,omitempty"`
+	// SpeakerFit is how clearly a diarized segment belongs to its speaker
+	// (see core.Segment); omitted when not computed.
+	SpeakerFit *float64 `json:"speaker_fit,omitempty"`
 	// SpeakerLabel is the name as shown to people, e.g. "Tevfik (0.82)"; only
 	// present with --speaker-score / speaker_score.
 	SpeakerLabel string `json:"speaker_label,omitempty"`
@@ -283,6 +292,6 @@ func newJSONSegment(s core.Segment) jsonSegment {
 		StartMs: s.Start.Milliseconds(),
 		EndMs:   s.End.Milliseconds(),
 		Text:    s.Text,
-		Speaker: s.Speaker, SpeakerScore: s.SpeakerScore, SpeakerBest: s.SpeakerBest,
+		Speaker: s.Speaker, SpeakerScore: s.SpeakerScore, SpeakerBest: s.SpeakerBest, SpeakerFit: s.SpeakerFit,
 	}
 }

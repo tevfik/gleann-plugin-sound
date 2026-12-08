@@ -97,14 +97,14 @@ func newSpeakerLabeler(force bool) (core.SpeakerLabeler, func(), error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	var th float64
+	var th, merge, minCluster float64
 	if cfg := config.Load(); cfg != nil {
-		th = cfg.SpeakerThreshold
+		th, merge, minCluster = cfg.SpeakerThreshold, cfg.SpeakerMergeThreshold, cfg.SpeakerMinClusterS
 	}
 	if reg.Len() > 0 {
 		fmt.Fprintf(os.Stderr, "[speakers] identifying: %s\n", reg.Describe())
 	} else {
 		fmt.Fprintln(os.Stderr, "[speakers] no voices enrolled: numbering speakers as they appear")
 	}
-	return &speaker.Labeler{Emb: emb, Reg: reg, Threshold: th}, func() { _ = emb.Close() }, nil
+	return &speaker.Labeler{Emb: emb, Reg: reg, Threshold: th, Merge: merge, MinClusterSec: minCluster}, func() { _ = emb.Close() }, nil
 }

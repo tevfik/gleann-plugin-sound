@@ -181,8 +181,11 @@ type Server struct {
 	// speakerScore is the default for showing match scores in text output
 	// (a request's speaker_score overrides it).
 	speakerScore bool
-	openVAD      func() (core.VADProvider, func())              // per-session voice activity detector
-	decode       func(context.Context, string) ([]int16, error) // upload decoder; nil: ffmpeg
+	// speakerMethod is the default way /convert labels speakers (core.SpeakerMethod*;
+	// "" is diarize); a request's speaker_method overrides it.
+	speakerMethod string
+	openVAD       func() (core.VADProvider, func())              // per-session voice activity detector
+	decode        func(context.Context, string) ([]int16, error) // upload decoder; nil: ffmpeg
 
 	host  string // listen address; loopback unless set
 	token string // access token (--token); required on every route except /health when non-empty
@@ -245,6 +248,19 @@ func (s *Server) SetSpeakers(l core.SpeakerLabeler) { s.speakers = l }
 // /convert and /live show the match score ("Tevfik (0.82)") unless the request
 // says otherwise.
 func (s *Server) SetSpeakerScore(on bool) { s.speakerScore = on }
+
+// SetSpeakerMethod sets how /convert labels speakers unless the request says
+// otherwise: core.SpeakerMethodDiarize or core.SpeakerMethodPerStretch.
+func (s *Server) SetSpeakerMethod(m string) { s.speakerMethod = m }
+
+// requestSpeakerMethod reads a request's speaker_method; an empty value leaves
+// def, anything but diarize or per-stretch is an error.
+func requestSpeakerMethod(v, def string) (string, error) {
+	if strings.TrimSpace(v) == "" {
+		return core.ParseSpeakerMethod(def)
+	}
+	return core.ParseSpeakerMethod(v)
+}
 
 // requestSpeakerScore reads a request's speaker_score (true or false); an empty
 // value leaves def.
@@ -712,6 +728,11 @@ func (s *Server) handleConvert(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, scoreErr.Error())
 		return
 	}
+	method, methodErr := requestSpeakerMethod(r.FormValue("speaker_method"), s.speakerMethod)
+	if methodErr != nil {
+		writeError(w, http.StatusBadRequest, methodErr.Error())
+		return
+	}
 	usedLang := s.language
 
 	var segments []core.Segment
@@ -740,7 +761,7 @@ func (s *Server) handleConvert(w http.ResponseWriter, r *http.Request) {
 		}
 		vad, closeVAD := audio.OpenVAD()
 		segments, err = pipeline.TranscribeFile(ctx, pcm, vad, s.refiner,
-			pipeline.FileConfig{Corrector: s.corrector, Speakers: s.speakers})
+			pipeline.FileConfig{Corrector: s.corrector, Speakers: s.speakers, SpeakerMethod: method})
 		closeVAD()
 		if err != nil {
 			// The supervision refusing work is the plugin's state, not the
@@ -770,7 +791,7 @@ func (s *Server) handleConvert(w http.ResponseWriter, r *http.Request) {
 		// (whisper engine is NOT thread-safe).
 		s.mu.Lock()
 		_, pipelined = engine.(pipeline.PCMFileTranscriber)
-		segments, usedLang, err = s.transcribe(ctx, engine, lt, perRequest, tmpPath, reqLang)
+		segments, usedLang, err = s.transcribe(ctx, engine, lt, perRequest, tmpPath, reqLang, method)
 		s.mu.Unlock()
 		if err != nil {
 			if errors.Is(err, core.ErrTooLong) {
@@ -813,6 +834,9 @@ func (s *Server) handleConvert(w http.ResponseWriter, r *http.Request) {
 		// probability. Omitted without enrolled voices.
 		SpeakerScore *float64 `json:"speaker_score,omitempty"`
 		SpeakerBest  string   `json:"speaker_best,omitempty"`
+		// SpeakerFit is how clearly the segment belongs to its speaker's
+		// cluster (file diarization only; omitted otherwise).
+		SpeakerFit *float64 `json:"speaker_fit,omitempty"`
 		// SpeakerLabel is the name as shown in the markdown, only present
 		// when scores are shown (speaker_score).
 		SpeakerLabel string `json:"speaker_label,omitempty"`
@@ -828,7 +852,7 @@ func (s *Server) handleConvert(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		js := jsonSeg{Start: sg.Start.Seconds(), End: sg.End.Seconds(), Text: t,
-			Speaker: sg.Speaker, SpeakerScore: sg.SpeakerScore, SpeakerBest: sg.SpeakerBest}
+			Speaker: sg.Speaker, SpeakerScore: sg.SpeakerScore, SpeakerBest: sg.SpeakerBest, SpeakerFit: sg.SpeakerFit}
 		if showScore {
 			js.SpeakerLabel = sg.SpeakerText(true)
 		}
@@ -916,7 +940,7 @@ var decodeFile = core.DecodeFile
 // The caller holds s.mu. An engine that does not take the language per call
 // transcribes in its own (the server's) language, whatever the request said,
 // and the answer reports s.language.
-func (s *Server) transcribe(ctx context.Context, engine core.Transcriber, lt core.LanguageTranscriber, perRequest bool, path string, rl reqLanguage) ([]core.Segment, string, error) {
+func (s *Server) transcribe(ctx context.Context, engine core.Transcriber, lt core.LanguageTranscriber, perRequest bool, path string, rl reqLanguage, method string) ([]core.Segment, string, error) {
 	if ft, ok := engine.(pipeline.PCMFileTranscriber); ok {
 		// A remote server: the speaker labels, the split at speaker changes
 		// and the corrections happen here, exactly as on the refiner path.
@@ -924,7 +948,7 @@ func (s *Server) transcribe(ctx context.Context, engine core.Transcriber, lt cor
 		if err != nil {
 			return nil, "", fmt.Errorf("decode: %w", err)
 		}
-		fc := pipeline.FileConfig{Corrector: s.corrector, Speakers: s.speakers, Progress: convertProgress()}
+		fc := pipeline.FileConfig{Corrector: s.corrector, Speakers: s.speakers, SpeakerMethod: method, Progress: convertProgress()}
 		if lt, ok := ft.(pipeline.LangFileTranscriber); ok {
 			// The request's language (or, without one, the server's) goes to
 			// the server per call; a list is decided once for the file.
