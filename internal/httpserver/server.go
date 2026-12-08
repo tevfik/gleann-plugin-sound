@@ -166,7 +166,14 @@ type EngineFactory func() (core.Transcriber, error)
 type Server struct {
 	factory  EngineFactory
 	language string
-	port     int
+
+	// A failed factory call is remembered for engineRetryAfter so requests fail
+	// fast (a remote server that drops packets would otherwise stall each one
+	// while mu is held). Guarded by mu.
+	loadErr   error
+	loadErrAt time.Time
+	now       func() time.Time // clock; nil: time.Now
+	port      int
 
 	corrector *core.Corrector
 	refiner   core.Refiner // optional second pass for /live utterances
@@ -482,6 +489,10 @@ func (s *Server) closeRefiner() error {
 	return s.refErr
 }
 
+// engineRetryAfter is how long a failed engine load is reported again without
+// calling the factory.
+const engineRetryAfter = 30 * time.Second
+
 // getEngine returns the transcription engine, initialising it on first call.
 func (s *Server) getEngine() (core.Transcriber, error) {
 	s.mu.Lock()
@@ -489,11 +500,20 @@ func (s *Server) getEngine() (core.Transcriber, error) {
 	if s.engine != nil {
 		return s.engine, nil
 	}
+	now := time.Now
+	if s.now != nil {
+		now = s.now
+	}
+	if s.loadErr != nil && now().Sub(s.loadErrAt) < engineRetryAfter {
+		return nil, s.loadErr
+	}
 	log.Println("[plugin-serve] loading transcription model (first request)...")
 	engine, err := s.factory()
 	if err != nil {
+		s.loadErr, s.loadErrAt = err, now()
 		return nil, err
 	}
+	s.loadErr = nil
 	if s.language != "" {
 		engine.SetLanguage(s.language)
 	}
