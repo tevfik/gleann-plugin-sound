@@ -1,7 +1,8 @@
 # Speaker identification experiments — December 2026
 
-**Status: measured, not yet implemented.** The recommendation at the end is what the plugin will port for file
-transcription. The prototype is `cmd/speaker-eval` (pure Go, build tag `onnx`).
+**Status: implemented in the next release** (file transcription: `transcribe`, `/convert`; setting `speaker_method`,
+default `diarize`, `per-stretch` keeps the old behaviour). The recommendation at the end is what the plugin does. The
+tool that produced the per-stretch and diarization numbers is `cmd/speaker-eval` (build tag `onnx`, see the end).
 
 ## Question
 
@@ -110,3 +111,32 @@ pass; clustering, Viterbi and naming take seconds — less than the per-stretch 
 
 Limits: seven meetings in three groups, enrolment from a clean channel of the same recording family, and the
 degraded condition still merges voices in some meetings.
+
+## How the numbers were produced
+
+`cmd/speaker-eval` runs the production code (`pipeline.TranscribeFile` with the real labeler, only the recogniser is
+replaced by a placeholder) over annotated meetings and scores the segments against the reference. The experiments
+listed above that were dropped (the B+C+D variants, the automatic speaker count, many-to-one naming) lived in the
+prototype and are not in the tool; their results stay in this document.
+
+1. Get the AMI corpus (CC-BY 4.0, <https://groups.inf.ed.ac.uk/ami/corpus/>). Take the headset mix of a meeting
+   (for example `ES2004c`) and convert it to 16 kHz mono 16-bit PCM:
+   `ffmpeg -i ES2004c.Mix-Headset.wav -ac 1 -ar 16000 -c:a pcm_s16le ES2004c.wav`.
+2. Write the reference segments as an RTTM file `ES2004c.rttm` (`SPEAKER <meeting> 1 <start> <duration> <NA> <NA>
+   <speaker> <NA> <NA>`), from the AMI annotations or from the `diarizers-community/ami` copy on Hugging Face.
+   Audio and RTTM files stay outside the repository.
+3. For the degraded condition make `ES2004c_mm.wav` with
+   `ffmpeg -i ES2004c.wav -af "highpass=f=300,lowpass=f=3400,aecho=0.8:0.7:60:0.25,volume=0.5" -ar 16000 -ac 1 ES2004c_mm.wav`.
+4. Download the speaker model (`nemo_en_titanet_small.onnx`, release URL in `cmd/gleann-plugin-sound/speakers_onnx.go`) and the Silero VAD
+   model, point `ORT_LIB_PATH` at ONNX Runtime and `GLEANN_SILERO_VAD` at the VAD file, then run, with the
+   enrolled voices taken from another meeting of the same speakers (`-enrol-meeting`, its two speakers given by their
+   RTTM ids) and the others left unenrolled:
+
+   ```bash
+   go run -tags onnx ./cmd/speaker-eval ami -dir DIR -enrol-meeting ES2004b -enrol-speakers FEE013,MEE014 \
+     -tests ES2004c,ES2004d -model nemo_en_titanet_small.onnx -merge 0.60,0.65,0.70 -min-cluster 60
+   ```
+
+   Add `-suffix _mm` for the degraded copies (enrolment keeps using the clean file). The report prints DER (0.25 s
+   collar, optimal one-to-one mapping), the share of speech with the right name / unresolved / a wrong name, and how much
+   speech of the non-enrolled speakers was absorbed into an enrolled name, per meeting and pooled.

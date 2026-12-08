@@ -2,6 +2,28 @@
 
 ## [Unreleased]
 
+### Added
+
+- File transcription now diarizes before it names: `transcribe`, `/convert` (local refine path and the `openai`
+  backend) cluster the voices of the whole recording over sliding 1.5 s windows (centroid-linkage clustering, Viterbi
+  smoothing), name the clusters one-to-one after the enrolled voices and call the rest `Speaker A`, `Speaker B`, ….
+  On seven AMI meetings (docs/SPEAKER-ID-EXPERIMENTS-2026-12.md) this cut the pooled diarization error from 20-34 %
+  to 12 % and the share of non-enrolled speech given an enrolled name from 3-41 % to 1.5 %; short replies inside a
+  turn keep the turn's speaker. The score of a named segment is now cluster-to-voice; a diarized segment also
+  carries `speaker_fit` in the JSON (`transcribe`, `/convert`), omitted for per-stretch labels.
+- Settings `speaker_method` (`diarize`, default, or `per-stretch`), `speaker_merge_threshold` (0.65) and
+  `speaker_min_cluster_s` (60) in the shared settings (TUI, `GET`/`PUT /settings`, `sound.json`), `--speaker-method` on
+  `transcribe` and `plugin-serve`, the `speaker_method` field of `/convert` (400 for other values), and a method row
+  and a merge threshold row in the TUI Speakers menu.
+- `cmd/speaker-eval` (build tag `onnx`), the development tool that scores both methods on AMI meetings.
+
+### Changed
+
+- With the default `speaker_method` a file with enrolled voices no longer gets `?` labels from per-stretch matching,
+  and `speaker_threshold` does not apply to it; `--speaker-method per-stretch` (or `speaker_method` in `sound.json`)
+  restores the previous behaviour exactly. A recording with one speaker found while voices are enrolled falls back to
+  it automatically. Live dictation, `listen` and `/live` are unchanged.
+
 ## [v1.3.8] — 2026-12-08
 
 ### Added

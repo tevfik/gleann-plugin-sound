@@ -365,15 +365,61 @@ gleann-plugin-sound speakers test meeting.wav              # who speaks when; --
 Voice prints (TitaNet-small embeddings, `~/.gleann/models/nemo_en_titanet_small.onnx`)
 are stored in `~/.gleann/speakers.json` (mode 0600). Once anyone is enrolled, `listen`,
 `transcribe` and `plugin-serve` label every utterance (`"speaker":"Ayşe"`); `--speakers`
-also numbers unenrolled voices ("Speaker 1…") when nobody is enrolled, `--speakers=false`
-turns it off. Utterances in which people answer each other without a pause are split
+also numbers unenrolled voices ("Speaker 1…", in order of appearance) in live use when nobody is enrolled,
+`--speakers=false` turns it off. Utterances in which people answer each other without a pause are split
 at speaker changes before refining, so each person's words are transcribed and labelled
-separately.
+separately. Recordings (`transcribe`, `/convert`) are labelled differently: see
+[Recordings: diarize, then name](#recordings-diarize-then-name).
 
 This works with the `openai` backend (a transcription server on another machine) as well: the voice
 prints and the speaker model stay on this machine, the server only gets the short audio pieces to
 transcribe, and `transcribe` and the `/convert` route of `plugin-serve` return the same speaker
 names and turn splits as with a local model.
+
+#### Recordings: diarize, then name
+
+For a file the plugin first decides **who spoke when** over the whole recording, and names the speakers last:
+
+1. Silero VAD finds the speech; 1.5 s windows (0.75 s step) over it are embedded with the same TitaNet model.
+2. The windows are clustered over the *whole file* (without looking at the enrolled voices): the two closest
+   clusters merge while their centroids are at least `speaker_merge_threshold` (0.65) similar; a voice with less
+   speech than `speaker_min_cluster_s` (60 s) is folded into the closest one. A file with less than ten times that
+   much speech uses a tenth of its speech instead (never below 5 s), so a five-minute call still separates two
+   people.
+3. A Viterbi pass smooths the window labels (a speaker change costs more than a stray window; runs under 1 s are
+   absorbed by their neighbour), so a "yes" or "mm-hm" inside someone's turn stays that person's.
+4. Each cluster takes the name of the enrolled voice closest to it, **one-to-one** (highest cosine first, at least
+   0.45): two clusters near the same voice never both get its name. The rest are `Speaker A`, `Speaker B`, … in
+   order of speech time, so the person who talks most is `Speaker A`. (Live use numbers voices `Speaker 1`, `Speaker 2`
+   in order of appearance, because it cannot know the total in advance.)
+5. A stretch is split where the speaker changes for at least 1 s, and each piece goes to the recogniser (the
+   number and size of recogniser calls stay close to the per-stretch method).
+
+The score of a named segment is the cosine between the *cluster* and the enrolled voice (`Tevfik (0.82)`), i.e. measured
+over everything that person said in the file, so it is much steadier than a per-stretch score. Unnamed speakers
+(`Speaker A`) have no score. Every diarized segment also carries `"speaker_fit"` in the JSON (not in the text
+output): how clearly the segment belongs to its speaker, the mean cosine to its own cluster minus the cosine to the
+closest other one. Near 0 means the segment could just as well be another speaker; it is omitted for per-stretch
+labels. `speaker_threshold` (0.35) applies to per-stretch labelling only.
+
+Safeguards: when only one speaker is found while voices are enrolled, the file is labelled stretch by stretch as
+before (one cluster says nothing about *whom* it is) and the log says so; when the two largest speakers are within 0.05
+of the merge threshold the log warns that they may be one voice or two. With no voice enrolled, `--speakers`
+still diarizes and names `Speaker A`, `Speaker B`, ….
+
+Settings (Speakers group of the TUI settings and web form, `sound.json`, TUI Speakers menu):
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `speaker_method` | `diarize` | `diarize` or `per-stretch`; `--speaker-method` on `transcribe` and `plugin-serve`, per request `speaker_method=` on `/convert` (400 for other values). An explicit flag beats `sound.json`; a request beats the server default. |
+| `speaker_merge_threshold` | 0.65 | 0.50-0.85 in 0.05 steps. Two voices come out as one speaker: raise it. One voice split into two: lower it. |
+| `speaker_min_cluster_s` | 60 | 10-300 s in steps of 10. |
+
+Switch to `per-stretch` when the file has a TV or other continuous background speech that would become extra
+"speakers", when you only care whether one enrolled person spoke, or for very short clips; it matches every stretch of
+speech on its own and leaves doubtful ones as `?`. Live dictation, `listen` and `/live` always label per utterance:
+they cannot see the whole conversation. The measured method, numbers and limits are in
+[docs/SPEAKER-ID-EXPERIMENTS-2026-12.md](docs/SPEAKER-ID-EXPERIMENTS-2026-12.md).
 
 #### Match score
 
@@ -382,7 +428,8 @@ in the JSON of `transcribe`, `listen`, `/convert` and `/live` (two decimals, pre
 probability: higher means closer to that enrolled voice, and what counts as "close enough" depends on the microphone
 and the room. For a stretch that matches nobody (`"speaker":"?"`) the score is the one to the closest enrolled voice,
 named in `"speaker_best"` (`"speaker_best":"Savaş","speaker_score":0.41`). Without enrolled voices ("Speaker 1…") there
-is no score.
+is no score. In a diarized recording the score of a named segment is cluster-to-voice (see the previous section) and
+there is no `?`: other voices are `Speaker A`, `Speaker B`, ….
 
 In text meant for people the score is shown on request: `Tevfik (0.82)`, and `? (Savaş 0.41)` for an unmatched
 stretch. Without enrolled voices the names are "Speaker 1…", which have no score and stay unchanged. Turn it on with `"speaker_score": true` in `sound.json`, the Speakers
@@ -838,7 +885,7 @@ From gleann: `gleann tui` → **Plugins** → *gleann-plugin-sound* → `c` open
 
 gleann's Web UI (**System → Plugins → Configure**) edits the same settings as the TUI's Setup:
 language, backend, model, refine model, idle stop of the refine model, ONNX provider, audio source, hotkey, output
-directory, speaker threshold and whether speaker names show their match score. `plugin-serve` describes the form itself (`GET /settings`) and saves it
+directory, speaker threshold, the speaker labelling method of files and whether speaker names show their match score. `plugin-serve` describes the form itself (`GET /settings`) and saves it
 (`PUT /settings`, all-or-nothing validation, written to `~/.gleann/sound.json`); gleann starts the
 plugin if it is not running and proxies both calls as `/api/plugins/gleann-plugin-sound/settings`.
 Changes apply after restarting `plugin-serve` and the dictate service. Off loopback the
