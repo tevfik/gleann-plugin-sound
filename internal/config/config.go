@@ -377,6 +377,7 @@ func loadFile() *Config {
 		log.Printf("[config] %s is not valid and is ignored: %v", ConfigPath(), err)
 		return nil
 	}
+	cfg.SpeakerMethod = strings.ToLower(strings.TrimSpace(cfg.SpeakerMethod))
 	return &cfg
 }
 

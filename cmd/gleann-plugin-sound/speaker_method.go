@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"log"
 
 	"github.com/spf13/cobra"
 
@@ -17,7 +18,9 @@ func addSpeakerMethodFlag(cmd *cobra.Command, what string) {
 
 // speakerMethodFor decides how files are labelled: an explicit
 // --speaker-method wins, otherwise speaker_method from sound.json (default
-// diarize). An invalid value is an error naming the choices.
+// diarize). An invalid flag value is an error naming the choices; an invalid
+// sound.json value only logs a warning and uses the default, so it never blocks
+// a run that may not label speakers.
 func speakerMethodFor(cmd *cobra.Command) (string, error) {
 	v, _ := cmd.Flags().GetString("speaker-method")
 	if cmd.Flags().Changed("speaker-method") {
@@ -29,7 +32,10 @@ func speakerMethodFor(cmd *cobra.Command) (string, error) {
 	}
 	m, err := core.ParseSpeakerMethod(config.Load().FileSpeakerMethod())
 	if err != nil {
-		return "", fmt.Errorf("speaker_method in sound.json: %w", err)
+		// A bad value in sound.json must not stop a run that may not even
+		// label speakers; say so and use the default.
+		log.Printf("[speaker] speaker_method in sound.json: %v; using %s", err, core.SpeakerMethodDiarize)
+		return core.SpeakerMethodDiarize, nil
 	}
 	return m, nil
 }

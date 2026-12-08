@@ -206,7 +206,7 @@ func TestSpeakersPreviewWithoutVoices(t *testing.T) {
 func TestSpeakersTranscriptionThresholdRow(t *testing.T) {
 	restarts := scoreHome(t)
 	m := moveTo(t, NewSpeakersModel(seeded(t)), rowTranscribeTh)
-	if v := m.View(); !strings.Contains(v, "0.35") || !strings.Contains(v, "(default)") || !strings.Contains(v, "labelled “?”") {
+	if v := m.View(); !strings.Contains(v, "0.35") || !strings.Contains(v, "(default)") || !strings.Contains(v, "fixed floor of 0.45") {
 		t.Fatalf("view:\n%s", v)
 	}
 	m = press(m, keyRight)

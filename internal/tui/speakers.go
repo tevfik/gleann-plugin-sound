@@ -470,7 +470,7 @@ func (m SpeakersModel) rowText(r spRow) (icon, title, desc string) {
 			val += "  (default)"
 		}
 		return "🎚 ", "Transcription match threshold  " + val,
-			"Below this score a stretch is labelled “?” in transcripts. Raise it for fewer wrong names, lower it for fewer “?”."
+			"Per-stretch files, the one-speaker fallback and live use: below this score a stretch is “?”. Diarized files use a fixed floor of 0.45 and have no “?”."
 	case rowMethod:
 		val := "◂ " + m.prefs.Display(m.cfg, keyMethod) + " ▸"
 		desc := "Files: decide who spoke when over the whole recording, then name the voices (A, B, C when unknown). Best for meetings."

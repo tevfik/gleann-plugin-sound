@@ -71,7 +71,7 @@ func TestSpeakerMethodForPrecedenceAndValidation(t *testing.T) {
 		{"per-stretch", []string{"--speaker-method=diarize"}, "diarize", ""},
 		{"", []string{"--speaker-method=Diarize"}, "diarize", ""},
 		{"", []string{"--speaker-method=magic"}, "", "--speaker-method: invalid speaker method"},
-		{"magic", nil, "", "speaker_method in sound.json"},
+		{"magic", nil, "diarize", ""}, // only a warning: it must not block a run
 	} {
 		home := t.TempDir()
 		t.Setenv("HOME", home)

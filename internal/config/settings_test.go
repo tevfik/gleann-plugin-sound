@@ -280,3 +280,12 @@ func TestSpeakerScoreIsASpeakersSetting(t *testing.T) {
 		t.Error("second toggle did not clear it")
 	}
 }
+
+func TestSpeakerMethodFromSoundJSONIsCaseInsensitive(t *testing.T) {
+	homeWithConfig(t, &config.Config{})
+	_ = os.WriteFile(config.ConfigPath(), []byte(`{"speaker_method":" Per-Stretch "}`), 0o600)
+	c := config.Load()
+	if c.FileSpeakerMethod() != "per-stretch" || config.Settings().Visible(c, "speaker_merge_threshold") {
+		t.Errorf("method %q, merge visible %v", c.FileSpeakerMethod(), config.Settings().Visible(c, "speaker_merge_threshold"))
+	}
+}

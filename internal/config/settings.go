@@ -132,7 +132,7 @@ func Settings() *settings.Registry[Config] {
 				Bind:  func(c *Config) any { return &c.SpeakerModel },
 				Check: func(_ *Config, v any) (any, error) { return existingPath(v.(string)) }},
 			{Key: "speaker_threshold", Label: "Speaker match threshold", Type: settings.Number, Group: "Speakers",
-				Help:    "Cosine an utterance must reach to be named after an enrolled voice in transcripts. Higher = stricter, more '?'.",
+				Help:    "Cosine an utterance must reach to be named after an enrolled voice: per-stretch labelling of files, the one-speaker fallback and live use ('listen', /live). Higher = stricter, more '?'. Diarized files use a fixed floor of 0.45 and have no '?'.",
 				Default: DefaultSpeakerThreshold, Min: settings.F(0.20), Max: settings.F(0.95), Step: settings.F(0.05),
 				Bind: func(c *Config) any { return &c.SpeakerThreshold }},
 			{Key: "speaker_score", Label: "Show match score", Type: settings.Bool, Group: "Speakers",
