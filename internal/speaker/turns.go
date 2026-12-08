@@ -148,6 +148,28 @@ func (l *Labeler) Turns(pcm []int16) []core.SpeakerTurn {
 		runs[i].start, runs[i-1].end = b, b
 	}
 
+	// windowMean is the fallback score of a turn too short to embed: the mean
+	// over its windows whose raw label agrees with the turn (for "?": below
+	// the threshold with the candidate as closest voice, so the mean stays
+	// under it); the run's own mean when none do.
+	windowMean := func(r run, best string) float64 {
+		var sum float64
+		var n int
+		for _, w := range labs {
+			if w.centre < r.start || w.centre >= r.end {
+				continue
+			}
+			if (r.name == UnknownName && w.name == UnknownName && w.best == best) || (r.name != UnknownName && w.name == r.name) {
+				sum += w.score
+				n++
+			}
+		}
+		if n == 0 {
+			return r.score / float64(max(r.n, 1))
+		}
+		return sum / float64(n)
+	}
+
 	turns := make([]core.SpeakerTurn, len(runs))
 	for i, r := range runs {
 		best := ""
@@ -158,8 +180,20 @@ func (l *Labeler) Turns(pcm []int16) []core.SpeakerTurn {
 			Start: time.Duration(r.start) * time.Second / sampleRate,
 			End:   time.Duration(r.end) * time.Second / sampleRate,
 			Name:  r.name,
-			Score: r.score / float64(max(r.n, 1)),
+			Score: windowMean(r, best),
 			Best:  best,
+		}
+		// The score reported with a turn is measured on the turn's own audio,
+		// not averaged over windows that smoothing may have relabelled: the
+		// cosine to the named voice, or for "?" to the closest one.
+		if v, err := l.Emb.Embed(pcm[r.start:r.end]); err == nil {
+			if r.name == UnknownName {
+				if name, sc := l.Reg.Match(v); name != "" {
+					turns[i].Best, turns[i].Score = name, sc
+				}
+			} else if sc, ok := l.Reg.Cosine(r.name, v); ok {
+				turns[i].Score = sc
+			}
 		}
 	}
 	return turns

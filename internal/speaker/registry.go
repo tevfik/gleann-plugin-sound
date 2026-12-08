@@ -124,6 +124,23 @@ func (r *Registry) Match(v []float32) (name string, score float64) {
 	return name, score
 }
 
+// Cosine returns the cosine between v (unit length) and the enrolled voice
+// called name (case-insensitive); false when there is no such voice.
+func (r *Registry) Cosine(name string, v []float32) (float64, bool) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	for _, p := range r.Profiles {
+		if strings.EqualFold(p.Name, name) && len(p.Vec) == len(v) {
+			var dot float64
+			for i := range v {
+				dot += float64(v[i]) * float64(p.Vec[i])
+			}
+			return dot, true
+		}
+	}
+	return 0, false
+}
+
 // Len is the number of enrolled voices.
 func (r *Registry) Len() int {
 	r.mu.RLock()
