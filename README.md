@@ -444,7 +444,7 @@ gleann-plugin-sound dictate --backend openai               # needs no local --mo
 or in `sound.json`: `{"backend": "openai", "remote_url": "http://localhost:8000", "remote_model": "Systran/faster-whisper-small"}`
 (`backend: openai` is honoured without `completed: true`). A missing URL is reported with the
 flag and variable to set. Without a model name the plugin asks the server's `GET /v1/models` once at load and uses the
-model when there is exactly one (several or none: the error lists them and names the setting). With `--backend openai`
+model when there is exactly one (several or none: the error lists them and names the setting). The discovered model is fixed for the life of the process; restart the plugin if the server's model changes. With `--backend openai`
 (or `backend: openai`) the `refine_model` setting is ignored; pass `--refine-model <path>` to use it anyway. If `plugin-serve enable` or `install` saved `--backend` into the service or
 plugin entry, run them again after switching backends: the saved argument wins.
 

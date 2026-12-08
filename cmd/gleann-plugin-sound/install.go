@@ -109,6 +109,8 @@ func installPlugin(cmd *cobra.Command, port int) error {
 		command = replaceFlag(command, "--backend", f.Value.String())
 	}
 
+	command = dropRefineForRemote(command)
+
 	if isRemoteBackend(flagValue(command, "--backend")) {
 		// a remote server needs no model file; its settings are checked at startup
 	} else if model := flagValue(command, "--model"); model == "" {
@@ -294,4 +296,22 @@ func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
 		return err
 	}
 	return nil
+}
+
+// dropRefineForRemote removes an inherited --refine-model when the effective
+// backend is the remote one: refine_model is not used with it (see
+// resolveRefineModelFor), so the plugin entry must not turn it back on.
+func dropRefineForRemote(command []string) []string {
+	if !isRemoteBackend(flagValue(command, "--backend")) {
+		return command
+	}
+	out := make([]string, 0, len(command))
+	for i := 0; i < len(command); i++ {
+		if command[i] == "--refine-model" && i+1 < len(command) {
+			i++
+			continue
+		}
+		out = append(out, command[i])
+	}
+	return out
 }

@@ -309,3 +309,15 @@ func TestWriteFileAtomicFailureKeepsOriginal(t *testing.T) {
 		t.Errorf("original changed: %s", b)
 	}
 }
+
+func TestDropRefineForRemote(t *testing.T) {
+	in := []string{"gleann-plugin-sound", "plugin-serve", "--backend", "openai", "--refine-model", "/x.gguf", "--language", "tr"}
+	got := dropRefineForRemote(append([]string(nil), in...))
+	if flagValue(got, "--refine-model") != "" || flagValue(got, "--language") != "tr" || len(got) != len(in)-2 {
+		t.Errorf("openai: %v", got)
+	}
+	local := []string{"p", "--backend", "whisper", "--refine-model", "/x.gguf"}
+	if got := dropRefineForRemote(local); flagValue(got, "--refine-model") != "/x.gguf" {
+		t.Errorf("whisper: %v", got)
+	}
+}

@@ -11,7 +11,10 @@
   no request is made.
 - `refine_model` in `sound.json` is no longer used with the `openai` backend (chosen by `--backend openai` or
   `backend` in `sound.json`) in `transcribe`, `listen`, `dictate` and `plugin-serve`, so `--refine-model=off` is not
-  needed; an explicit `--refine-model <path>` still wins. Other backends are unchanged.
+  needed; an explicit `--refine-model <path>` still wins. Other backends are unchanged. `install` no longer writes `--refine-model` into the plugin entry when the backend is
+  `openai`; existing plugin entries need `gleann-plugin-sound install` run again.
+- A failed engine load in `plugin-serve` (for example a model lookup that times out) is reported for 30 s without
+  trying again, so requests fail fast.
 
 ## [v1.3.6] — 2026-12-07
 

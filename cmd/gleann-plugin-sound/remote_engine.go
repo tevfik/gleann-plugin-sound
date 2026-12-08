@@ -28,7 +28,11 @@ func newEngine(cmd *cobra.Command, backend, modelPath string) (core.Transcriber,
 	if err != nil {
 		return nil, err
 	}
-	log.Printf("[remote] OpenAI-compatible server %s, model %s", remote.Redact(opts.URL), e.Model())
+	if opts.Model != "" { // a discovered model is logged by remote.New
+		log.Printf("[remote] OpenAI-compatible server %s, model %s", remote.Redact(opts.URL), e.Model())
+	} else {
+		log.Printf("[remote] OpenAI-compatible server %s", remote.Redact(opts.URL))
+	}
 	return e, nil
 }
 
