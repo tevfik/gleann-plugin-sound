@@ -153,3 +153,44 @@ func TestSnapTurnsKeepsOrderAndMovesCutToAPause(t *testing.T) {
 		t.Errorf("turns must stay contiguous: %+v", got)
 	}
 }
+
+// dipped is 3 s of speech with 20 ms dips at 1.38 s and 1.62 s, the cuts the
+// diarizer makes at 1 s and 2 s being 0.4 s away from them.
+func dipped() []int16 {
+	return cat(tone(1380), quiet(20), tone(220), quiet(20), tone(1360))
+}
+
+func TestSnapTurnsKeepsEveryTurnAtLeastHalfASecond(t *testing.T) {
+	pcm := dipped()
+	got := snapTurns(pcm, []core.SpeakerTurn{{End: time.Second, Name: "A"},
+		{Start: time.Second, End: 2 * time.Second, Name: "B"}, {Start: 2 * time.Second, End: 3 * time.Second, Name: "A"}})
+	for i, tn := range got {
+		if d := tn.End - tn.Start; d < 500*time.Millisecond {
+			t.Errorf("turn %d lasts %v: %+v", i, d, got)
+		}
+	}
+	if got[0].End != got[1].Start || got[1].End != got[2].Start || got[2].End != 3*time.Second {
+		t.Errorf("turns must stay contiguous: %+v", got)
+	}
+}
+
+func TestTranscribeFile_ShortDiarizedTurnSurvives(t *testing.T) {
+	d := &diarLabeler{turns: [][]core.SpeakerTurn{{
+		{End: time.Second, Name: "A"}, {Start: time.Second, End: 2 * time.Second, Name: "B"},
+		{Start: 2 * time.Second, End: 3 * time.Second, Name: "A"}}}}
+	segs, err := TranscribeFile(context.Background(), cat(quiet(300), dipped(), quiet(1500)), loudVAD{}, &fakeRefiner{}, FileConfig{Speakers: d})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(segs) != 3 || segs[1].Speaker != "B" {
+		t.Fatalf("B's turn must be transcribed: %+v", segs)
+	}
+}
+
+func TestMergeShortTurns(t *testing.T) {
+	ms := time.Millisecond
+	got := mergeShortTurns([]core.SpeakerTurn{{End: 300 * ms, Name: "A"}, {Start: 300 * ms, End: 2000 * ms, Name: "B"}, {Start: 2000 * ms, End: 2200 * ms, Name: "C"}})
+	if len(got) != 1 || got[0].Name != "B" || got[0].Start != 0 || got[0].End != 2200*ms {
+		t.Errorf("first and last remnants must join their neighbours: %+v", got)
+	}
+}

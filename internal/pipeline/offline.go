@@ -89,7 +89,7 @@ func TranscribeFile(ctx context.Context, pcm []int16, vad core.VADProvider, ref 
 		piece := pcm[sp.start:sp.end]
 		turns := []core.SpeakerTurn{{End: dur(len(piece))}}
 		if t := diar[si]; len(t) > 0 {
-			turns = snapTurns(piece, t)
+			turns = mergeShortTurns(snapTurns(piece, t))
 		} else if cfg.Speakers != nil {
 			m := core.LabelPCM(cfg.Speakers, piece)
 			turns[0].Name, turns[0].Score, turns[0].Best = m.Name, m.Score, m.Best
@@ -162,11 +162,44 @@ func diarizeSpans(ctx context.Context, pcm []int16, spans []span, cfg FileConfig
 func snapTurns(piece []int16, turns []core.SpeakerTurn) []core.SpeakerTurn {
 	out := append([]core.SpeakerTurn(nil), turns...)
 	const radius = SampleRate * 4 / 10
+	const keep = SampleRate / 2 // every turn keeps at least this much
+	at := func(d time.Duration) int { return int(d * SampleRate / time.Second) }
 	for i := 1; i < len(out); i++ {
-		pos := int(out[i].Start * SampleRate / time.Second)
-		cut := quietest(piece, pos-radius, pos+radius)
+		pos := at(out[i].Start)
+		next := len(piece)
+		if i+1 < len(out) {
+			next = at(out[i+1].Start)
+		}
+		lo, hi := max(pos-radius, at(out[i-1].Start)+keep), min(pos+radius, next-keep)
+		cut := pos
+		if lo <= hi {
+			cut = quietest(piece, lo, hi)
+			cut = min(max(cut, lo), hi)
+		}
 		out[i].Start = time.Duration(cut) * time.Second / SampleRate
 		out[i-1].End = out[i].Start
+	}
+	return out
+}
+
+// mergeShortTurns folds a turn shorter than 0.5 s (the recogniser's minimum)
+// into its neighbour so its speech is not lost: the previous turn, or the next
+// one for the first turn.
+func mergeShortTurns(turns []core.SpeakerTurn) []core.SpeakerTurn {
+	const minTurn = 500 * time.Millisecond
+	out := append([]core.SpeakerTurn(nil), turns...)
+	for i := 0; i < len(out) && len(out) > 1; {
+		if out[i].End-out[i].Start >= minTurn {
+			i++
+			continue
+		}
+		if i > 0 {
+			out[i-1].End = out[i].End
+			out = append(out[:i], out[i+1:]...)
+		} else {
+			out[1].Start = out[0].Start
+			out = out[1:]
+		}
 	}
 	return out
 }
