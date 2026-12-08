@@ -392,15 +392,17 @@ For a file the plugin first decides **who spoke when** over the whole recording,
    0.45): two clusters near the same voice never both get its name. The rest are `Speaker A`, `Speaker B`, … in
    order of speech time, so the person who talks most is `Speaker A`. (Live use numbers voices `Speaker 1`, `Speaker 2`
    in order of appearance, because it cannot know the total in advance.)
-5. A stretch is split where the speaker changes for at least 1 s, and each piece goes to the recogniser (the
-   number and size of recogniser calls stay close to the per-stretch method).
+5. A stretch is split where the speaker changes for at least 1 s, and each piece goes to the recogniser. Diarization
+   can find more changes than per-stretch labelling did, so it may make more, shorter recogniser calls; when it falls
+   back to per-stretch labelling (one speaker found) the audio is embedded twice, once per method.
 
 The score of a named segment is the cosine between the *cluster* and the enrolled voice (`Alice (0.82)`), i.e. measured
 over everything that person said in the file, so it is much steadier than a per-stretch score. Unnamed speakers
-(`Speaker A`) have no score. Every diarized segment also carries `"speaker_fit"` in the JSON (not in the text
-output): how clearly the segment belongs to its speaker, the mean cosine to its own cluster minus the cosine to the
+(`Speaker A`) have no score. A diarized segment also carries `"speaker_fit"` in the JSON (not in the text
+output; present only when at least two speakers were found and the segment holds a window centre): how clearly the segment belongs to its speaker, the mean cosine to its own cluster minus the cosine to the
 closest other one. Near 0 means the segment could just as well be another speaker; it is omitted for per-stretch
-labels. `speaker_threshold` (0.35) applies to per-stretch labelling only.
+labels. Diarized files name clusters with the fixed floor 0.45 and have no `?`; `speaker_threshold` (0.35) applies to
+per-stretch labelling, the one-speaker fallback and live use.
 
 Safeguards: when only one speaker is found while voices are enrolled, the file is labelled stretch by stretch as
 before (one cluster says nothing about *whom* it is) and the log says so; when the two largest speakers are within 0.05

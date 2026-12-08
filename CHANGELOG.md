@@ -10,7 +10,8 @@
   On seven AMI meetings (docs/SPEAKER-ID-EXPERIMENTS-2026-12.md) this cut the pooled diarization error from 20-34 %
   to 12 % and the share of non-enrolled speech given an enrolled name from 3-41 % to 1.5 %; short replies inside a
   turn keep the turn's speaker. The score of a named segment is now cluster-to-voice; a diarized segment also
-  carries `speaker_fit` in the JSON (`transcribe`, `/convert`), omitted for per-stretch labels.
+  carries `speaker_fit` in the JSON (`transcribe`, `/convert`), present only with at least two speakers and a window
+  centre inside the segment (so not for per-stretch labels or one-speaker files).
 - Settings `speaker_method` (`diarize`, default, or `per-stretch`), `speaker_merge_threshold` (0.65) and
   `speaker_min_cluster_s` (60) in the shared settings (TUI, `GET`/`PUT /settings`, `sound.json`), `--speaker-method` on
   `transcribe` and `plugin-serve`, the `speaker_method` field of `/convert` (400 for other values), and a method row
