@@ -63,6 +63,13 @@ type Config struct {
 	// human-readable output ("Tevfik (0.82)"). The JSON output always carries
 	// it; --speaker-score and the per-request speaker_score override this.
 	SpeakerScore bool `json:"speaker_score,omitempty"`
+	// SpeakerMethod is how files are labelled: "diarize" (default; cluster the
+	// voices of the whole file, then name them) or "per-stretch". The merge
+	// threshold and the smallest cluster tune diarization (see the README).
+	// --speaker-method and the per-request speaker_method override the method.
+	SpeakerMethod         string  `json:"speaker_method,omitempty"`
+	SpeakerMergeThreshold float64 `json:"speaker_merge_threshold,omitempty"`
+	SpeakerMinClusterS    float64 `json:"speaker_min_cluster_s,omitempty"`
 
 	// DictateSpeakerMatch makes dictation type only speech that matches an
 	// enrolled voice (set from the Speakers menu). Words then appear when the
@@ -503,6 +510,22 @@ func SileroVADPath() string {
 // IsSileroVADDownloaded checks if the Silero VAD model is available.
 func IsSileroVADDownloaded() bool {
 	return IsModelDownloaded("silero_vad.onnx")
+}
+
+// Defaults of the file diarization settings; speaker's DefaultMerge and
+// DefaultMinClusterSec mirror them (a test keeps them equal).
+const (
+	DefaultSpeakerMethod         = "diarize"
+	DefaultSpeakerMergeThreshold = 0.65
+	DefaultSpeakerMinClusterS    = 60.0
+)
+
+// FileSpeakerMethod is the configured method for file transcription.
+func (c *Config) FileSpeakerMethod() string {
+	if c != nil && c.SpeakerMethod != "" {
+		return c.SpeakerMethod
+	}
+	return DefaultSpeakerMethod
 }
 
 // DefaultDictateSpeakerThreshold: measured against 30 FLEURS Turkish speakers,

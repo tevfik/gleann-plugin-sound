@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/tevfik/gleann-plugin-sound/internal/config"
+	"github.com/tevfik/gleann-plugin-sound/internal/core"
 	"github.com/tevfik/gleann-plugin-sound/internal/speaker"
 )
 
@@ -26,6 +27,63 @@ func TestEveryConfigValueIsASettingOrInternal(t *testing.T) {
 func TestSpeakerThresholdDefaultMatchesLabeler(t *testing.T) {
 	if config.DefaultSpeakerThreshold != speaker.DefaultThreshold {
 		t.Errorf("config says %v, the labeler uses %v", config.DefaultSpeakerThreshold, speaker.DefaultThreshold)
+	}
+}
+
+func TestDiarizationDefaultsMatchTheSpeakerPackage(t *testing.T) {
+	if config.DefaultSpeakerMergeThreshold != speaker.DefaultMerge || config.DefaultSpeakerMinClusterS != speaker.DefaultMinClusterSec {
+		t.Errorf("config says merge %v / min cluster %v, the diarizer uses %v / %v",
+			config.DefaultSpeakerMergeThreshold, config.DefaultSpeakerMinClusterS, speaker.DefaultMerge, speaker.DefaultMinClusterSec)
+	}
+	if config.DefaultSpeakerMethod != core.SpeakerMethodDiarize {
+		t.Errorf("default method %q", config.DefaultSpeakerMethod)
+	}
+}
+
+func TestSpeakerMethodSettings(t *testing.T) {
+	r, c := config.Settings(), &config.Config{}
+	for _, k := range []string{"speaker_method", "speaker_merge_threshold", "speaker_min_cluster_s"} {
+		f, ok := r.Field(k)
+		if !ok || f.Group != "Speakers" {
+			t.Fatalf("%s: field %+v ok=%v, want one in the Speakers group", k, f, ok)
+		}
+	}
+	if r.Value(c, "speaker_method") != "diarize" || r.Value(c, "speaker_merge_threshold") != 0.65 || r.Value(c, "speaker_min_cluster_s") != 60.0 {
+		t.Errorf("defaults: %v %v %v", r.Value(c, "speaker_method"), r.Value(c, "speaker_merge_threshold"), r.Value(c, "speaker_min_cluster_s"))
+	}
+	// Stepping: the merge threshold moves by 0.05 within 0.50-0.85, the
+	// smallest speaker by 10 s within 10-300 s; the default is stored as 0.
+	_ = r.Step(c, "speaker_merge_threshold", 1)
+	_ = r.Step(c, "speaker_min_cluster_s", -1)
+	if c.SpeakerMergeThreshold != 0.7 || c.SpeakerMinClusterS != 50 {
+		t.Errorf("after one step: merge %v, min cluster %v", c.SpeakerMergeThreshold, c.SpeakerMinClusterS)
+	}
+	_ = r.Step(c, "speaker_merge_threshold", -1)
+	if c.SpeakerMergeThreshold != 0 {
+		t.Errorf("back on the default must store 0, got %v", c.SpeakerMergeThreshold)
+	}
+	for i := 0; i < 10; i++ {
+		_ = r.Step(c, "speaker_merge_threshold", 1)
+	}
+	if c.SpeakerMergeThreshold != 0.85 {
+		t.Errorf("merge threshold must stop at 0.85, got %v", c.SpeakerMergeThreshold)
+	}
+	if err := r.Set(c, "speaker_merge_threshold", 0.4); err == nil {
+		t.Error("0.40 is below the range")
+	}
+	if err := r.Set(c, "speaker_method", "magic"); err == nil {
+		t.Error("an unknown method must be refused")
+	}
+	// Per-stretch has no diarization knobs.
+	if err := r.Set(c, "speaker_method", "per-stretch"); err != nil || c.SpeakerMethod != "per-stretch" {
+		t.Fatalf("set per-stretch: %v %q", err, c.SpeakerMethod)
+	}
+	if r.Visible(c, "speaker_merge_threshold") || r.Visible(c, "speaker_min_cluster_s") {
+		t.Error("the diarization knobs must hide under per-stretch")
+	}
+	_ = r.Set(c, "speaker_method", "diarize")
+	if c.SpeakerMethod != "" || !r.Visible(c, "speaker_merge_threshold") {
+		t.Errorf("diarize is the default: stored %q", c.SpeakerMethod)
 	}
 }
 
