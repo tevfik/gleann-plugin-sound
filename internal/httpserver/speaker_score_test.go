@@ -16,7 +16,7 @@ import (
 	"github.com/tevfik/gleann-plugin-sound/internal/remote"
 )
 
-// unmatchedLabeler hears nobody enrolled, its closest voice being Savaş at
+// unmatchedLabeler hears nobody enrolled, its closest voice being Bob at
 // 0.414; matchedLabeler hears Tevfik at 0.8249.
 type fixedLabeler struct{ m core.SpeakerMatch }
 
@@ -24,7 +24,7 @@ func (f fixedLabeler) Label([]int16) (string, float64)       { return f.m.Name, 
 func (f fixedLabeler) LabelDetail([]int16) core.SpeakerMatch { return f.m }
 
 var (
-	unmatched = fixedLabeler{core.SpeakerMatch{Name: "?", Score: 0.414, Best: "Savaş"}}
+	unmatched = fixedLabeler{core.SpeakerMatch{Name: "?", Score: 0.414, Best: "Bob"}}
 	matched   = fixedLabeler{core.SpeakerMatch{Name: "Tevfik", Score: 0.8249}}
 )
 
@@ -86,7 +86,7 @@ func TestConvertSpeakerScoreFieldsAreAlwaysInTheJSON(t *testing.T) {
 		t.Fatalf("status %d, %+v", code, got)
 	}
 	sg := got.Segments[0]
-	if sg.Speaker != "?" || sc(sg.SpeakerScore) != 0.41 || sg.SpeakerBest != "Savaş" || sg.SpeakerLabel != "" {
+	if sg.Speaker != "?" || sc(sg.SpeakerScore) != 0.41 || sg.SpeakerBest != "Bob" || sg.SpeakerLabel != "" {
 		t.Errorf("segment = %+v", sg)
 	}
 	if !strings.Contains(got.Markdown, "] ?: hello there") {
@@ -107,10 +107,10 @@ func TestConvertSpeakerScorePrecedence(t *testing.T) {
 		wantLabel            string
 	}{
 		{"server default on, matched", matched, true, "", "", "] Tevfik (0.82): hello", "Tevfik (0.82)"},
-		{"server default on, unmatched", unmatched, true, "", "", "] ? (Savaş 0.41): hello", "? (Savaş 0.41)"},
+		{"server default on, unmatched", unmatched, true, "", "", "] ? (Bob 0.41): hello", "? (Bob 0.41)"},
 		{"query off beats default on", matched, true, "", "false", "] Tevfik: hello", ""},
 		{"field on beats default off", matched, false, "true", "", "] Tevfik (0.82): hello", "Tevfik (0.82)"},
-		{"query on beats default off", unmatched, false, "", "true", "] ? (Savaş 0.41): hello", "? (Savaş 0.41)"},
+		{"query on beats default off", unmatched, false, "", "true", "] ? (Bob 0.41): hello", "? (Bob 0.41)"},
 		{"default off, nothing sent", matched, false, "", "", "] Tevfik: hello", ""},
 	}
 	for _, c := range cases {
@@ -189,10 +189,10 @@ func liveFinal(t *testing.T, ts *httptest.Server, query string) liveMsg {
 func TestLiveSpeakerScore(t *testing.T) {
 	ts := liveWithLabeler(t, unmatched, false)
 	m := liveFinal(t, ts, "")
-	if m.Speaker != "?" || sc(m.SpeakerScore) != 0.41 || m.SpeakerBest != "Savaş" || m.SpeakerLabel != "" {
+	if m.Speaker != "?" || sc(m.SpeakerScore) != 0.41 || m.SpeakerBest != "Bob" || m.SpeakerLabel != "" {
 		t.Errorf("default off: %+v", m)
 	}
-	if m := liveFinal(t, ts, "?speaker_score=true"); m.SpeakerLabel != "? (Savaş 0.41)" {
+	if m := liveFinal(t, ts, "?speaker_score=true"); m.SpeakerLabel != "? (Bob 0.41)" {
 		t.Errorf("query on: %+v", m)
 	}
 	ts = liveWithLabeler(t, matched, true)

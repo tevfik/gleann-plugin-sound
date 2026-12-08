@@ -190,11 +190,11 @@ func TestLabelDetailReportsClosestVoice(t *testing.T) {
 
 // A turn's score is measured on the turn's own audio. Smoothing and absorbing
 // short runs relabel windows, so a mean of the windows' raw cosines could put
-// "? (Savaş 0.40)" above the threshold or "Tevfik (0.31)" below it.
+// "? (Bob 0.40)" above the threshold or "Alice (0.31)" below it.
 func TestTurnScoreIsMeasuredOnTheTurnAudio(t *testing.T) {
 	emb := contentEmbed{dirs: map[int16][]float32{
-		1: {0.3, 0, 0.9539392},     // cosine 0.30 to Savaş / Tevfik, 0 to Mehmet
-		2: {0.6, 0, 0.8},           // cosine 0.60 to Savaş
+		1: {0.3, 0, 0.9539392},     // cosine 0.30 to Bob / Alice, 0 to Mehmet
+		2: {0.6, 0, 0.8},           // cosine 0.60 to Bob
 		3: {0, 1, 0},               // Mehmet
 		4: {0.9, 0, 0.43588990},    // cosine 0.90 to Tevfik
 		5: {0.45, 0.45, 0.7714286}, // between the two, fallback test
@@ -221,10 +221,10 @@ func TestTurnScoreIsMeasuredOnTheTurnAudio(t *testing.T) {
 	}
 	near := func(got, want float64) bool { return got > want-0.005 && got < want+0.005 }
 
-	// "?" turn that absorbed a 1 s stretch of 0.60 windows: still 0.30 to Savaş.
-	l := &Labeler{Emb: emb, Reg: enrol("Savaş", "Mehmet")}
+	// "?" turn that absorbed a 1 s stretch of 0.60 windows: still 0.30 to Bob.
+	l := &Labeler{Emb: emb, Reg: enrol("Bob", "Mehmet")}
 	turns := l.Turns(cat(stretch(1, 1), stretch(2, 1), stretch(1, 4), stretch(3, 6)))
-	if len(turns) != 2 || turns[0].Name != UnknownName || turns[0].Best != "Savaş" ||
+	if len(turns) != 2 || turns[0].Name != UnknownName || turns[0].Best != "Bob" ||
 		!near(turns[0].Score, 0.30) || turns[0].Score >= DefaultThreshold {
 		t.Fatalf("unmatched turn: %+v", turns)
 	}
@@ -232,14 +232,14 @@ func TestTurnScoreIsMeasuredOnTheTurnAudio(t *testing.T) {
 		t.Errorf("matched turn: %+v", turns[1])
 	}
 
-	// [? 0.30, Savaş 0.60, ? 0.30]: each turn keeps its own cosine and Best is
+	// [? 0.30, Bob 0.60, ? 0.30]: each turn keeps its own cosine and Best is
 	// the cosine to Best.
 	turns = l.Turns(cat(stretch(1, 6), stretch(2, 6), stretch(1, 6)))
 	if len(turns) != 3 {
 		t.Fatalf("want 3 turns: %+v", turns)
 	}
-	if turns[0].Name != UnknownName || !near(turns[0].Score, 0.30) || turns[0].Best != "Savaş" ||
-		turns[1].Name != "Savaş" || !near(turns[1].Score, 0.60) || turns[1].Best != "" ||
+	if turns[0].Name != UnknownName || !near(turns[0].Score, 0.30) || turns[0].Best != "Bob" ||
+		turns[1].Name != "Bob" || !near(turns[1].Score, 0.60) || turns[1].Best != "" ||
 		turns[2].Name != UnknownName || !near(turns[2].Score, 0.30) {
 		t.Errorf("turns: %+v", turns)
 	}
@@ -281,7 +281,7 @@ func TestTurnScoreFallsBackToMatchingWindows(t *testing.T) {
 		1: {0.3, 0, 0.9539392}, 2: {0.6, 0, 0.8}, 3: {0, 1, 0},
 	}}
 	reg := &Registry{}
-	_ = reg.Enroll("Savaş", [][]float32{unitv(1, 0, 0)})
+	_ = reg.Enroll("Bob", [][]float32{unitv(1, 0, 0)})
 	_ = reg.Enroll("Mehmet", [][]float32{unitv(0, 1, 0)})
 	l := &Labeler{Emb: failingEmbed{base}, Reg: reg}
 	var pcm []int16
@@ -289,9 +289,9 @@ func TestTurnScoreFallsBackToMatchingWindows(t *testing.T) {
 		pcm = append(pcm, p...)
 	}
 	turns := l.Turns(pcm)
-	// Only windows labelled "?" with Savaş closest count for the "?" turn: the
-	// 0.60 windows (raw label Savaş) are left out.
-	if len(turns) != 2 || turns[0].Name != UnknownName || turns[0].Best != "Savaş" ||
+	// Only windows labelled "?" with Bob closest count for the "?" turn: the
+	// 0.60 windows (raw label Bob) are left out.
+	if len(turns) != 2 || turns[0].Name != UnknownName || turns[0].Best != "Bob" ||
 		turns[0].Score < 0.299 || turns[0].Score > 0.301 {
 		t.Fatalf("fallback: %+v", turns)
 	}

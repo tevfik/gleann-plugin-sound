@@ -9,7 +9,7 @@ import (
 // addSpeakerScoreFlag registers --speaker-score on cmd.
 func addSpeakerScoreFlag(cmd *cobra.Command, what string) {
 	cmd.Flags().Bool("speaker-score", false,
-		"Show the match score after speaker names in "+what+", e.g. Tevfik (0.82) or ? (Savaş 0.41); an explicit flag overrides speaker_score in sound.json (--speaker-score=false hides it). JSON output always carries speaker_score")
+		"Show the match score after speaker names in "+what+", e.g. Alice (0.82) or ? (Bob 0.41); an explicit flag overrides speaker_score in sound.json (--speaker-score=false hides it). JSON output always carries speaker_score")
 }
 
 // speakerScoreFor decides whether names are shown with their score: an explicit

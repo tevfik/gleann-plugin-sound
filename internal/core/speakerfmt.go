@@ -59,7 +59,7 @@ func ScorePtr(name string, raw float64) *float64 {
 
 // FormatSpeaker renders a speaker name for human-readable text. With show off
 // it is the name unchanged. With show on a matched name carries its score
-// ("Tevfik (0.82)"), an unmatched stretch the closest candidate ("? (Savas
+// ("Tevfik (0.82)"), an unmatched stretch the closest candidate ("? (Bob
 // 0.41)", or "?" alone without one) and a name without a score (the
 // unnumbered "Speaker N" mode) stays as it is, and a score that rounds to 0 is
 // still shown. An empty name stays empty.

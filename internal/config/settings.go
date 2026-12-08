@@ -136,7 +136,7 @@ func Settings() *settings.Registry[Config] {
 				Default: DefaultSpeakerThreshold, Min: settings.F(0.20), Max: settings.F(0.95), Step: settings.F(0.05),
 				Bind: func(c *Config) any { return &c.SpeakerThreshold }},
 			{Key: "speaker_score", Label: "Show match score", Type: settings.Bool, Group: "Speakers",
-				Help: "Print the match score after a speaker's name in text transcripts and 'listen' output, e.g. Tevfik (0.82); an unmatched stretch shows its closest voice, e.g. ? (Savaş 0.41). It is a cosine similarity, not a probability. JSON output always has it.",
+				Help: "Print the match score after a speaker's name in text transcripts and 'listen' output, e.g. Alice (0.82); an unmatched stretch shows its closest voice, e.g. ? (Bob 0.41). It is a cosine similarity, not a probability. JSON output always has it.",
 				Bind: func(c *Config) any { return &c.SpeakerScore }},
 			{Key: "speaker_method", Label: "Speaker labelling of files", Type: settings.Select, Group: "Speakers",
 				Default: DefaultSpeakerMethod,

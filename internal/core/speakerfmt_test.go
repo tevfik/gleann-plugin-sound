@@ -18,8 +18,8 @@ func TestFormatSpeaker(t *testing.T) {
 		{"Tevfik", fp(0.82), "", true, "Tevfik (0.82)"},
 		{"Tevfik", fp(0.82), "", false, "Tevfik"},
 		{"Tevfik", fp(0.8249), "", true, "Tevfik (0.82)"},
-		{"?", fp(0.41), "Savaş", true, "? (Savaş 0.41)"},
-		{"?", fp(0.41), "Savaş", false, "?"},
+		{"?", fp(0.41), "Bob", true, "? (Bob 0.41)"},
+		{"?", fp(0.41), "Bob", false, "?"},
 		{"?", fp(0.41), "", true, "?"},
 		{"Speaker 2", nil, "", true, "Speaker 2"},
 		{"Speaker 2", nil, "", false, "Speaker 2"},
@@ -30,8 +30,8 @@ func TestFormatSpeaker(t *testing.T) {
 			t.Errorf("FormatSpeaker(%q, %v, %q, %v) = %q, want %q", c.name, sc(c.score), c.best, c.show, got, c.want)
 		}
 	}
-	sg := Segment{Speaker: "?", SpeakerScore: fp(0.41), SpeakerBest: "Savaş"}
-	if got := sg.SpeakerText(true); got != "? (Savaş 0.41)" {
+	sg := Segment{Speaker: "?", SpeakerScore: fp(0.41), SpeakerBest: "Bob"}
+	if got := sg.SpeakerText(true); got != "? (Bob 0.41)" {
 		t.Errorf("SpeakerText = %q", got)
 	}
 }

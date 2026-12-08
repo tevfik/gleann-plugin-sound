@@ -87,8 +87,8 @@ func TestSpeakerScoreFlagOnEveryCommand(t *testing.T) {
 
 func TestJSONSegmentWithSpeaker(t *testing.T) {
 	var j jsonSegment
-	j.withSpeaker("?", 0.414, "Savaş", true)
-	if j.Speaker != "?" || sc(j.SpeakerScore) != 0.41 || j.SpeakerBest != "Savaş" || j.SpeakerLabel != "? (Savaş 0.41)" {
+	j.withSpeaker("?", 0.414, "Bob", true)
+	if j.Speaker != "?" || sc(j.SpeakerScore) != 0.41 || j.SpeakerBest != "Bob" || j.SpeakerLabel != "? (Bob 0.41)" {
 		t.Errorf("unmatched: %+v", j)
 	}
 	j = jsonSegment{}

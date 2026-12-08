@@ -395,7 +395,7 @@ For a file the plugin first decides **who spoke when** over the whole recording,
 5. A stretch is split where the speaker changes for at least 1 s, and each piece goes to the recogniser (the
    number and size of recogniser calls stay close to the per-stretch method).
 
-The score of a named segment is the cosine between the *cluster* and the enrolled voice (`Tevfik (0.82)`), i.e. measured
+The score of a named segment is the cosine between the *cluster* and the enrolled voice (`Alice (0.82)`), i.e. measured
 over everything that person said in the file, so it is much steadier than a per-stretch score. Unnamed speakers
 (`Speaker A`) have no score. Every diarized segment also carries `"speaker_fit"` in the JSON (not in the text
 output): how clearly the segment belongs to its speaker, the mean cosine to its own cluster minus the cosine to the
@@ -427,11 +427,11 @@ With enrolled voices every labelled segment carries the cosine similarity behind
 in the JSON of `transcribe`, `listen`, `/convert` and `/live` (two decimals, present even when it rounds to 0). It is a similarity between voice prints, not a
 probability: higher means closer to that enrolled voice, and what counts as "close enough" depends on the microphone
 and the room. For a stretch that matches nobody (`"speaker":"?"`) the score is the one to the closest enrolled voice,
-named in `"speaker_best"` (`"speaker_best":"Savaş","speaker_score":0.41`). Without enrolled voices ("Speaker 1…") there
+named in `"speaker_best"` (`"speaker_best":"Bob","speaker_score":0.41`). Without enrolled voices ("Speaker 1…") there
 is no score. In a diarized recording the score of a named segment is cluster-to-voice (see the previous section) and
 there is no `?`: other voices are `Speaker A`, `Speaker B`, ….
 
-In text meant for people the score is shown on request: `Tevfik (0.82)`, and `? (Savaş 0.41)` for an unmatched
+In text meant for people the score is shown on request: `Alice (0.82)`, and `? (Bob 0.41)` for an unmatched
 stretch. Without enrolled voices the names are "Speaker 1…", which have no score and stay unchanged. Turn it on with `"speaker_score": true` in `sound.json`, the Speakers
 menu of the TUI ("Show match score", with a preview), the web settings, or per run with `--speaker-score` on
 `transcribe`, `listen` and `plugin-serve` (`--speaker-score=false` turns it off; an explicit flag beats `sound.json`).
