@@ -40,6 +40,10 @@ type Labeler struct {
 	// MinSamples is the shortest audio judged (default 2 s); shorter audio
 	// gets the empty name.
 	MinSamples int
+	// Merge and MinClusterSec tune DiarizeFile (see DefaultMerge and
+	// MinClusterSeconds); zero means the default.
+	Merge         float64
+	MinClusterSec float64
 
 	mu      sync.Mutex
 	centres [][]float64

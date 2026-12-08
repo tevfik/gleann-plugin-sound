@@ -32,6 +32,10 @@ type Segment struct {
 	SpeakerScore *float64 `json:"speaker_score,omitempty"`
 	// SpeakerBest is the closest enrolled name of an unmatched ("?") stretch.
 	SpeakerBest string `json:"speaker_best,omitempty"`
+	// SpeakerFit says how clearly the segment belongs to its speaker's cluster
+	// (file diarization): its mean cosine to that cluster minus the cosine to
+	// the closest other one, two decimals. Omitted when not computed.
+	SpeakerFit *float64 `json:"speaker_fit,omitempty"`
 }
 
 // Transcriber handles the conversion of audio data to text using whisper.cpp.

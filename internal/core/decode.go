@@ -181,6 +181,9 @@ type SpeakerTurn struct {
 	Score      float64
 	// Best is the closest enrolled name when Name is unmatched ("?").
 	Best string
+	// Fit is how clearly the turn belongs to its cluster (file diarization
+	// only): nil when it was not computed.
+	Fit *float64
 }
 
 // TurnSplitter is implemented by labelers that can find speaker changes inside
@@ -188,6 +191,16 @@ type SpeakerTurn struct {
 // nil when it cannot or need not split.
 type TurnSplitter interface {
 	Turns(pcm []int16) []SpeakerTurn
+}
+
+// FileDiarizer is implemented by labelers that can decide who spoke when over
+// a whole recording before anyone is named (clustering, then naming). spans
+// are the speech stretches of pcm as sample offsets [start, end). It returns,
+// per span, the turns with offsets inside that span (covering it), or nil
+// when diarization does not apply (no speech windows, or one speaker found
+// while voices are enrolled): the caller then labels stretch by stretch.
+type FileDiarizer interface {
+	DiarizeFile(ctx context.Context, pcm []int16, spans [][2]int) ([][]SpeakerTurn, error)
 }
 
 // uploadFormats are the ffmpeg demuxers accepted for uploaded media. Playlist

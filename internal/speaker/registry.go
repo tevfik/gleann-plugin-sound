@@ -141,6 +141,17 @@ func (r *Registry) Cosine(name string, v []float32) (float64, bool) {
 	return 0, false
 }
 
+// Voices returns a copy of the enrolled voices (name and unit vector).
+func (r *Registry) Voices() []Voice {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	out := make([]Voice, len(r.Profiles))
+	for i, p := range r.Profiles {
+		out[i] = Voice{Name: p.Name, Vec: p.Vec}
+	}
+	return out
+}
+
 // Len is the number of enrolled voices.
 func (r *Registry) Len() int {
 	r.mu.RLock()
