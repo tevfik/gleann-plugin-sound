@@ -3,7 +3,6 @@ package speaker
 import (
 	"context"
 	"log"
-	"math"
 	"time"
 
 	"github.com/tevfik/gleann-plugin-sound/internal/core"
@@ -11,9 +10,9 @@ import (
 
 var _ core.FileDiarizer = (*Labeler)(nil)
 
-// nearMerge is how close the two largest clusters may come to the merge
-// threshold before a warning says the file may hold two voices that were
-// separated only just (or merged only just).
+// nearMerge is how far below the merge threshold the centroid cosine of the
+// two largest clusters may be before a warning says they were separated only
+// just (they may be one voice).
 const nearMerge = 0.05
 
 // minWindowSamples is the shortest audio the embedder accepts (0.5 s).
@@ -45,14 +44,17 @@ func (l *Labeler) DiarizeFile(ctx context.Context, pcm []int16, spans [][2]int) 
 		speech += fspans[i][1] - fspans[i][0]
 	}
 	minCluster := MinClusterSeconds(l.MinClusterSec, speech)
-	d := DiarizeWindows(wins, fspans, voices, DiarizeParams{Merge: merge, MinClusterSec: minCluster, HopSec: DiarHop})
-	log.Printf("[speaker] diarized %.0f s of speech (%d windows, %.0f s embedding): %s (merge %.2f, smallest cluster %.0f s)",
+	d, err := DiarizeWindows(ctx, wins, fspans, voices, DiarizeParams{Merge: merge, MinClusterSec: minCluster, HopSec: DiarHop})
+	if err != nil {
+		return nil, err
+	}
+	log.Printf("[speaker] diarized %.0f s of speech (%d windows, %.0f s wall time embedding): %s (merge %.2f, smallest cluster %.0f s)",
 		speech, len(wins), secs, d, merge, minCluster)
 	if d.Clusters == 1 && len(voices) > 0 {
 		log.Printf("[speaker] only one speaker found: labelling stretch by stretch instead")
 		return nil, nil
 	}
-	if d.Clusters >= 2 && math.Abs(d.TopCosine-merge) <= nearMerge {
+	if d.Clusters >= 2 && d.TopCosine >= merge-nearMerge {
 		log.Printf("[speaker] warning: the two largest speakers are close (cosine %.2f, merge threshold %.2f); they may be one voice or two",
 			d.TopCosine, merge)
 	}
@@ -61,7 +63,7 @@ func (l *Labeler) DiarizeFile(ctx context.Context, pcm []int16, spans [][2]int) 
 
 // embedWindows embeds 1.5 s windows (0.75 s step) inside every span; a span
 // shorter than one window gets a single window when it holds at least 0.5 s.
-// It returns the windows and the CPU-seconds spent embedding.
+// It returns the windows and the wall-clock seconds spent embedding.
 func (l *Labeler) embedWindows(ctx context.Context, pcm []int16, spans [][2]int) ([]Window, float64, error) {
 	t0 := time.Now()
 	win, hop := int(DiarWindow*sampleRate), int(DiarHop*sampleRate)

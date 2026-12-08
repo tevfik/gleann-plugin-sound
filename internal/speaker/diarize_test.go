@@ -87,7 +87,7 @@ func runNames(d *Diarization) map[string]float64 {
 
 func TestDiarizeNamesEnrolledAndLettersTheUnknown(t *testing.T) {
 	wins, sp := synth(meeting()...)
-	d := DiarizeWindows(wins, sp, voicesAB(), DiarizeParams{MinClusterSec: 30})
+	d := mustDiarize(wins, sp, voicesAB(), DiarizeParams{MinClusterSec: 30})
 	if d.Clusters != 3 {
 		t.Fatalf("clusters = %d, want 3", d.Clusters)
 	}
@@ -118,7 +118,7 @@ func TestDiarizeWithoutVoicesLettersBySpeechTime(t *testing.T) {
 	spans := [][]part{one(20, voiceAlice), one(20, voiceBob), one(20, voiceBob), one(20, voiceBob),
 		one(20, voiceCarol), one(20, voiceCarol), one(20, voiceAlice)}
 	wins, sp := synth(spans...)
-	d := DiarizeWindows(wins, sp, nil, DiarizeParams{MinClusterSec: 30})
+	d := mustDiarize(wins, sp, nil, DiarizeParams{MinClusterSec: 30})
 	got := runNames(d)
 	// Bob 60 s -> A, Alice 40 s and Carol 40 s -> B and C, in order of speech time (a tie keeps appearance order).
 	if len(got) != 3 || got["Speaker A"] < 55 || got["Speaker B"] < 35 || got["Speaker C"] < 35 {
@@ -134,7 +134,7 @@ func TestDiarizeShortBackChannelKeepsTheTurnsSpeaker(t *testing.T) {
 	talk := []part{{9.6, voiceAlice}, {0.8, voiceBob}, {9.6, voiceAlice}}
 	spans := [][]part{talk, one(20, voiceBob), talk, one(20, voiceBob), talk, one(20, voiceBob)}
 	wins, sp := synth(spans...)
-	d := DiarizeWindows(wins, sp, voicesAB(), DiarizeParams{MinClusterSec: 30})
+	d := mustDiarize(wins, sp, voicesAB(), DiarizeParams{MinClusterSec: 30})
 	n := 0
 	for _, r := range d.Runs {
 		if r.Span%2 == 0 {
@@ -154,7 +154,7 @@ func TestDiarizeSplitsAStretchWhereTheVoiceChanges(t *testing.T) {
 	mixed := []part{{8.5, voiceAlice}, {3, voiceBob}, {8.5, voiceAlice}}
 	spans := [][]part{mixed, one(20, voiceAlice), one(20, voiceBob), one(20, voiceBob), one(20, voiceAlice)}
 	wins, sp := synth(spans...)
-	d := DiarizeWindows(wins, sp, voicesAB(), DiarizeParams{MinClusterSec: 30})
+	d := mustDiarize(wins, sp, voicesAB(), DiarizeParams{MinClusterSec: 30})
 	var first []Run
 	for _, r := range d.Runs {
 		if r.Span == 0 {
@@ -179,7 +179,7 @@ func TestDiarizeNamingIsOneToOne(t *testing.T) {
 	voices := []Voice{{"Alice", between}}
 	spans := [][]part{one(40, unitv(1, 0.05, 0, 0)), one(40, voiceBob), one(40, unitv(1, 0.05, 0, 0)), one(40, voiceBob)}
 	wins, sp := synth(spans...)
-	d := DiarizeWindows(wins, sp, voices, DiarizeParams{MinClusterSec: 30})
+	d := mustDiarize(wins, sp, voices, DiarizeParams{MinClusterSec: 30})
 	if d.Clusters != 2 {
 		t.Fatalf("clusters = %d", d.Clusters)
 	}
@@ -201,8 +201,8 @@ func TestDiarizeMergeThreshold(t *testing.T) {
 	close2 := unitv(0.7, 0.714, 0, 0) // cosine 0.70 to voiceAlice
 	spans := [][]part{one(40, voiceAlice), one(40, close2), one(40, voiceAlice), one(40, close2)}
 	wins, sp := synth(spans...)
-	merged := DiarizeWindows(wins, sp, nil, DiarizeParams{Merge: 0.65, MinClusterSec: 30})
-	apart := DiarizeWindows(wins, sp, nil, DiarizeParams{Merge: 0.80, MinClusterSec: 30})
+	merged := mustDiarize(wins, sp, nil, DiarizeParams{Merge: 0.65, MinClusterSec: 30})
+	apart := mustDiarize(wins, sp, nil, DiarizeParams{Merge: 0.80, MinClusterSec: 30})
 	if merged.Clusters != 1 || apart.Clusters != 2 {
 		t.Errorf("merge 0.65 gives %d clusters, merge 0.80 gives %d; want 1 and 2", merged.Clusters, apart.Clusters)
 	}
@@ -215,8 +215,8 @@ func TestDiarizeFoldsSmallClusters(t *testing.T) {
 	// Carol speaks 10 s in 100 s of speech.
 	spans := [][]part{one(45, voiceAlice), one(10, voiceCarol), one(45, voiceBob)}
 	wins, sp := synth(spans...)
-	folded := DiarizeWindows(wins, sp, nil, DiarizeParams{MinClusterSec: 30})
-	kept := DiarizeWindows(wins, sp, nil, DiarizeParams{MinClusterSec: 5})
+	folded := mustDiarize(wins, sp, nil, DiarizeParams{MinClusterSec: 30})
+	kept := mustDiarize(wins, sp, nil, DiarizeParams{MinClusterSec: 5})
 	if folded.Clusters != 2 || kept.Clusters != 3 {
 		t.Errorf("min cluster 30 s gives %d clusters, 5 s gives %d; want 2 and 3", folded.Clusters, kept.Clusters)
 	}
@@ -249,7 +249,7 @@ func TestSpeakerLetter(t *testing.T) {
 }
 
 func TestDiarizeNoWindows(t *testing.T) {
-	if d := DiarizeWindows(nil, nil, nil, DiarizeParams{}); d.Clusters != 0 || len(d.Runs) != 0 {
+	if d := mustDiarize(nil, nil, nil, DiarizeParams{}); d.Clusters != 0 || len(d.Runs) != 0 {
 		t.Errorf("empty input: %+v", d)
 	}
 }
@@ -378,5 +378,22 @@ func TestDiarizeFileStopsOnACancelledContext(t *testing.T) {
 	cancel()
 	if _, err := newLabeler().DiarizeFile(ctx, pcm, spans); err == nil {
 		t.Error("a cancelled context must stop the embedding")
+	}
+}
+
+func mustDiarize(wins []Window, spans [][2]float64, voices []Voice, p DiarizeParams) *Diarization {
+	d, err := DiarizeWindows(context.Background(), wins, spans, voices, p)
+	if err != nil {
+		panic(err)
+	}
+	return d
+}
+
+func TestDiarizeWindowsStopsOnACancelledContext(t *testing.T) {
+	wins, sp := synth(meeting()...)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := DiarizeWindows(ctx, wins, sp, nil, DiarizeParams{}); err == nil {
+		t.Error("a cancelled context must stop the clustering")
 	}
 }

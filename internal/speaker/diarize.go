@@ -1,6 +1,7 @@
 package speaker
 
 import (
+	"context"
 	"fmt"
 	"math"
 	"sort"
@@ -120,11 +121,11 @@ func cos32(a, b []float32) float64 {
 // (without looking at the enrolled voices), smooths the labels with a Viterbi
 // pass, names the clusters one-to-one after the enrolled voices and cuts the
 // speech spans (seconds) into runs of one speaker. Windows must be in time
-// order; it returns an empty result for none.
-func DiarizeWindows(wins []Window, spans [][2]float64, voices []Voice, p DiarizeParams) *Diarization {
+// order; it returns an empty result for none, and the context's error when cancelled while clustering.
+func DiarizeWindows(ctx context.Context, wins []Window, spans [][2]float64, voices []Voice, p DiarizeParams) (*Diarization, error) {
 	res := &Diarization{}
 	if len(wins) == 0 {
-		return res
+		return res, nil
 	}
 	if p.Merge <= 0 {
 		p.Merge = DefaultMerge
@@ -132,7 +133,10 @@ func DiarizeWindows(wins []Window, spans [][2]float64, voices []Voice, p Diarize
 	if p.HopSec <= 0 {
 		p.HopSec = DiarHop
 	}
-	lab, k := clusterWindows(wins, p)
+	lab, k, err := clusterWindows(ctx, wins, p)
+	if err != nil {
+		return nil, err
+	}
 	cent := centroids(wins, lab, k)
 	for range smoothRounds {
 		lab = viterbi(wins, cent)
@@ -178,12 +182,12 @@ func DiarizeWindows(wins []Window, spans [][2]float64, voices []Voice, p Diarize
 	}
 
 	res.Runs = cutRuns(wins, spans, lab, cent, res.Names, nameScore)
-	return res
+	return res, nil
 }
 
 // kmeans groups the embeddings into at most k micro-clusters (deterministic:
 // evenly spaced seeds) and returns the vector sums and the assignment.
-func kmeans(x [][]float32, k, iters int) ([][]float64, []int) {
+func kmeans(ctx context.Context, x [][]float32, k, iters int) ([][]float64, []int, error) {
 	n := len(x)
 	k = min(k, n)
 	cent := make([][]float32, k)
@@ -193,6 +197,9 @@ func kmeans(x [][]float32, k, iters int) ([][]float64, []int) {
 	asg := make([]int, n)
 	sums := make([][]float64, k)
 	for range iters {
+		if err := ctx.Err(); err != nil {
+			return nil, nil, err
+		}
 		for i := range sums {
 			sums[i] = make([]float64, len(x[0]))
 		}
@@ -214,7 +221,7 @@ func kmeans(x [][]float32, k, iters int) ([][]float64, []int) {
 			}
 		}
 	}
-	return sums, asg
+	return sums, asg, nil
 }
 
 func hasMass(v []float64) bool {
@@ -239,12 +246,15 @@ func dot64(a, b []float64) float64 {
 // closest centroids merge while they are at least p.Merge similar, then
 // clusters with less than p.MinClusterSec of speech fold into their nearest.
 // It returns the cluster of every window and the cluster count.
-func clusterWindows(wins []Window, p DiarizeParams) ([]int, int) {
+func clusterWindows(ctx context.Context, wins []Window, p DiarizeParams) ([]int, int, error) {
 	x := make([][]float32, len(wins))
 	for i, w := range wins {
 		x[i] = w.Emb
 	}
-	sums, asg := kmeans(x, min(microClusters, max(8, len(x)/6)), kmeansIters)
+	sums, asg, err := kmeans(ctx, x, min(microClusters, max(8, len(x)/6)), kmeansIters)
+	if err != nil {
+		return nil, 0, err
+	}
 
 	idmap := make([]int, len(sums))
 	var live [][]float64
@@ -259,7 +269,9 @@ func clusterWindows(wins []Window, p DiarizeParams) ([]int, int) {
 	n := len(live)
 	cnt := make([]float64, n)
 	for _, a := range asg {
-		cnt[idmap[a]]++
+		if idmap[a] >= 0 {
+			cnt[idmap[a]]++
+		}
 	}
 	members := make([][]int, n)
 	alive := make([]bool, n)
@@ -299,6 +311,9 @@ func clusterWindows(wins []Window, p DiarizeParams) ([]int, int) {
 		}
 	}
 	for {
+		if err := ctx.Err(); err != nil {
+			return nil, 0, err
+		}
 		bi, bj, bs := -1, -1, p.Merge
 		for i := 0; i < n; i++ {
 			if !alive[i] {
@@ -335,6 +350,9 @@ func clusterWindows(wins []Window, p DiarizeParams) ([]int, int) {
 				tgt, ts = j, sim[small][j]
 			}
 		}
+		if tgt < 0 {
+			break
+		}
 		merge(tgt, small)
 	}
 	final := map[int]int{}
@@ -349,9 +367,11 @@ func clusterWindows(wins []Window, p DiarizeParams) ([]int, int) {
 	}
 	lab := make([]int, len(x))
 	for i, a := range asg {
-		lab[i] = final[idmap[a]]
+		if idmap[a] >= 0 {
+			lab[i] = final[idmap[a]]
+		}
 	}
-	return lab, k
+	return lab, k, nil
 }
 
 // centroids are the unit-length mean embeddings of the k clusters; a cluster
