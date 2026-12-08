@@ -101,7 +101,7 @@ func TranscribeFile(ctx context.Context, pcm []int16, vad core.VADProvider, ref 
 			}
 			out = append(out, core.Segment{
 				Start: dur(sp.start + a), End: dur(sp.start + b), Text: text, Speaker: tn.Name,
-				SpeakerScore: speakerScore(tn), SpeakerBest: tn.Best,
+				SpeakerScore: core.ScorePtr(tn.Name, tn.Score), SpeakerBest: tn.Best,
 			})
 		}
 		if cfg.Progress != nil {
@@ -178,13 +178,4 @@ func quietest(pcm []int16, lo, hi int) int {
 		}
 	}
 	return best
-}
-
-// speakerScore is the reported (rounded) score of a labelled turn; 0 when the
-// turn has no name.
-func speakerScore(tn core.SpeakerTurn) float64 {
-	if tn.Name == "" {
-		return 0
-	}
-	return core.RoundScore(tn.Score)
 }

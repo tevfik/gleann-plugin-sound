@@ -27,8 +27,9 @@ type Segment struct {
 	Speaker string `json:"speaker,omitempty"`
 	// SpeakerScore is the cosine similarity behind Speaker, rounded to two
 	// decimals (to the closest enrolled voice for "?"). Not a probability.
-	// Omitted without enrolled voices ("Speaker N" mode).
-	SpeakerScore float64 `json:"speaker_score,omitempty"`
+	// Present for every name and "?" when voices are enrolled,
+	// even when it rounds to 0; omitted in "Speaker N" mode.
+	SpeakerScore *float64 `json:"speaker_score,omitempty"`
 	// SpeakerBest is the closest enrolled name of an unmatched ("?") stretch.
 	SpeakerBest string `json:"speaker_best,omitempty"`
 }

@@ -96,7 +96,7 @@ func (m SpeakersModel) preview() string {
 	if m.reg != nil && m.reg.Len() > 0 {
 		name = m.reg.Profiles[0].Name
 	}
-	return core.FormatSpeaker(name, 0.82, "", m.scoreOn())
+	return core.FormatSpeaker(name, core.ScorePtr(name, 0.82), "", m.scoreOn())
 }
 
 // NewSpeakersModel loads the registry at path.

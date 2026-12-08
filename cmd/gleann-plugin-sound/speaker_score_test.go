@@ -13,7 +13,7 @@ func TestTranscribeRemoteSpeakerScoreFields(t *testing.T) {
 	srv, _ := fakeServer(t)
 	withLabeler(t, levelLabeler{})
 	segs := runTranscribe(t, srv.URL)
-	if len(segs) != 2 || segs[0].SpeakerScore != 0.9 || segs[1].SpeakerScore != 0.9 {
+	if len(segs) != 2 || sc(segs[0].SpeakerScore) != 0.9 || sc(segs[1].SpeakerScore) != 0.9 {
 		t.Fatalf("segments = %+v", segs)
 	}
 	if segs[0].SpeakerLabel != "" {
@@ -88,20 +88,30 @@ func TestSpeakerScoreFlagOnEveryCommand(t *testing.T) {
 func TestJSONSegmentWithSpeaker(t *testing.T) {
 	var j jsonSegment
 	j.withSpeaker("?", 0.414, "Savaş", true)
-	if j.Speaker != "?" || j.SpeakerScore != 0.41 || j.SpeakerBest != "Savaş" || j.SpeakerLabel != "? (Savaş 0.41)" {
+	if j.Speaker != "?" || sc(j.SpeakerScore) != 0.41 || j.SpeakerBest != "Savaş" || j.SpeakerLabel != "? (Savaş 0.41)" {
 		t.Errorf("unmatched: %+v", j)
 	}
 	j = jsonSegment{}
 	j.withSpeaker("Speaker 1", 0, "", true)
-	if j.SpeakerScore != 0 || j.SpeakerLabel != "Speaker 1" {
+	if j.SpeakerScore != nil || j.SpeakerLabel != "Speaker 1" {
 		t.Errorf("numbered: %+v", j)
 	}
 	j = jsonSegment{}
 	j.withSpeaker("", 0.9, "", false)
-	if j.Speaker != "" || j.SpeakerScore != 0 {
+	if j.Speaker != "" || j.SpeakerScore != nil {
 		t.Errorf("unlabelled: %+v", j)
 	}
-	if got := newJSONSegment(core.Segment{Speaker: "A", SpeakerScore: 0.5}); got.SpeakerScore != 0.5 {
+	if got := newJSONSegment(core.Segment{Speaker: "A", SpeakerScore: fp(0.5)}); sc(got.SpeakerScore) != 0.5 {
 		t.Errorf("newJSONSegment: %+v", got)
 	}
 }
+
+// sc reads an optional score; -1 when absent.
+func sc(p *float64) float64 {
+	if p == nil {
+		return -1
+	}
+	return *p
+}
+
+func fp(f float64) *float64 { return &f }

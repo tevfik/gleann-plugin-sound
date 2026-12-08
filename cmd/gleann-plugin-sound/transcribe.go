@@ -260,8 +260,8 @@ type jsonSegment struct {
 	// SpeakerScore is the cosine similarity behind Speaker, two decimals (to
 	// the closest enrolled voice for "?"); SpeakerBest names that voice for an
 	// unmatched stretch. Omitted without enrolled voices.
-	SpeakerScore float64 `json:"speaker_score,omitempty"`
-	SpeakerBest  string  `json:"speaker_best,omitempty"`
+	SpeakerScore *float64 `json:"speaker_score,omitempty"`
+	SpeakerBest  string   `json:"speaker_best,omitempty"`
 	// SpeakerLabel is the name as shown to people, e.g. "Tevfik (0.82)"; only
 	// present with --speaker-score / speaker_score.
 	SpeakerLabel string `json:"speaker_label,omitempty"`
@@ -271,9 +271,7 @@ type jsonSegment struct {
 // display form.
 func (j *jsonSegment) withSpeaker(name string, score float64, best string, show bool) {
 	j.Speaker, j.SpeakerBest = name, best
-	if name != "" {
-		j.SpeakerScore = core.RoundScore(score)
-	}
+	j.SpeakerScore = core.ScorePtr(name, score)
 	if show {
 		j.SpeakerLabel = core.FormatSpeaker(name, j.SpeakerScore, best, true)
 	}

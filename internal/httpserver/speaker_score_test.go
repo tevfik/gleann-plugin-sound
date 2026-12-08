@@ -32,9 +32,9 @@ type convertScore struct {
 	Markdown string
 	Segments []struct {
 		Speaker      string
-		SpeakerScore float64 `json:"speaker_score"`
-		SpeakerBest  string  `json:"speaker_best"`
-		SpeakerLabel string  `json:"speaker_label"`
+		SpeakerScore *float64 `json:"speaker_score"`
+		SpeakerBest  string   `json:"speaker_best"`
+		SpeakerLabel string   `json:"speaker_label"`
 	}
 }
 
@@ -86,14 +86,14 @@ func TestConvertSpeakerScoreFieldsAreAlwaysInTheJSON(t *testing.T) {
 		t.Fatalf("status %d, %+v", code, got)
 	}
 	sg := got.Segments[0]
-	if sg.Speaker != "?" || sg.SpeakerScore != 0.41 || sg.SpeakerBest != "Savaş" || sg.SpeakerLabel != "" {
+	if sg.Speaker != "?" || sc(sg.SpeakerScore) != 0.41 || sg.SpeakerBest != "Savaş" || sg.SpeakerLabel != "" {
 		t.Errorf("segment = %+v", sg)
 	}
 	if !strings.Contains(got.Markdown, "] ?: hello there") {
 		t.Errorf("markdown must be unchanged with the option off:\n%s", got.Markdown)
 	}
 	_, got = convertWith(t, matched, false, "", "")
-	if sg := got.Segments[0]; sg.SpeakerScore != 0.82 || sg.SpeakerBest != "" {
+	if sg := got.Segments[0]; sc(sg.SpeakerScore) != 0.82 || sg.SpeakerBest != "" {
 		t.Errorf("matched segment = %+v", sg)
 	}
 }
@@ -137,7 +137,7 @@ func TestConvertRejectsBadSpeakerScore(t *testing.T) {
 }
 
 func TestFormatMarkdownSpeakerScore(t *testing.T) {
-	segs := []core.Segment{{Start: 0, End: time.Second, Text: "a", Speaker: "Ayşe", SpeakerScore: 0.7},
+	segs := []core.Segment{{Start: 0, End: time.Second, Text: "a", Speaker: "Ayşe", SpeakerScore: fp(0.7)},
 		{Start: time.Second, End: 2 * time.Second, Text: "b", Speaker: "Speaker 2"}}
 	on, off := formatMarkdown("f", segs, true), formatMarkdown("f", segs, false)
 	if !strings.Contains(on, "Ayşe (0.70): a") || !strings.Contains(on, "Speaker 2: b") {
@@ -189,7 +189,7 @@ func liveFinal(t *testing.T, ts *httptest.Server, query string) liveMsg {
 func TestLiveSpeakerScore(t *testing.T) {
 	ts := liveWithLabeler(t, unmatched, false)
 	m := liveFinal(t, ts, "")
-	if m.Speaker != "?" || m.SpeakerScore != 0.41 || m.SpeakerBest != "Savaş" || m.SpeakerLabel != "" {
+	if m.Speaker != "?" || sc(m.SpeakerScore) != 0.41 || m.SpeakerBest != "Savaş" || m.SpeakerLabel != "" {
 		t.Errorf("default off: %+v", m)
 	}
 	if m := liveFinal(t, ts, "?speaker_score=true"); m.SpeakerLabel != "? (Savaş 0.41)" {
@@ -199,7 +199,7 @@ func TestLiveSpeakerScore(t *testing.T) {
 	if m := liveFinal(t, ts, ""); m.SpeakerLabel != "Tevfik (0.82)" {
 		t.Errorf("default on: %+v", m)
 	}
-	if m := liveFinal(t, ts, "?speaker_score=false"); m.SpeakerLabel != "" || m.SpeakerScore != 0.82 {
+	if m := liveFinal(t, ts, "?speaker_score=false"); m.SpeakerLabel != "" || sc(m.SpeakerScore) != 0.82 {
 		t.Errorf("query off: %+v", m)
 	}
 }
@@ -211,3 +211,13 @@ func TestLiveRejectsBadSpeakerScore(t *testing.T) {
 		t.Fatalf("want 400, got %v %v", resp, err)
 	}
 }
+
+// sc reads an optional score; -1 when absent.
+func sc(p *float64) float64 {
+	if p == nil {
+		return -1
+	}
+	return *p
+}
+
+func fp(f float64) *float64 { return &f }

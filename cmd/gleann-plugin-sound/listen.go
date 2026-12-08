@@ -166,7 +166,7 @@ Press Ctrl+C to stop.`,
 					if outIsTxt {
 						line := strings.TrimSpace(result.Text)
 						if who != "" {
-							line = core.FormatSpeaker(who, core.RoundScore(score), best, showScore) + ": " + line
+							line = core.FormatSpeaker(who, core.ScorePtr(who, score), best, showScore) + ": " + line
 						}
 						fmt.Fprintf(outFile, "%s\n", line)
 					} else {

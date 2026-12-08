@@ -88,14 +88,14 @@ type liveMsg struct {
 	// probability. SpeakerLabel is the name as shown to people, e.g.
 	// "Tevfik (0.82)", present only when scores are shown (?speaker_score=true
 	// or the server default).
-	SpeakerScore float64 `json:"speaker_score,omitempty"`
-	SpeakerBest  string  `json:"speaker_best,omitempty"`
-	SpeakerLabel string  `json:"speaker_label,omitempty"`
-	Part         int     `json:"part,omitempty"`
-	Parts        int     `json:"parts,omitempty"`
-	Message      string  `json:"message,omitempty"`
-	SampleRate   int     `json:"sample_rate,omitempty"`
-	Format       string  `json:"format,omitempty"`
+	SpeakerScore *float64 `json:"speaker_score,omitempty"`
+	SpeakerBest  string   `json:"speaker_best,omitempty"`
+	SpeakerLabel string   `json:"speaker_label,omitempty"`
+	Part         int      `json:"part,omitempty"`
+	Parts        int      `json:"parts,omitempty"`
+	Message      string   `json:"message,omitempty"`
+	SampleRate   int      `json:"sample_rate,omitempty"`
+	Format       string   `json:"format,omitempty"`
 	// Refined is set on "refined" messages only: true for the refiner's
 	// transcript, false when the refiner could not supply one for that slot.
 	Refined *bool `json:"refined,omitempty"`
@@ -336,7 +336,7 @@ func (s *Server) serveLive(parent context.Context, conn *websocket.Conn, stream 
 	err := pipeline.RunLive(ctx, stream, vad, audioCh, cfg, func(ev pipeline.LiveEvent) {
 		m := liveMsg{Seq: ev.Seq, Start: ev.Start.Seconds(), End: ev.End.Seconds(), Speaker: ev.Speaker}
 		if ev.Speaker != "" {
-			m.SpeakerScore, m.SpeakerBest = core.RoundScore(ev.Score), ev.Best
+			m.SpeakerScore, m.SpeakerBest = core.ScorePtr(ev.Speaker, ev.Score), ev.Best
 			if showScore {
 				m.SpeakerLabel = core.FormatSpeaker(ev.Speaker, m.SpeakerScore, ev.Best, true)
 			}

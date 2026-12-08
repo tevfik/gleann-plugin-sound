@@ -811,8 +811,8 @@ func (s *Server) handleConvert(w http.ResponseWriter, r *http.Request) {
 		// SpeakerScore is the cosine similarity behind Speaker (two decimals;
 		// to the closest enrolled voice for "?", named by SpeakerBest). Not a
 		// probability. Omitted without enrolled voices.
-		SpeakerScore float64 `json:"speaker_score,omitempty"`
-		SpeakerBest  string  `json:"speaker_best,omitempty"`
+		SpeakerScore *float64 `json:"speaker_score,omitempty"`
+		SpeakerBest  string   `json:"speaker_best,omitempty"`
 		// SpeakerLabel is the name as shown in the markdown, only present
 		// when scores are shown (speaker_score).
 		SpeakerLabel string `json:"speaker_label,omitempty"`

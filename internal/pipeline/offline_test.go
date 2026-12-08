@@ -96,17 +96,17 @@ func TestTranscribeFile_SpeakerScoreOnSegments(t *testing.T) {
 		}
 		return segs[0]
 	}
-	if sg := run(scoreLabeler{core.SpeakerMatch{Name: "Tevfik", Score: 0.8249}}); sg.SpeakerScore != 0.82 || sg.SpeakerBest != "" {
+	if sg := run(scoreLabeler{core.SpeakerMatch{Name: "Tevfik", Score: 0.8249}}); sc(sg.SpeakerScore) != 0.82 || sg.SpeakerBest != "" {
 		t.Errorf("matched: %+v", sg)
 	}
-	if sg := run(scoreLabeler{core.SpeakerMatch{Name: "?", Score: 0.414, Best: "Savaş"}}); sg.Speaker != "?" || sg.SpeakerScore != 0.41 || sg.SpeakerBest != "Savaş" {
+	if sg := run(scoreLabeler{core.SpeakerMatch{Name: "?", Score: 0.414, Best: "Savaş"}}); sg.Speaker != "?" || sc(sg.SpeakerScore) != 0.41 || sg.SpeakerBest != "Savaş" {
 		t.Errorf("unmatched: %+v", sg)
 	}
-	if sg := run(scoreLabeler{core.SpeakerMatch{Name: "Speaker 1"}}); sg.SpeakerScore != 0 {
+	if sg := run(scoreLabeler{core.SpeakerMatch{Name: "Speaker 1"}}); sg.SpeakerScore != nil {
 		t.Errorf("numbered: %+v", sg)
 	}
 	// A labeler without LabelDetail still carries its score.
-	if sg := run(plainScore{}); sg.SpeakerScore != 0.6 {
+	if sg := run(plainScore{}); sc(sg.SpeakerScore) != 0.6 {
 		t.Errorf("plain: %+v", sg)
 	}
 }
@@ -118,7 +118,26 @@ func (plainScore) Label([]int16) (string, float64) { return "Ayşe", 0.6 }
 func TestTranscribeFile_SpeakerScorePerTurn(t *testing.T) {
 	pcm := cat(quiet(500), tone(7000), quiet(1500))
 	segs, err := TranscribeFile(context.Background(), pcm, loudVAD{}, &fakeRefiner{}, FileConfig{Speakers: splitLabeler{}})
-	if err != nil || len(segs) != 2 || segs[0].SpeakerScore != 0.8 || segs[1].SpeakerScore != 0.7 {
+	if err != nil || len(segs) != 2 || sc(segs[0].SpeakerScore) != 0.8 || sc(segs[1].SpeakerScore) != 0.7 {
+		t.Fatalf("segs %+v err %v", segs, err)
+	}
+}
+
+// sc reads an optional score; -1 when absent.
+func sc(p *float64) float64 {
+	if p == nil {
+		return -1
+	}
+	return *p
+}
+
+func fp(f float64) *float64 { return &f }
+
+func TestTranscribeFile_SpeakerScoreRoundingToZeroIsKept(t *testing.T) {
+	pcm := cat(quiet(500), tone(7000), quiet(1500))
+	segs, err := TranscribeFile(context.Background(), pcm, loudVAD{}, &fakeRefiner{},
+		FileConfig{Speakers: scoreLabeler{core.SpeakerMatch{Name: "?", Score: -0.004, Best: "Savaş"}}})
+	if err != nil || len(segs) != 1 || segs[0].SpeakerScore == nil || *segs[0].SpeakerScore != 0 {
 		t.Fatalf("segs %+v err %v", segs, err)
 	}
 }
