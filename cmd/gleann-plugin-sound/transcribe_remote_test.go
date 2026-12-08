@@ -105,11 +105,21 @@ func fakeServer(t *testing.T) (*httptest.Server, *int) {
 
 func runTranscribe(t *testing.T, srvURL string, extra ...string) []jsonSegment {
 	t.Helper()
+	return runTranscribeCfg(t, srvURL, nil, extra...)
+}
+
+// runTranscribeCfg is runTranscribe with a change to sound.json first.
+func runTranscribeCfg(t *testing.T, srvURL string, mod func(*config.Config), extra ...string) []jsonSegment {
+	t.Helper()
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
 	t.Setenv("GLEANN_SILERO_VAD", "")
-	if err := config.Save(&config.Config{Corrections: map[string]string{"gılan": "gleann", "words": "words words"}}); err != nil {
+	cfg := &config.Config{Corrections: map[string]string{"gılan": "gleann", "words": "words words"}}
+	if mod != nil {
+		mod(cfg)
+	}
+	if err := config.Save(cfg); err != nil {
 		t.Fatal(err)
 	}
 	oldDecode := decodeMedia

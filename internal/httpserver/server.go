@@ -178,8 +178,11 @@ type Server struct {
 	corrector *core.Corrector
 	refiner   core.Refiner // optional second pass for /live utterances
 	speakers  core.SpeakerLabeler
-	openVAD   func() (core.VADProvider, func())              // per-session voice activity detector
-	decode    func(context.Context, string) ([]int16, error) // upload decoder; nil: ffmpeg
+	// speakerScore is the default for showing match scores in text output
+	// (a request's speaker_score overrides it).
+	speakerScore bool
+	openVAD      func() (core.VADProvider, func())              // per-session voice activity detector
+	decode       func(context.Context, string) ([]int16, error) // upload decoder; nil: ffmpeg
 
 	host  string // listen address; loopback unless set
 	token string // access token (--token); required on every route except /health when non-empty
@@ -237,6 +240,25 @@ func (s *Server) SetVADFactory(f func() (core.VADProvider, func())) { s.openVAD 
 
 // SetSpeakers makes /live label each utterance with its speaker.
 func (s *Server) SetSpeakers(l core.SpeakerLabeler) { s.speakers = l }
+
+// SetSpeakerScore sets whether /convert transcripts and the speaker_label of
+// /convert and /live show the match score ("Tevfik (0.82)") unless the request
+// says otherwise.
+func (s *Server) SetSpeakerScore(on bool) { s.speakerScore = on }
+
+// requestSpeakerScore reads a request's speaker_score (true or false); an empty
+// value leaves def.
+func requestSpeakerScore(v string, def bool) (bool, error) {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "":
+		return def, nil
+	case "true", "1":
+		return true, nil
+	case "false", "0":
+		return false, nil
+	}
+	return def, fmt.Errorf("invalid speaker_score %q (use true or false)", v)
+}
 
 // SetRefiner enables background re-transcription of /live utterances.
 func (s *Server) SetRefiner(r core.Refiner) { s.refiner = r }
@@ -685,6 +707,11 @@ func (s *Server) handleConvert(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, langErr.Error())
 		return
 	}
+	showScore, scoreErr := requestSpeakerScore(r.FormValue("speaker_score"), s.speakerScore)
+	if scoreErr != nil {
+		writeError(w, http.StatusBadRequest, scoreErr.Error())
+		return
+	}
 	usedLang := s.language
 
 	var segments []core.Segment
@@ -781,6 +808,14 @@ func (s *Server) handleConvert(w http.ResponseWriter, r *http.Request) {
 		Text  string  `json:"text"`
 		// Speaker is set when voices are enrolled ("?" = unknown).
 		Speaker string `json:"speaker,omitempty"`
+		// SpeakerScore is the cosine similarity behind Speaker (two decimals;
+		// to the closest enrolled voice for "?", named by SpeakerBest). Not a
+		// probability. Omitted without enrolled voices.
+		SpeakerScore float64 `json:"speaker_score,omitempty"`
+		SpeakerBest  string  `json:"speaker_best,omitempty"`
+		// SpeakerLabel is the name as shown in the markdown, only present
+		// when scores are shown (speaker_score).
+		SpeakerLabel string `json:"speaker_label,omitempty"`
 	}
 	segs := make([]jsonSeg, 0, len(segments))
 	texts := make([]string, 0, len(segments))
@@ -792,7 +827,12 @@ func (s *Server) handleConvert(w http.ResponseWriter, r *http.Request) {
 		if t == "" {
 			continue
 		}
-		segs = append(segs, jsonSeg{Start: sg.Start.Seconds(), End: sg.End.Seconds(), Text: t, Speaker: sg.Speaker})
+		js := jsonSeg{Start: sg.Start.Seconds(), End: sg.End.Seconds(), Text: t,
+			Speaker: sg.Speaker, SpeakerScore: sg.SpeakerScore, SpeakerBest: sg.SpeakerBest}
+		if showScore {
+			js.SpeakerLabel = sg.SpeakerText(true)
+		}
+		segs = append(segs, js)
 		texts = append(texts, t)
 	}
 	if len(texts) == 0 {
@@ -804,14 +844,14 @@ func (s *Server) handleConvert(w http.ResponseWriter, r *http.Request) {
 		corrected[i] = core.Segment{
 			Start: time.Duration(sg.Start * float64(time.Second)),
 			End:   time.Duration(sg.End * float64(time.Second)),
-			Text:  sg.Text, Speaker: sg.Speaker,
+			Text:  sg.Text, Speaker: sg.Speaker, SpeakerScore: sg.SpeakerScore, SpeakerBest: sg.SpeakerBest,
 		}
 	}
 
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{
 		"schema_version": SchemaVersion,
-		"markdown":       formatMarkdown(header.Filename, corrected),
+		"markdown":       formatMarkdown(header.Filename, corrected, showScore),
 		"text":           strings.Join(texts, " "),
 		"language":       usedLang,
 		"segments":       segs,
@@ -993,8 +1033,9 @@ func requestLanguage(v string) (reqLanguage, error) {
 	return reqLanguage{codes: codes, set: true}, nil
 }
 
-// formatMarkdown converts transcription segments into a readable markdown document.
-func formatMarkdown(filename string, segments []core.Segment) string {
+// formatMarkdown converts transcription segments into a readable markdown
+// document; showScore adds each speaker's match score to the name.
+func formatMarkdown(filename string, segments []core.Segment, showScore bool) string {
 	if len(segments) == 0 {
 		return ""
 	}
@@ -1012,7 +1053,7 @@ func formatMarkdown(filename string, segments []core.Segment) string {
 		}
 		who := ""
 		if seg.Speaker != "" {
-			who = seg.Speaker + ": "
+			who = seg.SpeakerText(showScore) + ": "
 		}
 		b.WriteString(fmt.Sprintf("[%s - %s] %s%s\n\n", start, end, who, text))
 		fullText = append(fullText, text)

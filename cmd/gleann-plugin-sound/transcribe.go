@@ -170,11 +170,15 @@ Requires ffmpeg to be installed and available on $PATH.`,
 			if cfg := config.Load(); cfg != nil {
 				corr = core.NewCorrector(cfg.Corrections)
 			}
+			showScore := speakerScoreFor(cmd)
 			for _, seg := range segments {
 				if !pipelined {
 					seg.Text = corr.Apply(seg.Text)
 				}
 				js := newJSONSegment(seg)
+				if showScore {
+					js.SpeakerLabel = seg.SpeakerText(true)
+				}
 				if err := stdoutEnc.Encode(js); err != nil {
 					return fmt.Errorf("failed to write JSON: %w", err)
 				}
@@ -196,6 +200,7 @@ Requires ffmpeg to be installed and available on $PATH.`,
 		"Transcribe with this GGUF model (e.g. Qwen3-ASR-1.7B-Q8_0.gguf): speech is found with Silero VAD, split at speaker changes and transcribed piece by piece; far more accurate than --backend. Default: refine_model from sound.json, except with --backend openai (or backend openai in sound.json), which is used as is; --refine-model=off uses --backend instead")
 	cmd.Flags().Bool("speakers", false,
 		"Name the speakers (on by default once voices are enrolled with 'speakers enroll'; --speakers=false disables)")
+	addSpeakerScoreFlag(cmd, "the speaker_label field")
 	cmd.Flags().StringVarP(&outputFile, "output", "o", "",
 		"Also write the JSONL to this file or directory (default: stdout only)")
 	cmd.Flags().String("language", "",
@@ -252,6 +257,26 @@ type jsonSegment struct {
 	Parts int `json:"parts,omitempty"`
 	// Speaker is who spoke ('listen' with enrolled voices; "?" = unknown).
 	Speaker string `json:"speaker,omitempty"`
+	// SpeakerScore is the cosine similarity behind Speaker, two decimals (to
+	// the closest enrolled voice for "?"); SpeakerBest names that voice for an
+	// unmatched stretch. Omitted without enrolled voices.
+	SpeakerScore float64 `json:"speaker_score,omitempty"`
+	SpeakerBest  string  `json:"speaker_best,omitempty"`
+	// SpeakerLabel is the name as shown to people, e.g. "Tevfik (0.82)"; only
+	// present with --speaker-score / speaker_score.
+	SpeakerLabel string `json:"speaker_label,omitempty"`
+}
+
+// withSpeaker sets the speaker fields from a labelled stretch; show adds the
+// display form.
+func (j *jsonSegment) withSpeaker(name string, score float64, best string, show bool) {
+	j.Speaker, j.SpeakerBest = name, best
+	if name != "" {
+		j.SpeakerScore = core.RoundScore(score)
+	}
+	if show {
+		j.SpeakerLabel = core.FormatSpeaker(name, j.SpeakerScore, best, true)
+	}
 }
 
 // newJSONSegment converts a core.Segment to the JSON output type.
@@ -260,6 +285,6 @@ func newJSONSegment(s core.Segment) jsonSegment {
 		StartMs: s.Start.Milliseconds(),
 		EndMs:   s.End.Milliseconds(),
 		Text:    s.Text,
-		Speaker: s.Speaker,
+		Speaker: s.Speaker, SpeakerScore: s.SpeakerScore, SpeakerBest: s.SpeakerBest,
 	}
 }

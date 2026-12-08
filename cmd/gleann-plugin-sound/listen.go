@@ -151,7 +151,8 @@ Press Ctrl+C to stop.`,
 				log.Printf("[listen] output file: %s", outputFile)
 			}
 
-			writeResult := func(result core.StreamResult, who string) {
+			showScore := speakerScoreFor(cmd)
+			writeResult := func(result core.StreamResult, who string, score float64, best string) {
 				seg := core.Segment{
 					Start: result.Start,
 					End:   result.End,
@@ -159,13 +160,13 @@ Press Ctrl+C to stop.`,
 				}
 				js := newJSONSegment(seg)
 				js.Seq = result.WindowSeq
-				js.Speaker = who
+				js.withSpeaker(who, score, best, showScore)
 				_ = stdoutEnc.Encode(js)
 				if outFile != nil {
 					if outIsTxt {
 						line := strings.TrimSpace(result.Text)
 						if who != "" {
-							line = who + ": " + line
+							line = core.FormatSpeaker(who, core.RoundScore(score), best, showScore) + ": " + line
 						}
 						fmt.Fprintf(outFile, "%s\n", line)
 					} else {
@@ -242,15 +243,14 @@ Press Ctrl+C to stop.`,
 						return
 					}
 					if ev.Refined {
-						_ = stdoutEnc.Encode(jsonSegment{
+						rj := jsonSegment{
 							StartMs: ev.Start.Milliseconds(), EndMs: ev.End.Milliseconds(),
-							Text: ev.Text, Refined: true, Seq: ev.Seq + 1, Speaker: ev.Speaker, Part: ev.Part, Parts: ev.Parts,
-						})
+							Text: ev.Text, Refined: true, Seq: ev.Seq + 1, Part: ev.Part, Parts: ev.Parts,
+						}
+						rj.withSpeaker(ev.Speaker, ev.Score, ev.Best, showScore)
+						_ = stdoutEnc.Encode(rj)
 						if outFile != nil && !outIsTxt {
-							_ = json.NewEncoder(outFile).Encode(jsonSegment{
-								StartMs: ev.Start.Milliseconds(), EndMs: ev.End.Milliseconds(),
-								Text: ev.Text, Refined: true, Seq: ev.Seq + 1, Speaker: ev.Speaker, Part: ev.Part, Parts: ev.Parts,
-							})
+							_ = json.NewEncoder(outFile).Encode(rj)
 						}
 						return
 					}
@@ -266,7 +266,7 @@ Press Ctrl+C to stop.`,
 					if ev.Text == "" { // live model heard nothing; only the refined line follows
 						return
 					}
-					writeResult(core.StreamResult{Text: ev.Text, Start: ev.Start, End: ev.End, IsFinal: true, WindowSeq: ev.Seq + 1}, ev.Speaker)
+					writeResult(core.StreamResult{Text: ev.Text, Start: ev.Start, End: ev.End, IsFinal: true, WindowSeq: ev.Seq + 1}, ev.Speaker, ev.Score, ev.Best)
 				})
 			} else {
 				// ONNX CPU inference is much slower — use larger windows.
@@ -276,7 +276,7 @@ Press Ctrl+C to stop.`,
 				}
 				pipe := pipeline.NewStreamingPipeline(streamEngine, vad, pipeCfg)
 				err = pipe.Run(ctx, audioCh, func(result core.StreamResult) {
-					writeResult(result, "")
+					writeResult(result, "", 0, "")
 				})
 			}
 
@@ -298,6 +298,7 @@ Press Ctrl+C to stop.`,
 		"Audio source: mic (default), speaker (loopback/desktop audio), both")
 	cmd.Flags().String("language", "",
 		"Language code for transcription (e.g. tr, en, de). Empty = auto-detect")
+	addSpeakerScoreFlag(cmd, "the .txt output and the speaker_label field")
 	cmd.Flags().Bool("speakers", false,
 		"Label each utterance with its speaker. On by default once voices are enrolled ('speakers enroll'); this flag also numbers unenrolled voices, --speakers=false turns it off")
 	cmd.Flags().StringVar(&refineModel, "refine-model", "",

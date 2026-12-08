@@ -36,6 +36,9 @@ const DefaultMaxLive = 4
 //	         {"type":"final","seq":0,"text":"...","start":1.2,"end":5.0,"speaker":"Ayşe"}
 //	                "speaker" is present when the server identifies voices
 //	                ("?" = matches nobody enrolled)
+//	                "speaker_score" (cosine similarity, two decimals, not a probability) and,
+//	                for "?", "speaker_best" (closest enrolled name) come with it; with
+//	                ?speaker_score=true "speaker_label" is the display form, e.g. "Ayşe (0.82)"
 //	         {"type":"refined","seq":0,"text":"..."}  later, if the server has a
 //	                refiner model: a more accurate transcript of utterance seq
 //	                (several messages with "part"/"parts" when speakers took turns)
@@ -74,17 +77,25 @@ var upgrader = websocket.Upgrader{
 }
 
 type liveMsg struct {
-	Type       string  `json:"type"`
-	Seq        int     `json:"seq"`
-	Text       string  `json:"text,omitempty"`
-	Start      float64 `json:"start,omitempty"`
-	End        float64 `json:"end,omitempty"`
-	Speaker    string  `json:"speaker,omitempty"`
-	Part       int     `json:"part,omitempty"`
-	Parts      int     `json:"parts,omitempty"`
-	Message    string  `json:"message,omitempty"`
-	SampleRate int     `json:"sample_rate,omitempty"`
-	Format     string  `json:"format,omitempty"`
+	Type    string  `json:"type"`
+	Seq     int     `json:"seq"`
+	Text    string  `json:"text,omitempty"`
+	Start   float64 `json:"start,omitempty"`
+	End     float64 `json:"end,omitempty"`
+	Speaker string  `json:"speaker,omitempty"`
+	// SpeakerScore is the cosine similarity behind Speaker (two decimals; to
+	// the closest enrolled voice for "?", named by SpeakerBest), not a
+	// probability. SpeakerLabel is the name as shown to people, e.g.
+	// "Tevfik (0.82)", present only when scores are shown (?speaker_score=true
+	// or the server default).
+	SpeakerScore float64 `json:"speaker_score,omitempty"`
+	SpeakerBest  string  `json:"speaker_best,omitempty"`
+	SpeakerLabel string  `json:"speaker_label,omitempty"`
+	Part         int     `json:"part,omitempty"`
+	Parts        int     `json:"parts,omitempty"`
+	Message      string  `json:"message,omitempty"`
+	SampleRate   int     `json:"sample_rate,omitempty"`
+	Format       string  `json:"format,omitempty"`
 	// Refined is set on "refined" messages only: true for the refiner's
 	// transcript, false when the refiner could not supply one for that slot.
 	Refined *bool `json:"refined,omitempty"`
@@ -202,6 +213,11 @@ func (s *Server) handleLive(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	showScore, scoreErr := requestSpeakerScore(r.URL.Query().Get("speaker_score"), s.speakerScore)
+	if scoreErr != nil {
+		writeError(w, http.StatusBadRequest, scoreErr.Error())
+		return
+	}
 	engine, err := s.getEngine()
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, fmt.Sprintf("load model: %v", err))
@@ -233,10 +249,10 @@ func (s *Server) handleLive(w http.ResponseWriter, r *http.Request) {
 	}
 	defer conn.Close()
 	partials := r.URL.Query().Get("partials") != "0"
-	s.serveLive(r.Context(), conn, stream, partials)
+	s.serveLive(r.Context(), conn, stream, partials, showScore)
 }
 
-func (s *Server) serveLive(parent context.Context, conn *websocket.Conn, stream core.LiveStream, partials bool) {
+func (s *Server) serveLive(parent context.Context, conn *websocket.Conn, stream core.LiveStream, partials, showScore bool) {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 
@@ -319,6 +335,12 @@ func (s *Server) serveLive(parent context.Context, conn *websocket.Conn, stream 
 	cfg.Speakers = s.speakers
 	err := pipeline.RunLive(ctx, stream, vad, audioCh, cfg, func(ev pipeline.LiveEvent) {
 		m := liveMsg{Seq: ev.Seq, Start: ev.Start.Seconds(), End: ev.End.Seconds(), Speaker: ev.Speaker}
+		if ev.Speaker != "" {
+			m.SpeakerScore, m.SpeakerBest = core.RoundScore(ev.Score), ev.Best
+			if showScore {
+				m.SpeakerLabel = core.FormatSpeaker(ev.Speaker, m.SpeakerScore, ev.Best, true)
+			}
+		}
 		if ev.Err != "" {
 			log.Printf("[live] utterance %d failed: %s", ev.Seq, ev.Err)
 			m.Type, m.Message = "warning", ev.Err

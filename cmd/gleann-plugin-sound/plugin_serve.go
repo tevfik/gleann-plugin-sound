@@ -103,6 +103,7 @@ Register this plugin with 'gleann-plugin-sound install' before use.`,
 			}
 
 			srv := httpserver.New(factory, language, port)
+			srv.SetSpeakerScore(speakerScoreFor(cmd))
 			refineFlag, _ := cmd.Flags().GetString("refine-model")
 			refineModel := resolveRefineModelFor(backend, refineFlag)
 			if sp, _ := cmd.Flags().GetBool("speakers"); sp || !cmd.Flags().Changed("speakers") {
@@ -230,6 +231,7 @@ Run it from the installed copy, not from a build directory.`,
 		"Access token required on every route except /health (or env GLEANN_SOUND_TOKEN); GLEANN_PLUGIN_TOKEN from gleann is accepted too")
 	cmd.Flags().Bool("speakers", false,
 		"Label /live utterances with their speaker (auto-on once voices are enrolled; --speakers=false disables)")
+	addSpeakerScoreFlag(cmd, "/convert transcripts and the speaker_label field of /convert and /live (per request: speaker_score=true|false)")
 	cmd.Flags().String("refine-model", "",
 		"GGUF model (Qwen3-ASR) that re-transcribes each /live utterance after it ends ({\"type\":\"refined\"}). Default: refine_model from sound.json; --refine-model=off disables")
 	cmd.Flags().String("refine-idle-exit", "",
