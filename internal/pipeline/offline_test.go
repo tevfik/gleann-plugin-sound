@@ -131,8 +131,6 @@ func sc(p *float64) float64 {
 	return *p
 }
 
-func fp(f float64) *float64 { return &f }
-
 func TestTranscribeFile_SpeakerScoreRoundingToZeroIsKept(t *testing.T) {
 	pcm := cat(quiet(500), tone(7000), quiet(1500))
 	segs, err := TranscribeFile(context.Background(), pcm, loudVAD{}, &fakeRefiner{},
