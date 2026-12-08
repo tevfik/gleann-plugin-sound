@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [v1.3.8] — 2026-12-08
+
 ### Added
 
 - The speaker match score. Every labelled segment now carries `speaker_score` (the cosine similarity behind the name,
