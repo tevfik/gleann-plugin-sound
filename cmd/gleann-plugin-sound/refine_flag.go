@@ -10,6 +10,17 @@ import (
 	"github.com/tevfik/gleann-plugin-sound/internal/config"
 )
 
+// resolveRefineModelFor is resolveRefineModel for a command that runs backend:
+// with the openai backend (chosen by --backend or by "backend" in sound.json)
+// the "refine_model" setting is not used, so --backend openai needs no
+// --refine-model=off. An explicit --refine-model flag still wins.
+func resolveRefineModelFor(backend, flag string) string {
+	if isRemoteBackend(backend) && strings.TrimSpace(flag) == "" {
+		return ""
+	}
+	return resolveRefineModel(flag)
+}
+
 // resolveRefineModel returns the GGUF refiner model to use: the flag if given,
 // otherwise "refine_model" from sound.json. "off" (or "none") disables refinement
 // even when the config sets a model.
@@ -41,4 +52,11 @@ func resolveRefineIdleExit(cmd *cobra.Command) (time.Duration, error) {
 		return 0, fmt.Errorf("invalid %s %q: %w", source, v, err)
 	}
 	return d, nil
+}
+
+// backendName returns the --backend value of cmd (its default is the backend
+// from sound.json).
+func backendName(cmd *cobra.Command) string {
+	b, _ := cmd.Flags().GetString("backend")
+	return b
 }

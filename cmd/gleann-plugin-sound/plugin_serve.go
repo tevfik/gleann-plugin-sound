@@ -104,7 +104,7 @@ Register this plugin with 'gleann-plugin-sound install' before use.`,
 
 			srv := httpserver.New(factory, language, port)
 			refineFlag, _ := cmd.Flags().GetString("refine-model")
-			refineModel := resolveRefineModel(refineFlag)
+			refineModel := resolveRefineModelFor(backend, refineFlag)
 			if sp, _ := cmd.Flags().GetBool("speakers"); sp || !cmd.Flags().Changed("speakers") {
 				labeler, closeSp, lerr := newSpeakerLabeler(sp)
 				if lerr != nil {

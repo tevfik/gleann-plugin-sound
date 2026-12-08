@@ -139,7 +139,7 @@ Press Ctrl+C to exit.`,
 			// ── Optional refiner: type the accurate transcript, not the live words ──
 			var refiner *tcasr.Refiner
 			if _, isLive := engine.(core.LiveTranscriber); isLive {
-				if rm := resolveRefineModel(refineFlag); rm != "" {
+				if rm := resolveRefineModelFor(backend, refineFlag); rm != "" {
 					log.Printf("[dictate] loading refiner: %s", rm)
 					r, rerr := tcasr.NewRefiner(config.ExpandPath(rm), lang)
 					if rerr != nil {

@@ -60,7 +60,8 @@ Requires ffmpeg to be installed and available on $PATH.`,
 
 			var segments []core.Segment
 			pipelined := false // the offline pipeline applied the corrections already
-			refineModel = resolveRefineModel(refineModel)
+			backendFlag, _ := cmd.Flags().GetString("backend")
+			refineModel = resolveRefineModelFor(backendFlag, refineModel)
 			if refineModel != "" {
 				// Offline path with the accurate model (and speaker names).
 				ref, rerr := tcasr.NewRefiner(config.ExpandPath(refineModel), lang)
@@ -192,7 +193,7 @@ Requires ffmpeg to be installed and available on $PATH.`,
 	cmd.Flags().StringVarP(&filePath, "file", "f", "", "Path to the audio/video file to transcribe")
 	_ = cmd.MarkFlagRequired("file")
 	cmd.Flags().StringVar(&refineModel, "refine-model", "",
-		"Transcribe with this GGUF model (e.g. Qwen3-ASR-1.7B-Q8_0.gguf): speech is found with Silero VAD, split at speaker changes and transcribed piece by piece; far more accurate than --backend. Default: refine_model from sound.json; --refine-model=off uses --backend instead")
+		"Transcribe with this GGUF model (e.g. Qwen3-ASR-1.7B-Q8_0.gguf): speech is found with Silero VAD, split at speaker changes and transcribed piece by piece; far more accurate than --backend. Default: refine_model from sound.json, except with --backend openai (or backend openai in sound.json), which is used as is; --refine-model=off uses --backend instead")
 	cmd.Flags().Bool("speakers", false,
 		"Name the speakers (on by default once voices are enrolled with 'speakers enroll'; --speakers=false disables)")
 	cmd.Flags().StringVarP(&outputFile, "output", "o", "",

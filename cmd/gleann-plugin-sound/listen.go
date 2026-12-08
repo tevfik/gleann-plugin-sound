@@ -215,7 +215,7 @@ Press Ctrl+C to stop.`,
 				if cfg := config.Load(); cfg != nil {
 					liveCfg.Corrector = core.NewCorrector(cfg.Corrections)
 				}
-				refineModel = resolveRefineModel(refineModel)
+				refineModel = resolveRefineModelFor(backendName(cmd), refineModel)
 				if refineModel != "" {
 					var rerr error
 					if refiner, rerr = tcasr.NewRefiner(config.ExpandPath(refineModel), lang); rerr != nil {
