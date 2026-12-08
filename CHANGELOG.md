@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+### Changed
+
+- The `openai` backend no longer needs a model name when the server serves exactly one: with `remote_model`,
+  `--remote-model` and `GLEANN_SOUND_REMOTE_MODEL` all empty it asks `GET /v1/models` once at load (with the API key,
+  10 s limit) and uses that model, logging its name. With none or several models, or when the request fails, the error
+  still says how to set the name and now lists the models offered or the cause. A name that is set is used as is and
+  no request is made.
+- `refine_model` in `sound.json` is no longer used with the `openai` backend (chosen by `--backend openai` or
+  `backend` in `sound.json`) in `transcribe`, `listen`, `dictate` and `plugin-serve`, so `--refine-model=off` is not
+  needed; an explicit `--refine-model <path>` still wins. Other backends are unchanged.
+
 ## [v1.3.6] — 2026-12-07
 
 ### Fixed

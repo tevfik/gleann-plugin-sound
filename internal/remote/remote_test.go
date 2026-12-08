@@ -276,7 +276,9 @@ func TestNewRequiresURLAndModel(t *testing.T) {
 	if _, err := New(Options{Model: "m"}); err == nil {
 		t.Error("no URL accepted")
 	}
-	if _, err := New(Options{URL: "http://h"}); err == nil {
+	failing := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(500) }))
+	defer failing.Close()
+	if _, err := New(Options{URL: failing.URL}); err == nil {
 		t.Error("no model accepted")
 	}
 }

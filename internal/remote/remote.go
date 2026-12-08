@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"mime/multipart"
 	"net/http"
 	"net/url"
@@ -154,14 +155,18 @@ var (
 	_ core.LanguageLiveTranscriber = (*Engine)(nil)
 )
 
-// New validates the options. It does not contact the server.
+// New validates the options. It contacts the server only when no model name
+// is set: it then asks GET /v1/models once and uses the answer when the server
+// offers exactly one model (see discoverModel).
 func New(o Options) (*Engine, error) {
+	return NewContext(context.Background(), o)
+}
+
+// NewContext is New with a context that bounds the model discovery request.
+func NewContext(ctx context.Context, o Options) (*Engine, error) {
 	ep, err := Endpoint(o.URL)
 	if err != nil {
 		return nil, fmt.Errorf("openai backend: %w", err)
-	}
-	if strings.TrimSpace(o.Model) == "" {
-		return nil, errors.New("openai backend: model name is not set (remote_model, --remote-model or " + EnvModel + ")")
 	}
 	e := &Engine{
 		endpoint: ep, model: strings.TrimSpace(o.Model), apiKey: strings.TrimSpace(o.APIKey),
@@ -183,8 +188,102 @@ func New(o Options) (*Engine, error) {
 		e.client = &c
 	}
 	e.client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	if e.model == "" {
+		id, err := e.discoverModel(ctx, o.URL)
+		if err != nil {
+			e.client.CloseIdleConnections()
+			return nil, err
+		}
+		log.Printf("[remote] model not set; using %q from /v1/models", id)
+		e.model = id
+	}
 	return e, nil
 }
+
+const (
+	// discoverTimeout bounds the GET /v1/models request.
+	discoverTimeout = 10 * time.Second
+	// maxModelsBytes bounds the /v1/models answer.
+	maxModelsBytes = 1 << 20
+	// maxListedModels bounds how many ids an error lists.
+	maxListedModels = 10
+)
+
+// modelsEndpoint returns the /v1/models URL that belongs to the transcription
+// endpoint (same base handling: a trailing "/v1" on the base is not doubled).
+func modelsEndpoint(transcriptions string) string {
+	return strings.TrimSuffix(transcriptions, "/audio/transcriptions") + "/models"
+}
+
+// discoverModel asks the server which model it serves. It returns the id when
+// there is exactly one; otherwise an error that says how to set the name.
+func (e *Engine) discoverModel(ctx context.Context, rawURL string) (string, error) {
+	hint := "model name is not set (remote_model, --remote-model or " + EnvModel + ")"
+	fail := func(format string, a ...any) (string, error) {
+		return "", fmt.Errorf("openai backend: %s; %s", hint, fmt.Sprintf(format, a...))
+	}
+	ctx, cancel := context.WithTimeout(ctx, discoverTimeout)
+	defer cancel()
+	url := modelsEndpoint(e.endpoint)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return fail("could not ask the server for its models: %v", err)
+	}
+	req.Header.Set("Accept", "application/json")
+	if e.apiKey != "" {
+		req.Header.Set("Authorization", "Bearer "+e.apiKey)
+	}
+	resp, err := e.client.Do(req)
+	if err != nil {
+		return fail("could not ask %s for its models: %v", Redact(rawURL), redactErr(err, e.apiKey))
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxModelsBytes))
+	if err != nil {
+		return fail("reading the model list failed: %v", err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		return fail("GET /v1/models answered %s", resp.Status)
+	}
+	var list struct {
+		Data []struct {
+			ID string `json:"id"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(body, &list); err != nil {
+		return fail("GET /v1/models did not return a model list: %v", err)
+	}
+	var ids []string
+	for _, m := range list.Data {
+		if id := strings.TrimSpace(m.ID); id != "" {
+			ids = append(ids, id)
+		}
+	}
+	if len(ids) == 1 {
+		return ids[0], nil
+	}
+	if len(ids) == 0 {
+		return fail("the server lists no models")
+	}
+	shown := ids
+	more := ""
+	if len(shown) > maxListedModels {
+		shown, more = shown[:maxListedModels], fmt.Sprintf(" and %d more", len(ids)-maxListedModels)
+	}
+	return fail("the server offers %d models: %s%s", len(ids), strings.Join(shown, ", "), more)
+}
+
+// redactErr keeps the API key out of an error text.
+func redactErr(err error, key string) string {
+	msg := err.Error()
+	if key != "" {
+		msg = strings.ReplaceAll(msg, key, "***")
+	}
+	return msg
+}
+
+// Model returns the model name in use (the configured one, or the one found at /v1/models).
+func (e *Engine) Model() string { return e.model }
 
 // SetLanguage sets the engine's language: a code ("tr", a name such as
 // "turkish" or a region form such as "pt-br" is read as "tr" / "pt"), a

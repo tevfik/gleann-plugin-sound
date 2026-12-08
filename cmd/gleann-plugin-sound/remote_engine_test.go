@@ -1,6 +1,8 @@
 package main
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -22,7 +24,9 @@ func TestDictateNeedsNoLocalModelForTheRemoteBackend(t *testing.T) {
 func TestRemoteEngineNamesTheMissingModelSetting(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("USERPROFILE", t.TempDir())
-	t.Setenv(remote.EnvURL, "http://localhost:8000")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(500) }))
+	defer srv.Close()
+	t.Setenv(remote.EnvURL, srv.URL)
 	t.Setenv(remote.EnvModel, "")
 	_, err := remote.New(remote.Resolve(nil, "", ""))
 	if err == nil || !strings.Contains(err.Error(), "--remote-model") || !strings.Contains(err.Error(), remote.EnvModel) {

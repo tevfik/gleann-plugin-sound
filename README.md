@@ -414,7 +414,7 @@ utterance is one request (up to the 2 minute utterance limit).
 | What | Flag | Environment | `sound.json` |
 |------|------|-------------|--------------|
 | Server URL | `--remote-url` | `GLEANN_SOUND_REMOTE_URL` | `remote_url` |
-| Model name | `--remote-model` | `GLEANN_SOUND_REMOTE_MODEL` | `remote_model` |
+| Model name (optional when the server serves one model) | `--remote-model` | `GLEANN_SOUND_REMOTE_MODEL` | `remote_model` |
 | API key (optional) | none, to keep it out of `ps` | `GLEANN_SOUND_REMOTE_API_KEY` | `remote_api_key` |
 | Language | `--language` | | `language` (a code, a list such as `tr,en`; empty or `auto` sends none) |
 
@@ -442,8 +442,10 @@ gleann-plugin-sound dictate --backend openai               # needs no local --mo
 ```
 
 or in `sound.json`: `{"backend": "openai", "remote_url": "http://localhost:8000", "remote_model": "Systran/faster-whisper-small"}`
-(`backend: openai` is honoured without `completed: true`). A missing URL or model is reported with the
-flag and variable to set. If `plugin-serve enable` or `install` saved `--backend` into the service or
+(`backend: openai` is honoured without `completed: true`). A missing URL is reported with the
+flag and variable to set. Without a model name the plugin asks the server's `GET /v1/models` once at load and uses the
+model when there is exactly one (several or none: the error lists them and names the setting). With `--backend openai`
+(or `backend: openai`) the `refine_model` setting is ignored; pass `--refine-model <path>` to use it anyway. If `plugin-serve enable` or `install` saved `--backend` into the service or
 plugin entry, run them again after switching backends: the saved argument wins.
 
 Behaviour to know:
