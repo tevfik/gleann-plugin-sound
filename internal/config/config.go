@@ -59,6 +59,10 @@ type Config struct {
 	// an utterance must reach to count as an enrolled voice (default 0.35).
 	SpeakerModel     string  `json:"speaker_model,omitempty"`
 	SpeakerThreshold float64 `json:"speaker_threshold,omitempty"`
+	// SpeakerScore shows the match score next to a speaker's name in
+	// human-readable output ("Tevfik (0.82)"). The JSON output always carries
+	// it; --speaker-score and the per-request speaker_score override this.
+	SpeakerScore bool `json:"speaker_score,omitempty"`
 
 	// DictateSpeakerMatch makes dictation type only speech that matches an
 	// enrolled voice (set from the Speakers menu). Words then appear when the

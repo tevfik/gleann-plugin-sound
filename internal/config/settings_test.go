@@ -195,3 +195,30 @@ func TestLoadTightensAHandEditedFileHoldingAKey(t *testing.T) {
 		t.Errorf("mode %v", fi.Mode())
 	}
 }
+
+func TestSpeakerScoreIsASpeakersSetting(t *testing.T) {
+	r, c := config.Settings(), &config.Config{}
+	var group string
+	for i, f := range r.Fields {
+		if f.Key == "speaker_score" {
+			group = f.Group
+			if r.Fields[i-1].Key != "speaker_threshold" {
+				t.Errorf("speaker_score sits after %q, want speaker_threshold", r.Fields[i-1].Key)
+			}
+		}
+	}
+	if group != "Speakers" {
+		t.Fatalf("speaker_score group = %q", group)
+	}
+	if r.Value(c, "speaker_score") != false {
+		t.Errorf("default must be off, got %v", r.Value(c, "speaker_score"))
+	}
+	_ = r.Step(c, "speaker_score", 1)
+	if !c.SpeakerScore {
+		t.Error("toggle did not set SpeakerScore")
+	}
+	_ = r.Step(c, "speaker_score", 1)
+	if c.SpeakerScore {
+		t.Error("second toggle did not clear it")
+	}
+}

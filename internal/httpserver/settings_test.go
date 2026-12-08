@@ -347,3 +347,41 @@ func TestRemoteGuardAgreesWithTheHandlerAboutTheBody(t *testing.T) {
 		}
 	}
 }
+
+func TestSettingsSpeakerScoreRoundTrip(t *testing.T) {
+	ts, _ := settingsServer(t, "")
+	resp := put(t, ts.URL+"/settings", map[string]any{"speaker_score": true}, "application/json")
+	if resp.StatusCode != 200 {
+		t.Fatalf("PUT status %d", resp.StatusCode)
+	}
+	if cfg := config.Load(); cfg == nil || !cfg.SpeakerScore {
+		t.Fatalf("speaker_score not saved: %+v", cfg)
+	}
+	get, err := http.Get(ts.URL + "/settings")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer get.Body.Close()
+	var got struct {
+		Fields []struct {
+			Key, Type, Group string
+			Value            any
+		}
+	}
+	_ = json.NewDecoder(get.Body).Decode(&got)
+	found := false
+	for _, f := range got.Fields {
+		if f.Key == "speaker_score" {
+			found = true
+			if f.Value != true || f.Type != "bool" || f.Group != "Speakers" {
+				t.Errorf("field = %+v", f)
+			}
+		}
+	}
+	if !found {
+		t.Error("GET /settings has no speaker_score")
+	}
+	if bad := put(t, ts.URL+"/settings", map[string]any{"speaker_score": "maybe"}, "application/json"); bad.StatusCode != 422 {
+		t.Errorf("bad value status %d, want 422 (settings validation)", bad.StatusCode)
+	}
+}
