@@ -6,13 +6,15 @@
 
 - The speaker match score. Every labelled segment now carries `speaker_score` (the cosine similarity behind the name,
   two decimals, not a probability) in the JSON of `transcribe`, `listen`, `/convert` and `/live`; a segment labelled
-  `?` also carries `speaker_best`, the closest enrolled name. Both are additive and omitted without enrolled voices.
+  `?` also carries `speaker_best`, the closest enrolled name. Both are additive; the score is present with enrolled
+  voices even when it rounds to 0 and omitted for the unnumbered "Speaker N" names. In a split utterance each
+  turn's score is measured on that turn's own audio.
 - `speaker_score` (default off) in `sound.json`, in the shared settings (TUI and `GET`/`PUT /settings`) and as
   `--speaker-score` on `transcribe`, `listen` and `plugin-serve` shows the score in text for people: `Tevfik (0.82)`,
   `? (Savaş 0.41)`. It applies to the markdown of `/convert`, the `.txt` output of `listen`, and adds a
   `speaker_label` field to the JSON of `transcribe`, `listen`, `/convert` and `/live`. An explicit flag beats
   `sound.json`; `/convert` (form field or query) and `/live` (query) accept `speaker_score=true|false` per request and
-  answer 400 to other values.
+  answer 400 to other values (`1`/`0` and any letter case of `true`/`false` are accepted).
 - The TUI Speakers menu has a "Show match score" row with a live preview and a "Transcription match threshold" row
   (`speaker_threshold`, ←/→, enter resets); neither restarts the dictate daemon.
 
