@@ -375,6 +375,31 @@ prints and the speaker model stay on this machine, the server only gets the shor
 transcribe, and `transcribe` and the `/convert` route of `plugin-serve` return the same speaker
 names and turn splits as with a local model.
 
+#### Match score
+
+Every labelled segment carries the cosine similarity behind its name: `"speaker_score":0.82` in the JSON of
+`transcribe`, `listen`, `/convert` and `/live` (two decimals). It is a similarity between voice prints, not a
+probability: higher means closer to that enrolled voice, and what counts as "close enough" depends on the microphone
+and the room. For a stretch that matches nobody (`"speaker":"?"`) the score is the one to the closest enrolled voice,
+named in `"speaker_best"` (`"speaker_best":"Savaş","speaker_score":0.41`). Without enrolled voices ("Speaker 1…") there
+is no score.
+
+In text meant for people the score is shown on request: `Tevfik (0.82)`, and `? (Savaş 0.41)` for an unmatched
+stretch (`?` alone when nothing is enrolled). Turn it on with `"speaker_score": true` in `sound.json`, the Speakers
+menu of the TUI ("Show match score", with a preview), the web settings, or per run with `--speaker-score` on
+`transcribe`, `listen` and `plugin-serve` (`--speaker-score=false` turns it off; an explicit flag beats `sound.json`).
+It applies to the markdown returned by `/convert`, the `.txt` output of `listen` and, as an extra `speaker_label`
+field, to the JSON lines of `transcribe` and `listen` and the messages of `/convert` and `/live`. Per request,
+`/convert` takes the form field or query `speaker_score=true|false` and `/live` the query `?speaker_score=`; both
+override the server's setting and answer 400 to anything else. The `speaker` field itself always stays the bare name.
+
+Tuning: `speaker_threshold` (default 0.35) is the score below which a stretch is labelled `?` in transcripts. Raise it
+if wrong names appear, lower it if known voices come out as `?`; the scores shown (or `speaker_score` in the JSON) tell
+where your voices and the strangers fall. Set it in the TUI (Speakers → "Transcription match threshold", ←/→ in 0.05
+steps, enter resets), in the settings (TUI Setup or the web form) or in `sound.json`. Dictation judges its own,
+stricter `dictate_speaker_threshold` (default 0.45), set in the Speakers menu ("Match threshold" under "Dictate: only my
+voice") or `sound.json`; its log shows each score.
+
 Measured by `speakers test --turns` on 4 real speakers spliced into a labelled 4-minute
 meeting, with a Turkish news broadcast mixed in as the "TV" (share of speech time):
 
@@ -812,7 +837,7 @@ From gleann: `gleann tui` → **Plugins** → *gleann-plugin-sound* → `c` open
 
 gleann's Web UI (**System → Plugins → Configure**) edits the same settings as the TUI's Setup:
 language, backend, model, refine model, idle stop of the refine model, ONNX provider, audio source, hotkey, output
-directory and speaker threshold. `plugin-serve` describes the form itself (`GET /settings`) and saves it
+directory, speaker threshold and whether speaker names show their match score. `plugin-serve` describes the form itself (`GET /settings`) and saves it
 (`PUT /settings`, all-or-nothing validation, written to `~/.gleann/sound.json`); gleann starts the
 plugin if it is not running and proxies both calls as `/api/plugins/gleann-plugin-sound/settings`.
 Changes apply after restarting `plugin-serve` and the dictate service. Off loopback the
