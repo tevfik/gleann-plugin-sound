@@ -160,3 +160,30 @@ func TestTurnsFindsSpeakerChange(t *testing.T) {
 		t.Errorf("no enrolled voices: %+v", got)
 	}
 }
+
+func TestLabelDetailReportsClosestVoice(t *testing.T) {
+	emb := fakeEmbed{dirs: map[int16][]float32{
+		1: unitv(1, 0.1, 0),
+		3: unitv(0.3, 0, 1), // matches nobody, closest to Ayşe
+	}}
+	reg := &Registry{path: filepath.Join(t.TempDir(), "s.json")}
+	if err := reg.Enroll("Ayşe", [][]float32{unitv(1, 0, 0)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := reg.Enroll("Mehmet", [][]float32{unitv(0, 1, 0)}); err != nil {
+		t.Fatal(err)
+	}
+	l := &Labeler{Emb: emb, Reg: reg}
+	if m := l.LabelDetail(clip(1)); m.Name != "Ayşe" || m.Best != "" || m.Score < 0.9 {
+		t.Errorf("matched: %+v", m)
+	}
+	m := l.LabelDetail(clip(3))
+	if m.Name != UnknownName || m.Best != "Ayşe" || m.Score <= 0 || m.Score >= DefaultThreshold {
+		t.Errorf("unmatched: %+v", m)
+	}
+	// Unnumbered mode has no candidate and no score.
+	n := &Labeler{Emb: emb}
+	if m := n.LabelDetail(clip(1)); m.Name != "Speaker 1" || m.Score != 0 || m.Best != "" {
+		t.Errorf("numbered: %+v", m)
+	}
+}

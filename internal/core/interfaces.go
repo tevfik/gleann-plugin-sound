@@ -25,6 +25,12 @@ type Segment struct {
 	Text string `json:"text"`
 	// Speaker names who spoke when speaker identification is on ("?" = unknown).
 	Speaker string `json:"speaker,omitempty"`
+	// SpeakerScore is the cosine similarity behind Speaker, rounded to two
+	// decimals (to the closest enrolled voice for "?"). Not a probability.
+	// Omitted without enrolled voices ("Speaker N" mode).
+	SpeakerScore float64 `json:"speaker_score,omitempty"`
+	// SpeakerBest is the closest enrolled name of an unmatched ("?") stretch.
+	SpeakerBest string `json:"speaker_best,omitempty"`
 }
 
 // Transcriber handles the conversion of audio data to text using whisper.cpp.

@@ -38,6 +38,7 @@ func (l *Labeler) Turns(pcm []int16) []core.SpeakerTurn {
 		centre int
 		name   string
 		score  float64
+		best   string // closest enrolled name of the window
 	}
 	var labs []lab
 	for off := 0; off+turnWindow <= len(pcm); off += turnHop {
@@ -46,10 +47,11 @@ func (l *Labeler) Turns(pcm []int16) []core.SpeakerTurn {
 			return nil
 		}
 		name, score := l.Reg.Match(v)
+		best := name // closest enrolled voice; reported only for "?" runs
 		if score < th {
 			name = UnknownName
 		}
-		labs = append(labs, lab{off + turnWindow/2, name, score})
+		labs = append(labs, lab{off + turnWindow/2, name, score, best})
 	}
 	if len(labs) < 3 {
 		return nil
@@ -77,6 +79,8 @@ func (l *Labeler) Turns(pcm []int16) []core.SpeakerTurn {
 		start, end int
 		score      float64
 		n          int
+		best       string  // closest enrolled name of an unmatched run
+		bestScore  float64 // highest window score behind best
 	}
 	var runs []run
 	for i, name := range sm {
@@ -84,6 +88,9 @@ func (l *Labeler) Turns(pcm []int16) []core.SpeakerTurn {
 			r := &runs[len(runs)-1]
 			r.score += labs[i].score
 			r.n++
+			if labs[i].score > r.bestScore {
+				r.best, r.bestScore = labs[i].best, labs[i].score
+			}
 			continue
 		}
 		start := 0
@@ -93,7 +100,8 @@ func (l *Labeler) Turns(pcm []int16) []core.SpeakerTurn {
 		if len(runs) > 0 {
 			runs[len(runs)-1].end = start
 		}
-		runs = append(runs, run{name: name, start: start, score: labs[i].score, n: 1})
+		runs = append(runs, run{name: name, start: start, score: labs[i].score, n: 1,
+			best: labs[i].best, bestScore: labs[i].score})
 	}
 	runs[len(runs)-1].end = len(pcm)
 
@@ -110,7 +118,7 @@ func (l *Labeler) Turns(pcm []int16) []core.SpeakerTurn {
 			}
 			a, b := min(i, j), max(i, j)
 			merged := run{name: runs[j].name, start: runs[a].start, end: runs[b].end,
-				score: runs[j].score, n: runs[j].n}
+				score: runs[j].score, n: runs[j].n, best: runs[j].best, bestScore: runs[j].bestScore}
 			runs = append(runs[:a], append([]run{merged}, runs[b+1:]...)...)
 			changed = true
 			break
@@ -122,6 +130,9 @@ func (l *Labeler) Turns(pcm []int16) []core.SpeakerTurn {
 			runs[i-1].end = runs[i].end
 			runs[i-1].score += runs[i].score
 			runs[i-1].n += runs[i].n
+			if runs[i].bestScore > runs[i-1].bestScore {
+				runs[i-1].best, runs[i-1].bestScore = runs[i].best, runs[i].bestScore
+			}
 			runs = append(runs[:i], runs[i+1:]...)
 			continue
 		}
@@ -139,11 +150,16 @@ func (l *Labeler) Turns(pcm []int16) []core.SpeakerTurn {
 
 	turns := make([]core.SpeakerTurn, len(runs))
 	for i, r := range runs {
+		best := ""
+		if r.name == UnknownName {
+			best = r.best
+		}
 		turns[i] = core.SpeakerTurn{
 			Start: time.Duration(r.start) * time.Second / sampleRate,
 			End:   time.Duration(r.end) * time.Second / sampleRate,
 			Name:  r.name,
 			Score: r.score / float64(max(r.n, 1)),
+			Best:  best,
 		}
 	}
 	return turns

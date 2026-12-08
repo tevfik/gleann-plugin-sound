@@ -179,6 +179,8 @@ type SpeakerTurn struct {
 	Start, End time.Duration // offsets inside the utterance
 	Name       string
 	Score      float64
+	// Best is the closest enrolled name when Name is unmatched ("?").
+	Best string
 }
 
 // TurnSplitter is implemented by labelers that can find speaker changes inside

@@ -6,6 +6,8 @@ import (
 	"math"
 	"strings"
 	"sync"
+
+	"github.com/tevfik/gleann-plugin-sound/internal/core"
 )
 
 // Embed produces a unit-length voice embedding; *Embedder implements it.
@@ -46,17 +48,35 @@ type Labeler struct {
 
 // Label implements core.SpeakerLabeler.
 func (l *Labeler) Label(pcm []int16) (string, float64) {
+	m, _ := l.label(pcm)
+	return m.Name, m.Score
+}
+
+// LabelDetail implements core.SpeakerDetailLabeler: like Label, plus the
+// closest enrolled voice of an unmatched stretch. In the unnumbered "Speaker N"
+// mode there is no enrolled voice to compare with, so Score is 0 there.
+func (l *Labeler) LabelDetail(pcm []int16) core.SpeakerMatch {
+	m, numbered := l.label(pcm)
+	if numbered {
+		m.Score = 0
+	}
+	return m
+}
+
+var _ core.SpeakerDetailLabeler = (*Labeler)(nil)
+
+func (l *Labeler) label(pcm []int16) (m core.SpeakerMatch, numbered bool) {
 	min := l.MinSamples
 	if min <= 0 {
 		min = 2 * sampleRate // under ~2 s a voice print is a guess
 	}
 	if len(pcm) < min {
-		return "", 0
+		return core.SpeakerMatch{}, false
 	}
 	v, err := l.Emb.Embed(pcm)
 	if err != nil {
 		log.Printf("[speaker] %v", err)
-		return "", 0
+		return core.SpeakerMatch{}, false
 	}
 	th := l.Threshold
 	if th <= 0 {
@@ -65,11 +85,12 @@ func (l *Labeler) Label(pcm []int16) (string, float64) {
 	if l.Reg != nil && l.Reg.Len() > 0 {
 		name, score := l.Reg.Match(v)
 		if score >= th {
-			return name, score
+			return core.SpeakerMatch{Name: name, Score: score}, false
 		}
-		return UnknownName, score
+		return core.SpeakerMatch{Name: UnknownName, Score: score, Best: name}, false
 	}
-	return l.cluster(v)
+	name, score := l.cluster(v)
+	return core.SpeakerMatch{Name: name, Score: score}, true
 }
 
 func (l *Labeler) cluster(v []float32) (string, float64) {

@@ -80,3 +80,45 @@ func TestTranscribeFile_NeedsRefiner(t *testing.T) {
 }
 
 var _ core.Refiner = (*fakeRefiner)(nil)
+
+// scoreLabeler matches nobody: "?" with a closest candidate, or a matched name.
+type scoreLabeler struct{ m core.SpeakerMatch }
+
+func (s scoreLabeler) Label([]int16) (string, float64)       { return s.m.Name, s.m.Score }
+func (s scoreLabeler) LabelDetail([]int16) core.SpeakerMatch { return s.m }
+
+func TestTranscribeFile_SpeakerScoreOnSegments(t *testing.T) {
+	pcm := cat(quiet(500), tone(7000), quiet(1500))
+	run := func(l core.SpeakerLabeler) core.Segment {
+		segs, err := TranscribeFile(context.Background(), pcm, loudVAD{}, &fakeRefiner{}, FileConfig{Speakers: l})
+		if err != nil || len(segs) != 1 {
+			t.Fatalf("segs %+v err %v", segs, err)
+		}
+		return segs[0]
+	}
+	if sg := run(scoreLabeler{core.SpeakerMatch{Name: "Tevfik", Score: 0.8249}}); sg.SpeakerScore != 0.82 || sg.SpeakerBest != "" {
+		t.Errorf("matched: %+v", sg)
+	}
+	if sg := run(scoreLabeler{core.SpeakerMatch{Name: "?", Score: 0.414, Best: "Savaş"}}); sg.Speaker != "?" || sg.SpeakerScore != 0.41 || sg.SpeakerBest != "Savaş" {
+		t.Errorf("unmatched: %+v", sg)
+	}
+	if sg := run(scoreLabeler{core.SpeakerMatch{Name: "Speaker 1"}}); sg.SpeakerScore != 0 {
+		t.Errorf("numbered: %+v", sg)
+	}
+	// A labeler without LabelDetail still carries its score.
+	if sg := run(plainScore{}); sg.SpeakerScore != 0.6 {
+		t.Errorf("plain: %+v", sg)
+	}
+}
+
+type plainScore struct{}
+
+func (plainScore) Label([]int16) (string, float64) { return "Ayşe", 0.6 }
+
+func TestTranscribeFile_SpeakerScorePerTurn(t *testing.T) {
+	pcm := cat(quiet(500), tone(7000), quiet(1500))
+	segs, err := TranscribeFile(context.Background(), pcm, loudVAD{}, &fakeRefiner{}, FileConfig{Speakers: splitLabeler{}})
+	if err != nil || len(segs) != 2 || segs[0].SpeakerScore != 0.8 || segs[1].SpeakerScore != 0.7 {
+		t.Fatalf("segs %+v err %v", segs, err)
+	}
+}

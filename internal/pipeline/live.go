@@ -85,6 +85,8 @@ type LiveEvent struct {
 	// "" when the utterance was too short to tell). Score is the match cosine.
 	Speaker string
 	Score   float64
+	// Best is the closest enrolled name of an unmatched ("?") stretch.
+	Best string
 	// Start and End are positions on the session's audio clock. End is the
 	// audio consumed so far (the utterance end on Final events).
 	Start, End time.Duration
@@ -205,6 +207,7 @@ func RunLive(ctx context.Context, stream core.LiveStream, vad core.VADProvider,
 		start, end time.Duration
 		speaker    string
 		score      float64
+		best       string
 		text       string // the utterance's live transcript, the fallback
 		fb         LiveEvent
 	}
@@ -222,7 +225,7 @@ func RunLive(ctx context.Context, stream core.LiveStream, vad core.VADProvider,
 				// People answering each other without a pause end up in one
 				// utterance; split the audio at speaker changes so each
 				// speaker's words are refined (and labelled) separately.
-				turns := []core.SpeakerTurn{{End: dur(len(j.pcm)), Name: j.speaker, Score: j.score}}
+				turns := []core.SpeakerTurn{{End: dur(len(j.pcm)), Name: j.speaker, Score: j.score, Best: j.best}}
 				if ts, ok := cfg.Speakers.(core.TurnSplitter); ok {
 					if t := ts.Turns(j.pcm); len(t) > 1 {
 						turns = t
@@ -275,7 +278,7 @@ func RunLive(ctx context.Context, stream core.LiveStream, vad core.VADProvider,
 					}
 					parts = append(parts, LiveEvent{
 						Seq: j.seq, Text: text, Refined: true, Part: p, Parts: len(spans),
-						Start: j.start + sp.tn.Start, End: j.start + sp.tn.End, Speaker: sp.tn.Name, Score: sp.tn.Score,
+						Start: j.start + sp.tn.Start, End: j.start + sp.tn.End, Speaker: sp.tn.Name, Score: sp.tn.Score, Best: sp.tn.Best,
 					})
 				}
 				if !ok {
@@ -370,22 +373,24 @@ func RunLive(ctx context.Context, stream core.LiveStream, vad core.VADProvider,
 			text.WriteString(u.Delta)
 			var who string
 			var score float64
+			var best string
 			if cfg.Speakers != nil && len(uttPCM) > 0 {
-				who, score = cfg.Speakers.Label(uttPCM)
+				m := core.LabelPCM(cfg.Speakers, uttPCM)
+				who, score, best = m.Name, m.Score, m.Best
 			}
 			on(LiveEvent{
 				Seq: seq, Delta: u.Delta, Text: strings.TrimSpace(text.String()),
-				Final: true, Start: dur(uttStart), End: dur(clock), Speaker: who, Score: score,
+				Final: true, Start: dur(uttStart), End: dur(clock), Speaker: who, Score: score, Best: best,
 			})
 			if jobs != nil && len(uttPCM) > 0 {
 				live := strings.TrimSpace(text.String())
 				fb := LiveEvent{
 					Seq: seq, Text: live, Unrefined: true, Parts: 1,
-					Start: dur(uttStart), End: dur(clock), Speaker: who, Score: score,
+					Start: dur(uttStart), End: dur(clock), Speaker: who, Score: score, Best: best,
 				}
 				arm(seq, fb)
 				select {
-				case jobs <- refineJob{seq: seq, pcm: uttPCM, start: dur(uttStart), end: dur(clock), speaker: who, score: score, text: live, fb: fb}:
+				case jobs <- refineJob{seq: seq, pcm: uttPCM, start: dur(uttStart), end: dur(clock), speaker: who, score: score, best: best, text: live, fb: fb}:
 					uttPCM = nil
 				default:
 					log.Printf("[live] refinement queue full; utterance %d keeps its live transcript", seq)
