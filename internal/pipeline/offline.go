@@ -3,6 +3,7 @@ package pipeline
 import (
 	"context"
 	"fmt"
+	"log"
 	"math"
 	"strings"
 	"time"
@@ -24,6 +25,11 @@ type FileConfig struct {
 	// Speakers, if set, labels each stretch (and splits it at speaker changes
 	// when it implements core.TurnSplitter).
 	Speakers core.SpeakerLabeler
+	// SpeakerMethod is core.SpeakerMethodDiarize (the default, also ""): when
+	// Speakers implements core.FileDiarizer the whole file is diarized first
+	// and the stretches take their turns from it; core.SpeakerMethodPerStretch
+	// (or a labeler without it) labels every stretch on its own.
+	SpeakerMethod string
 	// Progress, if set, is told how much audio has been transcribed so far.
 	Progress func(done, total time.Duration)
 }
@@ -48,8 +54,9 @@ type LangFileTranscriber interface {
 type span struct{ start, end int }
 
 // TranscribeFile transcribes a whole recording offline: the VAD finds the
-// speech, each stretch is split at speaker changes, and the (accurate but slow)
-// refiner transcribes every piece. It does not need a streaming model, which
+// speech, the speakers are decided (over the whole file with a
+// core.FileDiarizer, else stretch by stretch, splitting each at speaker
+// changes), and the (accurate but slow) refiner transcribes every piece. It does not need a streaming model, which
 // makes it both faster and more accurate than replaying the file through the
 // live path.
 func TranscribeFile(ctx context.Context, pcm []int16, vad core.VADProvider, ref core.Refiner, cfg FileConfig) ([]core.Segment, error) {
@@ -70,14 +77,20 @@ func TranscribeFile(ctx context.Context, pcm []int16, vad core.VADProvider, ref 
 
 	spans := detectSpans(pcm, vad, samples(cfg.EndpointSilence), samples(cfg.Pad), samples(cfg.MaxSegment))
 	total := dur(len(pcm))
+	diar, err := diarizeSpans(ctx, pcm, spans, cfg)
+	if err != nil {
+		return nil, err
+	}
 	var out []core.Segment
-	for _, sp := range spans {
+	for si, sp := range spans {
 		if err := ctx.Err(); err != nil {
 			return out, err
 		}
 		piece := pcm[sp.start:sp.end]
 		turns := []core.SpeakerTurn{{End: dur(len(piece))}}
-		if cfg.Speakers != nil {
+		if t := diar[si]; len(t) > 0 {
+			turns = snapTurns(piece, t)
+		} else if cfg.Speakers != nil {
 			m := core.LabelPCM(cfg.Speakers, piece)
 			turns[0].Name, turns[0].Score, turns[0].Best = m.Name, m.Score, m.Best
 			if ts, ok := cfg.Speakers.(core.TurnSplitter); ok {
@@ -101,7 +114,7 @@ func TranscribeFile(ctx context.Context, pcm []int16, vad core.VADProvider, ref 
 			}
 			out = append(out, core.Segment{
 				Start: dur(sp.start + a), End: dur(sp.start + b), Text: text, Speaker: tn.Name,
-				SpeakerScore: core.ScorePtr(tn.Name, tn.Score), SpeakerBest: tn.Best,
+				SpeakerScore: core.ScorePtr(tn.Name, tn.Score), SpeakerBest: tn.Best, SpeakerFit: tn.Fit,
 			})
 		}
 		if cfg.Progress != nil {
@@ -109,6 +122,53 @@ func TranscribeFile(ctx context.Context, pcm []int16, vad core.VADProvider, ref 
 		}
 	}
 	return out, nil
+}
+
+// diarizeSpans decides the speakers of the whole file when the method and the
+// labeler allow it. The result has one entry per span (nil entries and a nil
+// slice's entries both mean: label that stretch on its own). A failed
+// diarization is logged and falls back; only a cancelled context is an error.
+func diarizeSpans(ctx context.Context, pcm []int16, spans []span, cfg FileConfig) ([][]core.SpeakerTurn, error) {
+	none := make([][]core.SpeakerTurn, len(spans))
+	method, err := core.ParseSpeakerMethod(cfg.SpeakerMethod)
+	if err != nil {
+		return nil, err
+	}
+	fd, ok := cfg.Speakers.(core.FileDiarizer)
+	if !ok || method != core.SpeakerMethodDiarize || len(spans) == 0 {
+		return none, nil
+	}
+	ranges := make([][2]int, len(spans))
+	for i, sp := range spans {
+		ranges[i] = [2]int{sp.start, sp.end}
+	}
+	turns, err := fd.DiarizeFile(ctx, pcm, ranges)
+	if cerr := ctx.Err(); cerr != nil {
+		return nil, cerr
+	}
+	if err != nil {
+		log.Printf("[speaker] diarization failed, labelling stretch by stretch: %v", err)
+		return none, nil
+	}
+	if len(turns) != len(spans) {
+		return none, nil
+	}
+	return turns, nil
+}
+
+// snapTurns moves the cuts between a stretch's diarized turns to the quietest
+// moment within 0.4 s so a word is not cut in two. Turns are at least 1 s long,
+// so the cuts keep their order.
+func snapTurns(piece []int16, turns []core.SpeakerTurn) []core.SpeakerTurn {
+	out := append([]core.SpeakerTurn(nil), turns...)
+	const radius = SampleRate * 4 / 10
+	for i := 1; i < len(out); i++ {
+		pos := int(out[i].Start * SampleRate / time.Second)
+		cut := quietest(piece, pos-radius, pos+radius)
+		out[i].Start = time.Duration(cut) * time.Second / SampleRate
+		out[i-1].End = out[i].Start
+	}
+	return out
 }
 
 // detectSpans finds stretches of speech: pauses shorter than gap are bridged,
