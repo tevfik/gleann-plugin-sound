@@ -217,7 +217,7 @@ func TestSpeakersTranscriptionThresholdRow(t *testing.T) {
 	if got := config.Load().SpeakerThreshold; got != 0.30 {
 		t.Errorf("after ← ←: %.2f, want 0.30", got)
 	}
-	if strings.Contains(m.View(), "(default)") {
+	if strings.Contains(rowLine(m.View(), "Transcription match threshold"), "(default)") {
 		t.Error("0.30 is not the default")
 	}
 	m = press(m, keyEnter) // reset: stored as unset
@@ -254,7 +254,7 @@ func TestSpeakersScoreRowsAreReachableAndOrdered(t *testing.T) {
 		kinds = append(kinds, r.kind)
 	}
 	n := len(kinds)
-	if kinds[n-3] != rowScore || kinds[n-2] != rowTranscribeTh || kinds[n-1] != rowBack {
+	if kinds[n-5] != rowScore || kinds[n-4] != rowTranscribeTh || kinds[n-3] != rowMethod || kinds[n-2] != rowMerge || kinds[n-1] != rowBack {
 		t.Errorf("row order %v", kinds)
 	}
 	// The dictate threshold row still appears under its toggle only.
@@ -269,4 +269,89 @@ func TestSpeakersScoreRowsAreReachableAndOrdered(t *testing.T) {
 	if !found {
 		t.Error("dictate threshold row missing with matching on")
 	}
+}
+
+func TestSpeakersMethodRowSwitchesAndHidesTheMergeRow(t *testing.T) {
+	restarts := scoreHome(t)
+	m := moveTo(t, NewSpeakersModel(seeded(t)), rowMethod)
+	if v := m.View(); !strings.Contains(v, "File labelling") || !strings.Contains(v, "Diarize the whole file") || !strings.Contains(v, "who spoke when") {
+		t.Fatalf("view:\n%s", v)
+	}
+	hasMerge := func(m SpeakersModel) bool {
+		for _, r := range m.rows() {
+			if r.kind == rowMerge {
+				return true
+			}
+		}
+		return false
+	}
+	if !hasMerge(m) {
+		t.Fatal("the merge row belongs to diarize")
+	}
+	m = press(m, keyEnter)
+	if got := config.Load().SpeakerMethod; got != "per-stretch" {
+		t.Errorf("enter stored %q, want per-stretch", got)
+	}
+	if hasMerge(m) || !strings.Contains(m.View(), "every stretch of speech on its own") {
+		t.Errorf("per-stretch: merge row still shown or description unchanged:\n%s", m.View())
+	}
+	m = press(m, keyRight) // two options: wraps back to the default
+	if got := config.Load().SpeakerMethod; got != "" {
+		t.Errorf("diarize is the default and is stored as unset, got %q", got)
+	}
+	m = press(m, keyLeft)
+	if got := config.Load().SpeakerMethod; got != "per-stretch" {
+		t.Errorf("← stored %q", got)
+	}
+	if !strings.Contains(m.View(), "switch method") {
+		t.Error("the method row has its own hint")
+	}
+	if *restarts != 0 {
+		t.Errorf("dictate daemon restarted %d times", *restarts)
+	}
+}
+
+func TestSpeakersMergeThresholdRow(t *testing.T) {
+	scoreHome(t)
+	m := moveTo(t, NewSpeakersModel(seeded(t)), rowMerge)
+	if v := m.View(); !strings.Contains(rowLine(v, "Diarization merge threshold"), "0.65 ▸  (default)") || !strings.Contains(v, "change threshold") {
+		t.Fatalf("view:\n%s", v)
+	}
+	m = press(m, keyRight)
+	if got := config.Load().SpeakerMergeThreshold; got != 0.70 {
+		t.Errorf("after →: %.2f, want 0.70", got)
+	}
+	m = press(m, keyLeft, keyLeft)
+	if got := config.Load().SpeakerMergeThreshold; got != 0.60 {
+		t.Errorf("after ← ←: %.2f, want 0.60", got)
+	}
+	if strings.Contains(rowLine(m.View(), "Diarization merge threshold"), "(default)") {
+		t.Error("0.60 is not the default")
+	}
+	m = press(m, keyEnter) // reset
+	if got := config.Load().SpeakerMergeThreshold; got != 0 {
+		t.Errorf("reset stored %.2f, want unset", got)
+	}
+	for i := 0; i < 20; i++ {
+		m = press(m, keyLeft)
+	}
+	if got := config.Load().SpeakerMergeThreshold; got != 0.50 {
+		t.Errorf("lower bound %.2f", got)
+	}
+	for i := 0; i < 20; i++ {
+		m = press(m, keyRight)
+	}
+	if got := config.Load().SpeakerMergeThreshold; got != 0.85 {
+		t.Errorf("upper bound %.2f", got)
+	}
+}
+
+// rowLine is the line of view that holds title ("" when there is none).
+func rowLine(view, title string) string {
+	for _, l := range strings.Split(view, "\n") {
+		if strings.Contains(l, title) {
+			return l
+		}
+	}
+	return ""
 }

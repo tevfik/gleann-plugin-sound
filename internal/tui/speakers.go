@@ -40,6 +40,8 @@ const (
 	rowThreshold
 	rowScore        // show the match score next to names (speaker_score)
 	rowTranscribeTh // transcription match threshold (speaker_threshold)
+	rowMethod       // how files are labelled (speaker_method)
+	rowMerge        // diarization merge threshold (speaker_merge_threshold)
 	rowBack
 )
 
@@ -78,6 +80,8 @@ const (
 	keyThreshold  = "dictate_speaker_threshold"
 	keyScore      = "speaker_score"
 	keyTranscribe = "speaker_threshold"
+	keyMethod     = "speaker_method"
+	keyMerge      = "speaker_merge_threshold"
 )
 
 // matchOn reports whether dictation types only enrolled voices.
@@ -135,6 +139,10 @@ func (m SpeakersModel) rows() []spRow {
 	}
 	if m.prefs.Visible(m.cfg, keyTranscribe) {
 		rows = append(rows, spRow{kind: rowTranscribeTh})
+	}
+	rows = append(rows, spRow{kind: rowMethod})
+	if m.prefs.Visible(m.cfg, keyMerge) {
+		rows = append(rows, spRow{kind: rowMerge})
 	}
 	return append(rows, spRow{kind: rowBack})
 }
@@ -197,6 +205,10 @@ func (m SpeakersModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.updateMatch(func(c *config.Config) error { return m.prefs.Step(c, keyThreshold, dir) })
 		case rowTranscribeTh:
 			m.updateTranscription(func(c *config.Config) error { return m.prefs.Step(c, keyTranscribe, dir) })
+		case rowMethod:
+			m.updateTranscription(func(c *config.Config) error { return m.prefs.Step(c, keyMethod, dir) })
+		case rowMerge:
+			m.updateTranscription(func(c *config.Config) error { return m.prefs.Step(c, keyMerge, dir) })
 		}
 	case "enter", " ":
 		switch r := rows[m.cursor]; r.kind {
@@ -212,6 +224,10 @@ func (m SpeakersModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.updateTranscription(func(c *config.Config) error { return m.prefs.Step(c, keyScore, 1) })
 		case rowTranscribeTh:
 			m.updateTranscription(func(c *config.Config) error { return m.prefs.Reset(c, keyTranscribe) })
+		case rowMethod:
+			m.updateTranscription(func(c *config.Config) error { return m.prefs.Step(c, keyMethod, 1) })
+		case rowMerge:
+			m.updateTranscription(func(c *config.Config) error { return m.prefs.Reset(c, keyMerge) })
 		case rowBack:
 			m.done = true
 			return m, tea.Quit
@@ -401,8 +417,10 @@ func (m SpeakersModel) View() string {
 	hint := "  ↑/↓ navigate • enter select • esc back"
 	if rows := m.rows(); m.cursor < len(rows) {
 		switch rows[m.cursor].kind {
-		case rowThreshold, rowTranscribeTh:
+		case rowThreshold, rowTranscribeTh, rowMerge:
 			hint = "  ←/→ change threshold • enter reset to default • ↑/↓ navigate • esc back"
+		case rowMethod:
+			hint = "  ←/→ or enter switch method • ↑/↓ navigate • esc back"
 		case rowScore:
 			hint = "  enter show/hide the score • ↑/↓ navigate • esc back"
 		}
@@ -453,6 +471,20 @@ func (m SpeakersModel) rowText(r spRow) (icon, title, desc string) {
 		}
 		return "🎚 ", "Transcription match threshold  " + val,
 			"Below this score a stretch is labelled “?” in transcripts. Raise it for fewer wrong names, lower it for fewer “?”."
+	case rowMethod:
+		val := "◂ " + m.prefs.Display(m.cfg, keyMethod) + " ▸"
+		desc := "Files: decide who spoke when over the whole recording, then name the voices (A, B, C when unknown). Best for meetings."
+		if m.prefs.Value(m.cfg, keyMethod) == core.SpeakerMethodPerStretch {
+			desc = "Files: match every stretch of speech on its own. Simple, but short replies are often “?”. Live use is always per utterance."
+		}
+		return "🧭", "File labelling  " + val, desc
+	case rowMerge:
+		val := fmt.Sprintf("◂ %s ▸", m.prefs.Display(m.cfg, keyMerge))
+		if m.prefs.IsDefault(m.cfg, keyMerge) {
+			val += "  (default)"
+		}
+		return "🎚 ", "Diarization merge threshold  " + val,
+			"Two voices merged into one speaker: raise it. One voice split into two: lower it."
 	default:
 		return "← ", "Back", "Return to the main menu"
 	}
