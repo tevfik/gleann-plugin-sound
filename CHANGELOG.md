@@ -2,8 +2,12 @@
 
 ## [Unreleased]
 
+## [1.4.0] — 2026-12-10
+
 ### Added
 
+- `plugin serve` flags `--piece-pause-ms` and `--piece-max-s` (and `Server.SetPieces`) to configure `/convert` speech-piece pause splitting and maximum piece length on the refiner and remote (`openai`) paths (0 keeps the pipeline defaults: 700 ms / 25 s).
+- Remote OpenAI-compatible ASR retry on busy responses (`GLEANN_SOUND_REMOTE_BUSY_WAIT`, e.g. `2m`): resends the same multipart body on HTTP `503` and `429` until the server answers or the budget expires, honouring `Retry-After` (capped at 10 s; 500 ms default). Unset or `0` keeps the existing no-retry behaviour.
 - File transcription now diarizes before it names: `transcribe`, `/convert` (local refine path and the `openai`
   backend) cluster the voices of the whole recording over sliding 1.5 s windows (centroid-linkage clustering, Viterbi
   smoothing), name the clusters one-to-one after the enrolled voices and call the rest `Speaker A`, `Speaker B`, ….
