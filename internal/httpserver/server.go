@@ -176,7 +176,8 @@ type Server struct {
 	port      int
 
 	corrector *core.Corrector
-	refiner   core.Refiner // optional second pass for /live utterances
+	refiner   core.Refiner        // optional second pass for /live utterances
+	pieces    pipeline.FileConfig // /convert's speech pieces (EndpointSilence, MaxSegment); zero: the pipeline's defaults
 	speakers  core.SpeakerLabeler
 	// speakerScore is the default for showing match scores in text output
 	// (a request's speaker_score overrides it).
@@ -278,6 +279,26 @@ func requestSpeakerScore(v string, def bool) (bool, error) {
 
 // SetRefiner enables background re-transcription of /live utterances.
 func (s *Server) SetRefiner(r core.Refiner) { s.refiner = r }
+
+// SetPieces sets how /convert cuts speech into pieces, on the refiner path and
+// for a remote (openai) engine: stretches separated by pauses shorter than pause
+// become one piece, pieces longer than maxLen are split. Zero keeps the
+// pipeline's defaults (0.7 s, 25 s). A recognizer service such as Qwen3-ASR is
+// more accurate on longer pieces than on 0.7 s cuts.
+func (s *Server) SetPieces(pause, maxLen time.Duration) {
+	s.pieces.EndpointSilence, s.pieces.MaxSegment = pause, maxLen
+}
+
+// fileConfig is the offline pipeline's configuration for one /convert.
+func (s *Server) fileConfig(method string) pipeline.FileConfig {
+	return pipeline.FileConfig{
+		Corrector:       s.corrector,
+		Speakers:        s.speakers,
+		SpeakerMethod:   method,
+		EndpointSilence: s.pieces.EndpointSilence,
+		MaxSegment:      s.pieces.MaxSegment,
+	}
+}
 
 // SetDecoder replaces how /convert decodes an upload to 16 kHz mono PCM
 // (default: ffmpeg), so tests need no ffmpeg. The container check that runs
@@ -761,7 +782,7 @@ func (s *Server) handleConvert(w http.ResponseWriter, r *http.Request) {
 		}
 		vad, closeVAD := audio.OpenVAD()
 		segments, err = pipeline.TranscribeFile(ctx, pcm, vad, s.refiner,
-			pipeline.FileConfig{Corrector: s.corrector, Speakers: s.speakers, SpeakerMethod: method})
+			s.fileConfig(method))
 		closeVAD()
 		if err != nil {
 			// The supervision refusing work is the plugin's state, not the
@@ -948,7 +969,8 @@ func (s *Server) transcribe(ctx context.Context, engine core.Transcriber, lt cor
 		if err != nil {
 			return nil, "", fmt.Errorf("decode: %w", err)
 		}
-		fc := pipeline.FileConfig{Corrector: s.corrector, Speakers: s.speakers, SpeakerMethod: method, Progress: convertProgress()}
+		fc := s.fileConfig(method)
+		fc.Progress = convertProgress()
 		if lt, ok := ft.(pipeline.LangFileTranscriber); ok {
 			// The request's language (or, without one, the server's) goes to
 			// the server per call; a list is decided once for the file.

@@ -86,6 +86,13 @@ Register this plugin with 'gleann-plugin-sound install' before use.`,
 				token = os.Getenv("GLEANN_SOUND_TOKEN")
 			}
 			maxLive, _ := cmd.Flags().GetInt("max-live")
+			piecePauseMs, _ := cmd.Flags().GetInt("piece-pause-ms")
+			pieceMaxS, _ := cmd.Flags().GetInt("piece-max-s")
+			if piecePauseMs < 0 || pieceMaxS < 0 {
+				return fmt.Errorf("--piece-pause-ms and --piece-max-s must not be negative")
+			}
+			piecePause := time.Duration(piecePauseMs) * time.Millisecond
+			pieceMax := time.Duration(pieceMaxS) * time.Second
 
 			// gleann passes a per-launch token in GLEANN_PLUGIN_TOKEN; it is
 			// accepted next to --token / GLEANN_SOUND_TOKEN.
@@ -137,6 +144,10 @@ Register this plugin with 'gleann-plugin-sound install' before use.`,
 					r.SetIdleExit(idleExit)
 					log.Printf("[plugin-serve] refiner helper stops after %s without a request and starts again on the next one", idleExit)
 				}
+			}
+			if piecePause > 0 || pieceMax > 0 {
+				srv.SetPieces(piecePause, pieceMax)
+				log.Printf("[plugin-serve] /convert pieces: pause %s, at most %s (0: default)", piecePause, pieceMax)
 			}
 			srv.SetPluginToken(pluginToken)
 			srv.SetMaxDuration(maxDuration)
@@ -245,6 +256,9 @@ Run it from the installed copy, not from a build directory.`,
 	cmd.Flags().String("max-duration", httpserver.DefaultMaxDuration.String(),
 		"Longest media /convert accepts (413 beyond it; 0 disables; env GLEANN_SOUND_MAX_DURATION)")
 	cmd.Flags().Int("max-live", httpserver.DefaultMaxLive, "Maximum concurrent /live sessions")
+	cmd.Flags().Int("piece-pause-ms", 0,
+		"/convert joins speech separated by pauses shorter than this many milliseconds into one piece (refiner and openai backend; 0: 700). A recognizer service such as Qwen3-ASR is more accurate on longer pieces, e.g. 2000")
+	cmd.Flags().Int("piece-max-s", 0, "/convert splits pieces longer than this many seconds (refiner and openai backend; 0: 25)")
 	cmd.Flags().String("language", "",
 		"Language code for transcription (e.g. tr, en). Empty = auto-detect")
 
