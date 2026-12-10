@@ -22,6 +22,7 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -41,11 +42,20 @@ const (
 	EnvURL    = "GLEANN_SOUND_REMOTE_URL"
 	EnvModel  = "GLEANN_SOUND_REMOTE_MODEL"
 	EnvAPIKey = "GLEANN_SOUND_REMOTE_API_KEY"
+	// EnvBusyWait is how long, in total, a piece is sent again to a busy server
+	// (503, 429), as a Go duration such as "2m"; unset or "0": no retry. A
+	// single-slot ASR server shared by several plugin instances, or a proxy
+	// while the model reloads, may answer 503 temporarily.
+	EnvBusyWait = "GLEANN_SOUND_REMOTE_BUSY_WAIT"
 )
 
 const (
 	// DefaultTimeout bounds one request (a piece is at most about 25 s of audio).
 	DefaultTimeout = 2 * time.Minute
+	// busyRetry is the pause between two attempts when the server sends no
+	// Retry-After; maxRetryAfter caps the pause a Retry-After asks for.
+	busyRetry     = 500 * time.Millisecond
+	maxRetryAfter = 10 * time.Second
 	// MaxResponseBytes bounds a successful answer; a transcript is far smaller.
 	MaxResponseBytes = 1 << 20
 	// errExcerptBytes bounds the part of an error body shown in an error.
@@ -67,6 +77,7 @@ type Options struct {
 	Language string // a code, a name or a candidate list "tr,en"; empty or "auto" omits the field
 
 	Timeout     time.Duration // per request; default DefaultTimeout
+	BusyWait    time.Duration // total wait for a busy server (503, 429); <= 0: no retry
 	MaxResponse int64         // default MaxResponseBytes
 	HTTPClient  *http.Client  // default: a private client with no overall timeout
 }
@@ -86,6 +97,13 @@ func Resolve(cfg *config.Config, flagURL, flagModel string) Options {
 	}
 	if v := os.Getenv(EnvAPIKey); v != "" {
 		o.APIKey = v
+	}
+	if v := strings.TrimSpace(os.Getenv(EnvBusyWait)); v != "" {
+		if d, err := time.ParseDuration(v); err == nil {
+			o.BusyWait = d
+		} else if v != "0" {
+			log.Printf("[remote] ignoring %s=%q: %v", EnvBusyWait, v, err)
+		}
 	}
 	if flagURL != "" {
 		o.URL = flagURL
@@ -142,6 +160,7 @@ type Engine struct {
 	model    string
 	apiKey   string
 	timeout  time.Duration
+	busyWait time.Duration // <= 0: no retry
 	maxResp  int64
 	client   *http.Client
 	lang     string
@@ -170,8 +189,9 @@ func NewContext(ctx context.Context, o Options) (*Engine, error) {
 	}
 	e := &Engine{
 		endpoint: ep, model: strings.TrimSpace(o.Model), apiKey: strings.TrimSpace(o.APIKey),
-		timeout: o.Timeout, maxResp: o.MaxResponse, client: o.HTTPClient,
+		timeout: o.Timeout, busyWait: o.BusyWait, maxResp: o.MaxResponse, client: o.HTTPClient,
 	}
+
 	e.SetLanguage(o.Language)
 	if e.timeout <= 0 {
 		e.timeout = DefaultTimeout
@@ -482,13 +502,54 @@ func (e *Engine) request(ctx context.Context, pcm []int16, lang string, verbose 
 		return reply{}, fmt.Errorf("openai backend: build request: %w", err)
 	}
 
+	// A busy server (503, 429) is asked again with the same body until it
+	// answers or busyWait has passed; every attempt has its own timeout.
+	var deadline time.Time
+	if e.busyWait > 0 {
+		deadline = time.Now().Add(e.busyWait)
+	}
+	for {
+		r, retryAfter, err := e.attempt(ctx, body.Bytes(), mw.FormDataContentType(), lang, verbose)
+		if retryAfter < 0 || deadline.IsZero() || time.Now().Add(retryAfter).After(deadline) {
+			return r, err
+		}
+		t := time.NewTimer(retryAfter)
+		select {
+		case <-ctx.Done():
+			t.Stop()
+			return reply{}, fmt.Errorf("openai backend: request aborted: %w", ctx.Err())
+		case <-t.C:
+		}
+	}
+}
+
+// busyDelay reports whether resp says the server is busy (503, 429) and how
+// long to wait before the next attempt (Retry-After in seconds, capped; else
+// busyRetry). It returns -1 for any other answer.
+func busyDelay(resp *http.Response) time.Duration {
+	if resp.StatusCode != http.StatusServiceUnavailable && resp.StatusCode != http.StatusTooManyRequests {
+		return -1
+	}
+	if v := strings.TrimSpace(resp.Header.Get("Retry-After")); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n >= 0 {
+			return min(time.Duration(n)*time.Second, maxRetryAfter)
+		}
+	}
+	return busyRetry
+}
+
+// attempt performs one round trip of request. retryAfter >= 0 means the server
+// was busy and the attempt may be repeated after that pause (the error then
+// describes the busy answer, for when no attempt is left).
+func (e *Engine) attempt(ctx context.Context, payload []byte, contentType, lang string, verbose bool) (_ reply, retryAfter time.Duration, _ error) {
+	retryAfter = -1
 	ctx, cancel := context.WithTimeout(ctx, e.timeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, e.endpoint, &body)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, e.endpoint, bytes.NewReader(payload))
 	if err != nil {
-		return reply{}, fmt.Errorf("openai backend: build request: %w", err)
+		return reply{}, retryAfter, fmt.Errorf("openai backend: build request: %w", err)
 	}
-	req.Header.Set("Content-Type", mw.FormDataContentType())
+	req.Header.Set("Content-Type", contentType)
 	req.Header.Set("Accept", "application/json")
 	if e.apiKey != "" {
 		req.Header.Set("Authorization", "Bearer "+e.apiKey)
@@ -496,10 +557,16 @@ func (e *Engine) request(ctx context.Context, pcm []int16, lang string, verbose 
 
 	resp, err := e.client.Do(req)
 	if err != nil {
-		return reply{}, e.requestError(ctx, err)
+		return reply{}, retryAfter, e.requestError(ctx, err)
 	}
 	defer resp.Body.Close()
+	retryAfter = busyDelay(resp)
+	r, err := e.answer(ctx, resp, lang, verbose)
+	return r, retryAfter, err
+}
 
+// answer reads the server's response to one attempt.
+func (e *Engine) answer(ctx context.Context, resp *http.Response, lang string, verbose bool) (reply, error) {
 	if resp.StatusCode >= 300 && resp.StatusCode <= 399 {
 		to := resp.Header.Get("Location")
 		if to == "" {
