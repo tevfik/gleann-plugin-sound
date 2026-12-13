@@ -97,6 +97,7 @@ type MalgoCapturer struct {
 	mu      sync.Mutex
 	source  AudioSource
 	devices []*malgoDevice // one or two active devices
+	mixer   *DualMixer     // synchronised mixer used for SourceBoth
 	running bool
 }
 
@@ -362,18 +363,21 @@ func (c *MalgoCapturer) Start(ctx context.Context, onData func(pcmData []int16))
 		c.devices = []*malgoDevice{dev}
 
 	case SourceBoth:
-		// Start both mic and loopback; both feed into the same onData callback.
-		// Thread-safety: onData is already expected to handle concurrent calls.
-		micDev, err := startCaptureDevice(malgo.Capture, nil, onData, "mic")
+		// Mix mic and speaker into one synchronized 16 kHz stream via DualMixer
+		// so 1 s of real time always yields 1 s of PCM (no 2x interleaving).
+		mixer := NewDualMixer(onData)
+		micDev, err := startCaptureDevice(malgo.Capture, nil, mixer.PushMic, "mic")
 		if err != nil {
 			return err
 		}
-		speakerDev, err := startSpeakerCapture(onData)
+		speakerDev, err := startSpeakerCapture(mixer.PushSpeaker)
 		if err != nil {
 			// Clean up mic if speaker fails.
 			micDev.stop()
 			return fmt.Errorf("audio: speaker capture failed: %w", err)
 		}
+		mixer.StartTicker(ctx)
+		c.mixer = mixer
 		c.devices = []*malgoDevice{micDev, speakerDev}
 	}
 
@@ -399,6 +403,10 @@ func (c *MalgoCapturer) Stop() error {
 
 	for _, d := range c.devices {
 		d.stop()
+	}
+	if c.mixer != nil {
+		c.mixer.StopAndWait()
+		c.mixer = nil
 	}
 	c.devices = nil
 	c.running = false

@@ -23,6 +23,7 @@ import (
 // newListenCmd creates the "listen" subcommand (Live CLI Stream).
 func newListenCmd() *cobra.Command {
 	var outputFile string
+	var saveAudioPath string
 	var sourceFlag string
 	var partials bool
 	var refineModel string
@@ -175,6 +176,33 @@ Press Ctrl+C to stop.`,
 				}
 			}
 
+			// ── Optional crash-safe incremental WAV recording ──────
+			var wavCh chan []int16
+			var wavDone chan struct{}
+			if saveAudioPath != "" {
+				wavPath := expandOutputPath(saveAudioPath)
+				if err := os.MkdirAll(filepath.Dir(wavPath), 0o755); err != nil {
+					return fmt.Errorf("failed to create audio output directory: %w", err)
+				}
+				wavWriter, err := audio.NewIncrementalWAVWriter(wavPath, audio.WhisperSampleRate, audio.WhisperChannels)
+				if err != nil {
+					return fmt.Errorf("failed to open audio recording file: %w", err)
+				}
+				wavCh = make(chan []int16, 1024)
+				wavDone = make(chan struct{})
+				go func() {
+					defer close(wavDone)
+					defer func() { _ = wavWriter.Close() }()
+					for chunk := range wavCh {
+						if werr := wavWriter.WritePCM(chunk); werr != nil {
+							log.Printf("[listen] WARNING: audio save failed: %v", werr)
+							return
+						}
+					}
+				}()
+				log.Printf("[listen] saving crash-safe WAV audio to: %s", wavPath)
+			}
+
 			// ── Start audio capture into channel ───────────────────
 			// Buffer ~30 seconds of audio (30s × 16kHz / 480 frames ≈ 1000).
 			// This gives the pipeline headroom when inference is slow.
@@ -185,6 +213,12 @@ Press Ctrl+C to stop.`,
 				// Copy data to avoid malgo buffer reuse issues.
 				chunk := make([]int16, len(pcmData))
 				copy(chunk, pcmData)
+				if wavCh != nil {
+					select {
+					case wavCh <- chunk:
+					default:
+					}
+				}
 				select {
 				case audioCh <- chunk:
 				default:
@@ -198,9 +232,19 @@ Press Ctrl+C to stop.`,
 				}
 			})
 			if err != nil {
+				if wavCh != nil {
+					close(wavCh)
+					<-wavDone
+				}
 				return fmt.Errorf("failed to start audio capture: %w", err)
 			}
-			defer func() { _ = capturer.Stop() }()
+			defer func() {
+				_ = capturer.Stop()
+				if wavCh != nil {
+					close(wavCh)
+					<-wavDone
+				}
+			}()
 
 			log.Println("[listen] streaming pipeline active — listening… (Ctrl+C to stop)")
 
@@ -294,6 +338,8 @@ Press Ctrl+C to stop.`,
 
 	cmd.Flags().StringVarP(&outputFile, "output", "o", "",
 		"Write transcription output to this file (in addition to stdout)")
+	cmd.Flags().StringVar(&saveAudioPath, "save-audio", "",
+		"Save captured 16 kHz PCM audio incrementally to a crash-safe WAV file")
 	cmd.Flags().StringVarP(&sourceFlag, "source", "s", "",
 		"Audio source: mic (default), speaker (loopback/desktop audio), both")
 	cmd.Flags().String("language", "",

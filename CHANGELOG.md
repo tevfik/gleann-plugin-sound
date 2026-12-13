@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Added
+
+- `listen --save-audio <path.wav>`: crash-safe incremental 16 kHz PCM WAV recording (`audio.IncrementalWAVWriter`) that periodically patches RIFF/data header sizes and syncs to disk without blocking the audio callback.
+
+### Fixed
+
+- `listen --source both`: replaced direct shared-callback capture with a synchronized 16 kHz dual-channel PCM mixer (`audio.DualMixer`) with per-channel RMS normalization and a soft-knee limiter, fixing 2× time-warped interleaved audio and preventing `int16` hard clipping on overlapping peaks.
+
 ## [1.4.0] — 2026-12-10
 
 ### Added
