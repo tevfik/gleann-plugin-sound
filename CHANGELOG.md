@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [1.4.2] — 2026-12-13
+
 ### Added
 - **`/convert` timing breakdown (`elapsed_ms`):** `/convert` JSON responses now include `elapsed_ms` (`total`, `decode`, `transcribe`) to make latency diagnosis straightforward.
 - **Optional `mlockall` for `gleann-asr-helper` (`GLEANN_SOUND_MLOCK=1`):** Locks mmapped GGUF weights in RAM on Linux/macOS to prevent page-cache eviction and major page faults under memory pressure (documented alongside expected CPU RTF in `README.md`).
