@@ -756,6 +756,8 @@ func (s *Server) handleConvert(w http.ResponseWriter, r *http.Request) {
 	}
 	usedLang := s.language
 
+	convertStart := time.Now()
+	var decodeMs, transcribeMs int64
 	var segments []core.Segment
 	// pipelined: the offline pipeline already applied the corrections (once only).
 	pipelined := s.refiner != nil
@@ -767,7 +769,9 @@ func (s *Server) handleConvert(w http.ResponseWriter, r *http.Request) {
 		}
 		// Offline path: Silero finds the speech, speaker turns are split and
 		// the accurate model transcribes each piece (no streaming model needed).
+		tDec := time.Now()
 		pcm, err := s.decodeUpload(ctx, tmpPath)
+		decodeMs = time.Since(tDec).Milliseconds()
 		if err != nil {
 			if errors.Is(err, core.ErrTooLong) {
 				s.writeTooLong(w)
@@ -781,8 +785,10 @@ func (s *Server) handleConvert(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		vad, closeVAD := audio.OpenVAD()
+		tTr := time.Now()
 		segments, err = pipeline.TranscribeFile(ctx, pcm, vad, s.refiner,
 			s.fileConfig(method))
+		transcribeMs = time.Since(tTr).Milliseconds()
 		closeVAD()
 		if err != nil {
 			// The supervision refusing work is the plugin's state, not the
@@ -812,7 +818,9 @@ func (s *Server) handleConvert(w http.ResponseWriter, r *http.Request) {
 		// (whisper engine is NOT thread-safe).
 		s.mu.Lock()
 		_, pipelined = engine.(pipeline.PCMFileTranscriber)
+		tTr := time.Now()
 		segments, usedLang, err = s.transcribe(ctx, engine, lt, perRequest, tmpPath, reqLang, method)
+		transcribeMs = time.Since(tTr).Milliseconds()
 		s.mu.Unlock()
 		if err != nil {
 			if errors.Is(err, core.ErrTooLong) {
@@ -900,6 +908,11 @@ func (s *Server) handleConvert(w http.ResponseWriter, r *http.Request) {
 		"text":           strings.Join(texts, " "),
 		"language":       usedLang,
 		"segments":       segs,
+		"elapsed_ms": map[string]int64{
+			"total":      time.Since(convertStart).Milliseconds(),
+			"decode":     decodeMs,
+			"transcribe": transcribeMs,
+		},
 	})
 }
 

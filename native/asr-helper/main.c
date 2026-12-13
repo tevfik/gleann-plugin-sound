@@ -24,6 +24,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#if defined(__linux__) || defined(__APPLE__)
+#include <sys/mman.h>
+#endif
 
 static void json_str(const char * s) {
     putchar('"');
@@ -99,6 +102,14 @@ int main(int argc, char ** argv) {
     if (stream_mode && (st = begin_stream(s, lang, att_right)) != TRANSCRIBE_OK) {
         fprintf(stderr, "stream_begin: %s\n", transcribe_status_string(st)); return 1;
     }
+#if defined(__linux__) || defined(__APPLE__)
+    const char * mlock_env = getenv("GLEANN_SOUND_MLOCK");
+    if (mlock_env && (strcmp(mlock_env, "1") == 0 || strcmp(mlock_env, "true") == 0)) {
+        if (mlockall(MCL_CURRENT | MCL_FUTURE) != 0) {
+            perror("gleann-asr-helper: mlockall (check RLIMIT_MEMLOCK)");
+        }
+    }
+#endif
     printf("{\"ready\":true,\"mode\":\"%s\"}\n", stream_mode ? "stream" : "offline");
     fflush(stdout);
 

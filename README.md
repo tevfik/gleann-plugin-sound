@@ -77,6 +77,8 @@ brew install cmake git curl
 
 Requires **Go 1.27+** and **ffmpeg** (for file transcription mode).
 
+> **CPU Real-Time Factor (RTF) & Memory Pressure:** On CPU-only hosts, offline GGUF refiner models (`Qwen3-ASR-0.6B-Q8_0`) typically run around **0.4–1.0× RTF** on desktop x86_64 CPUs and **2.0–4.0× RTF** on low-power ARM64 cores when model weights stay resident in RAM. Under tight memory pressure alongside a large resident LLM, mmapped GGUF weights may be evicted from the page cache and trigger major page faults; set `GLEANN_SOUND_MLOCK=1` (with sufficient `RLIMIT_MEMLOCK`) to lock `gleann-asr-helper` weights in memory, and inspect `elapsed_ms` (`total`, `decode`, `transcribe`) in `/convert` responses to diagnose latency.
+
 ### 2. Clone & Build
 
 ```bash

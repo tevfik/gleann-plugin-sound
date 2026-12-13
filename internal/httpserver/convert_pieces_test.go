@@ -65,6 +65,14 @@ func TestConvertPiecesWithTheRemoteEngine(t *testing.T) {
 			if resp.StatusCode != http.StatusOK {
 				t.Fatalf("status %d", resp.StatusCode)
 			}
+			var body map[string]any
+			if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+				t.Fatalf("decode /convert response: %v", err)
+			}
+			em, ok := body["elapsed_ms"].(map[string]any)
+			if !ok || em["total"] == nil || em["decode"] == nil || em["transcribe"] == nil {
+				t.Fatalf("missing elapsed_ms breakdown in /convert response: %v", body)
+			}
 			mu.Lock()
 			defer mu.Unlock()
 			if requests != tc.pieces {
