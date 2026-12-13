@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [1.4.1] — 2026-12-13
+
 ### Added
 
 - `listen --save-audio <path.wav>`: crash-safe incremental 16 kHz PCM WAV recording (`audio.IncrementalWAVWriter`) that periodically patches RIFF/data header sizes and syncs to disk without blocking the audio callback.
