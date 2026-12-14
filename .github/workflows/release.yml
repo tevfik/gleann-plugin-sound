@@ -539,18 +539,23 @@ jobs:
           files: dist/*
           generate_release_notes: false
 
-  # ── checksums.txt: lets `update` verify what it downloads ──
+  # ── checksums.txt & CHANGELOG.md release notes ──
   checksums:
-    name: Publish checksums.txt
+    name: Publish checksums.txt & Release Notes
     needs: [release-stub, release-whisper, release-onnx, release-whisper-onnx, release-asr-helper]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
-      - name: Checksum every published archive
+      - uses: actions/checkout@v4
+
+      - name: Checksum every published archive and update release notes
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           TAG="${GITHUB_REF#refs/tags/}"
+          if python3 scripts/extract_changelog.py CHANGELOG.md "$TAG" --repo "$GITHUB_REPOSITORY" --out "$RUNNER_TEMP/release_notes.md"; then
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file "$RUNNER_TEMP/release_notes.md"
+          fi
           mkdir assets && cd assets
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern '*.tar.gz' --pattern '*.zip'
           sha256sum * > checksums.txt

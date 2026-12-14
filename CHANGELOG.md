@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+### Changed
+- `.github/workflows/release.yml`: automatically populates GitHub Release notes from the matching `CHANGELOG.md` section via `scripts/extract_changelog.py` in the final `checksums` job.
+
 ## [1.4.2] — 2026-12-13
 
 ### Added
