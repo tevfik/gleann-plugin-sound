@@ -814,7 +814,7 @@ func (s *supervisor) run(ctx context.Context, policy int, op byte, pcm []int16) 
 	if err != nil {
 		return reply{}, err
 	}
-	rep, err := hp.call(op, pcm)
+	rep, err := hp.call(ctx, op, pcm)
 	if err == nil {
 		s.endCall(hp, false)
 		s.markProven(hp)
@@ -854,7 +854,7 @@ func (s *supervisor) run(ctx context.Context, policy int, op byte, pcm []int16) 
 		s.endCall(hp2, false)
 		return rep, err // no replacement: report the original failure
 	}
-	rep2, err2 := hp2.call(op, pcm)
+	rep2, err2 := hp2.call(ctx, op, pcm)
 	s.endCall(hp2, err2 != nil && hp2.deadErr() != nil)
 	if err2 == nil {
 		s.markProven(hp2)

@@ -129,7 +129,9 @@ func (s *liveStream) Accept(ctx context.Context, pcm []int16) (core.LiveUpdate, 
 	if len(pcm) == 0 {
 		return core.LiveUpdate{Audio: s.audio}, nil
 	}
-	r, err := s.h.call('A', pcm)
+	// Not cancelled halfway: a session that is ending still flushes the words
+	// it has heard. A helper that hangs is bounded by the call limit.
+	r, err := s.h.call(context.WithoutCancel(ctx), 'A', pcm)
 	if err != nil {
 		return core.LiveUpdate{}, err
 	}
@@ -142,7 +144,7 @@ func (s *liveStream) Accept(ctx context.Context, pcm []int16) (core.LiveUpdate, 
 }
 
 func (s *liveStream) Flush(ctx context.Context) (core.LiveUpdate, error) {
-	r, err := s.h.call('F', nil)
+	r, err := s.h.call(context.WithoutCancel(ctx), 'F', nil)
 	if err != nil {
 		return core.LiveUpdate{}, err
 	}
@@ -153,7 +155,7 @@ func (s *liveStream) Flush(ctx context.Context) (core.LiveUpdate, error) {
 }
 
 func (s *liveStream) Reset() {
-	_, _ = s.h.call('R', nil)
+	_, _ = s.h.call(context.Background(), 'R', nil)
 	s.gate.Reset()
 }
 

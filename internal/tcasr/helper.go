@@ -24,6 +24,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/tevfik/gleann-plugin-sound/internal/core"
 )
 
 // HelperEnv overrides the helper location.
@@ -69,16 +71,20 @@ type reply struct {
 	Error     string `json:"error"`
 }
 
-// helper is one running sidecar. Calls are serialised.
+// helper is one running sidecar.
 type helper struct {
-	cmd   *exec.Cmd
-	in    io.WriteCloser
-	out   *bufio.Reader
+	cmd *exec.Cmd
+	in  io.WriteCloser
+	out *bufio.Reader
+	// slot is held by the operation that is talking to the process (in, out):
+	// one at a time. It is never needed to stop the process.
+	slot chan struct{}
+	// mu guards the fields below and is only ever held for a moment, never
+	// while waiting for the process.
 	mu    sync.Mutex
 	dead  error
 	label string
-	// alive mirrors dead for lock-free readers (/health): a Refine call can
-	// hold mu for a long time, and a health check must never wait on it.
+	// alive mirrors dead for lock-free readers (/health).
 	alive  atomic.Bool
 	stdout io.Closer
 
@@ -218,7 +224,7 @@ func startHelperCtx(ctx context.Context, mode, model, lang string, attRight int)
 	if err := cmd.Start(); err != nil {
 		return nil, fmt.Errorf("start %s: %w", bin, err)
 	}
-	h := &helper{cmd: cmd, in: in, out: bufio.NewReaderSize(stdout, 1<<16), done: make(chan struct{}), label: filepath.Base(model), stdout: stdout}
+	h := &helper{cmd: cmd, in: in, out: bufio.NewReaderSize(stdout, 1<<16), slot: make(chan struct{}, 1), done: make(chan struct{}), label: filepath.Base(model), stdout: stdout}
 	h.alive.Store(true)
 	go h.reap()
 
@@ -259,11 +265,34 @@ func startHelperCtx(ctx context.Context, mode, model, lang string, attRight int)
 	return h, nil
 }
 
-func (h *helper) call(op byte, pcm []int16) (reply, error) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if h.dead != nil {
-		return reply{}, h.dead
+// How long a helper may take to answer one operation before it counts as hung
+// and is killed: helperCallBase plus helperCallPerAudio times the length of the
+// audio sent. That is far beyond the slowest useful machine, so only a helper
+// that will never answer is hit. A variable so tests can shorten it.
+var helperCallBase = 2 * time.Minute
+
+const helperCallPerAudio = 10
+
+func helperCallLimit(samples int) time.Duration {
+	return helperCallBase + helperCallPerAudio*time.Duration(samples)*time.Second/core.SampleRate
+}
+
+// call sends one operation and waits for its reply. Calls take turns.
+//
+// When ctx ends first the caller is released at once, but the helper goes on
+// (loading its model again would cost far more than one utterance): its late
+// reply is read and dropped before the next call starts. A helper that does not
+// answer within helperCallLimit is killed, whatever the callers' contexts say,
+// so a hung one is replaced instead of blocking everybody for good.
+func (h *helper) call(ctx context.Context, op byte, pcm []int16) (reply, error) {
+	select {
+	case h.slot <- struct{}{}:
+	case <-ctx.Done():
+		return reply{}, ctx.Err()
+	}
+	if err := h.deadErr(); err != nil {
+		<-h.slot
+		return reply{}, err
 	}
 	var buf bytes.Buffer
 	buf.WriteByte(op)
@@ -271,11 +300,46 @@ func (h *helper) call(op byte, pcm []int16) (reply, error) {
 		_ = binary.Write(&buf, binary.LittleEndian, uint32(len(pcm)))
 		_ = binary.Write(&buf, binary.LittleEndian, pcm)
 	}
-	if _, err := h.in.Write(buf.Bytes()); err != nil {
-		return reply{}, h.markDead(fmt.Errorf("asr helper died: %w", err))
+	limit := helperCallLimit(len(pcm))
+	type result struct {
+		rep reply
+		err error
 	}
-	line, err := h.out.ReadBytes('\n')
+	ch := make(chan result, 1)
+	go func() {
+		rep, err := h.exchange(buf.Bytes(), limit)
+		<-h.slot
+		ch <- result{rep, err}
+	}()
+	select {
+	case r := <-ch:
+		return r.rep, r.err
+	case <-ctx.Done():
+		return reply{}, ctx.Err()
+	}
+}
+
+// exchange writes one request and reads its reply line. The caller holds the
+// slot.
+func (h *helper) exchange(req []byte, limit time.Duration) (reply, error) {
+	var hung atomic.Bool
+	watchdog := time.AfterFunc(limit, func() {
+		hung.Store(true)
+		log.Printf("[tc] helper %s did not answer within %s, killing it", h.label, limit)
+		_ = h.cmd.Process.Kill() // ends the pipes, and with them the wait below
+	})
+	defer watchdog.Stop()
+	_, err := h.in.Write(req)
+	var line []byte
+	if err == nil {
+		line, err = h.out.ReadBytes('\n')
+	}
 	if err != nil {
+		if hung.Load() {
+			err = fmt.Errorf("no answer within %s", limit)
+		}
+		h.mu.Lock()
+		defer h.mu.Unlock()
 		return reply{}, h.markDead(fmt.Errorf("asr helper died: %w", err))
 	}
 	var r reply
@@ -288,18 +352,30 @@ func (h *helper) call(op byte, pcm []int16) (reply, error) {
 	return r, nil
 }
 
-// close asks the sidecar to quit and waits for the reaper to collect it. The
-// helper lock is released before waiting, because a supervisor's exit hook
-// (run by the reaper) takes that same lock.
+// close asks the sidecar to quit and waits for the reaper to collect it; one
+// that is busy (or hung) and does not go within the grace is killed. It never
+// waits for a call in progress, which fails when the process goes. The helper
+// lock is released before waiting, because a supervisor's exit hook (run by the
+// reaper) takes that same lock.
 func (h *helper) close() error {
 	h.mu.Lock()
 	h.alive.Store(false)
-	if h.dead == nil {
-		_, _ = h.in.Write([]byte{'Q'})
+	wasDead := h.dead != nil
+	if !wasDead {
 		h.dead = errors.New("closed")
 	}
-	_ = h.in.Close()
 	h.mu.Unlock()
+	select {
+	case h.slot <- struct{}{}:
+		// Nobody is talking to it: say goodbye. The pipe is empty, so this
+		// cannot block.
+		if !wasDead {
+			_, _ = h.in.Write([]byte{'Q'})
+		}
+		<-h.slot
+	default:
+	}
+	_ = h.in.Close()
 	select {
 	case <-h.done:
 	case <-time.After(500 * time.Millisecond): // main's S3 bound, inside the host grace

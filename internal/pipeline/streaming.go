@@ -340,8 +340,10 @@ func (p *StreamingPipeline) Run(ctx context.Context, audioCh <-chan []int16, onR
 	}
 }
 
-// Flush processes any remaining audio in the buffer as a final window.
+// Flush processes any remaining audio in the buffer as a final window. It runs
+// when ctx is already cancelled (Ctrl+C), which must not cost the last words.
 func (p *StreamingPipeline) flush(ctx context.Context, onResult OnResult) {
+	ctx = context.WithoutCancel(ctx)
 	p.mu.Lock()
 	remaining := p.buf
 	p.buf = nil

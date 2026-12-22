@@ -553,7 +553,8 @@ func dictateLoopBatch(
 			log.Printf("[dictate] transcribing %.2fs chunk #%d …", dur, j.seq)
 
 			start := time.Now()
-			text, err := engine.TranscribeStream(ctx, j.pcm)
+			// Ctrl+C still lets what was already dictated be typed.
+			text, err := engine.TranscribeStream(context.WithoutCancel(ctx), j.pcm)
 			j.pcm = nil
 			elapsed := time.Since(start)
 			if err != nil {

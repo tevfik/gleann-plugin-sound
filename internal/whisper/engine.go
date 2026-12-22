@@ -20,11 +20,25 @@ package whisper
 #include "whisper.h"
 #include "ggml.h"
 #include <stdlib.h>
+
+// gleann_abort is whisper's abort callback: data points to an int that is set
+// when the Go context ends.
+static bool gleann_abort(void * data) {
+    return __atomic_load_n((int *) data, __ATOMIC_RELAXED) != 0;
+}
+
+static void gleann_set_abort(struct whisper_full_params * params, int * flag) {
+    params->abort_callback = gleann_abort;
+    params->abort_callback_user_data = flag;
+}
+
+static void gleann_raise(int * flag) { __atomic_store_n(flag, 1, __ATOMIC_RELAXED); }
 */
 import "C"
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"runtime"
@@ -90,6 +104,49 @@ func NewEngine(model string) (*Engine, error) {
 	return &Engine{ctx: wctx, model: model}, nil
 }
 
+// errClosed is returned by calls that arrive after Close, such as a request
+// that was queued behind another one while the server shut down.
+var errClosed = errors.New("whisper: engine is closed")
+
+// usable reports why the engine cannot run: the caller is gone, or the model
+// has been freed. The caller holds e.mu.
+func (e *Engine) usable(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if e.ctx == nil {
+		return errClosed
+	}
+	return nil
+}
+
+// infer runs whisper_full on samples and stops soon after ctx ends (whisper
+// asks the abort callback between compute steps); the error is then ctx's. The
+// caller holds e.mu.
+func (e *Engine) infer(ctx context.Context, params C.struct_whisper_full_params, samples []float32) error {
+	flag := (*C.int)(C.calloc(1, C.sizeof_int))
+	raised := make(chan struct{})
+	stop := context.AfterFunc(ctx, func() {
+		C.gleann_raise(flag)
+		close(raised)
+	})
+	defer func() {
+		if !stop() {
+			<-raised // the callback still uses the flag
+		}
+		C.free(unsafe.Pointer(flag))
+	}()
+	C.gleann_set_abort(&params, flag)
+	ret := C.whisper_full(e.ctx, params, (*C.float)(unsafe.Pointer(&samples[0])), C.int(len(samples)))
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("whisper: inference stopped: %w", err)
+	}
+	if ret != 0 {
+		return fmt.Errorf("whisper: inference failed (code %d)", int(ret))
+	}
+	return nil
+}
+
 // SetLanguage sets the language for transcription.
 // Use ISO 639-1 codes (e.g. "tr", "en", "de", "fr").
 // Empty string means auto-detect (default for multilingual models).
@@ -110,7 +167,7 @@ func (e *Engine) DetectLanguage(ctx context.Context, pcmData []int16, candidates
 	if len(pcmData) == 0 {
 		return "", nil
 	}
-	if err := ctx.Err(); err != nil {
+	if err := e.usable(ctx); err != nil {
 		return "", err
 	}
 	n := len(pcmData)
@@ -250,6 +307,9 @@ func (e *Engine) transcribeSegments(ctx context.Context, pcmData []int16, langOv
 	if len(pcmData) == 0 {
 		return nil, nil
 	}
+	if err := e.usable(ctx); err != nil {
+		return nil, err
+	}
 
 	// Convert int16 → float32 in [-1, 1] for the whisper C API.
 	// Reuse the float buffer to avoid repeated allocations (memory leak fix).
@@ -322,9 +382,8 @@ func (e *Engine) transcribeSegments(ctx context.Context, pcmData []int16, langOv
 		n, float64(n)/float64(audio.WhisperSampleRate))
 
 	// Run inference.
-	ret := C.whisper_full(e.ctx, params, (*C.float)(unsafe.Pointer(&e.floatBuf[0])), C.int(n))
-	if ret != 0 {
-		return nil, fmt.Errorf("whisper: inference failed (code %d)", int(ret))
+	if err := e.infer(ctx, params, e.floatBuf); err != nil {
+		return nil, err
 	}
 
 	// Collect segments, filtering out likely hallucinations.
@@ -382,6 +441,9 @@ func (e *Engine) TranscribeWindow(ctx context.Context, pcmData []int16, promptTe
 
 	if len(pcmData) == 0 {
 		return core.StreamResult{}, promptText, nil
+	}
+	if err := e.usable(ctx); err != nil {
+		return core.StreamResult{}, promptText, err
 	}
 
 	// Convert int16 → float32 in [-1, 1].
@@ -442,9 +504,8 @@ func (e *Engine) TranscribeWindow(ctx context.Context, pcmData []int16, promptTe
 	log.Printf("[whisper] streaming window: %d samples (%.2fs)",
 		n, float64(n)/float64(audio.WhisperSampleRate))
 
-	ret := C.whisper_full(e.ctx, params, (*C.float)(unsafe.Pointer(&e.floatBuf[0])), C.int(n))
-	if ret != 0 {
-		return core.StreamResult{}, promptText, fmt.Errorf("whisper: inference failed (code %d)", int(ret))
+	if err := e.infer(ctx, params, e.floatBuf); err != nil {
+		return core.StreamResult{}, promptText, err
 	}
 
 	// Collect segments with per-segment timestamps for deduplication.

@@ -4,6 +4,11 @@
 
 ### Fixed
 
+- A `gleann-asr-helper` that hangs no longer blocks refinement and shutdown for good: callers are released when their
+  request ends, and a helper that does not answer within 2 minutes plus ten times the audio's length is killed and
+  replaced. A caller that gives up does not cost the others the loaded model.
+- whisper.cpp inference stops when the request is cancelled or times out, and a request queued across a shutdown gets
+  an error instead of a freed model.
 - `sound.json` with a syntax error is no longer replaced by an almost empty file when a model is registered or a
   setting is saved: the save is refused with an error that names the problem (`/settings` answers 500 until the file is
   corrected).
