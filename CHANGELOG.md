@@ -49,6 +49,10 @@
 - `install` refuses to replace a `plugins.json` that exists but cannot be read.
 
 ### Changed
+
+- The default speech model is the multilingual `base` instead of the English-only `base.en` (same size). With `base.en`,
+  Turkish and other languages came out as invented English sentences. Installations that only have `base.en` keep using
+  it until `gleann-plugin-sound models download --default` fetches `base`; a model you chose is not changed.
 - Releases are published by one final job, with all archives, `checksums.txt` and the notes of the matching
   `CHANGELOG.md` section, and only when every build succeeded. The names of the archives are unchanged.
 - whisper.cpp is pinned to v1.9.6 (tag and commit, in `native/whisper.cpp.version`) for `make whisper-setup`, CI and

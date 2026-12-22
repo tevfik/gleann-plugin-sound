@@ -489,6 +489,22 @@ func ModelPath(filename string) string {
 	return filepath.Join(ModelsDir(), filename)
 }
 
+// DefaultModelName is the speech model a new installation downloads. It is
+// multilingual: an English-only model turns other languages into invented
+// English text instead of failing.
+const DefaultModelName = "base"
+
+// FallbackModelPath is the model used when nothing names one: the default
+// model or, in installations made before it was the default, base.en while that
+// is the only one of the two.
+func FallbackModelPath() string {
+	const file, old = "ggml-base.bin", "ggml-base.en.bin"
+	if !IsModelDownloaded(file) && IsModelDownloaded(old) {
+		return ModelPath(old)
+	}
+	return ModelPath(file)
+}
+
 // IsModelDownloaded checks if a model file (or bundle directory) exists in the models directory.
 func IsModelDownloaded(filename string) bool {
 	info, err := os.Stat(ModelPath(filename))

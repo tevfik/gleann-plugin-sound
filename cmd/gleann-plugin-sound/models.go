@@ -70,8 +70,8 @@ func newModelsDownloadCmd() *cobra.Command {
 		Long: `Download speech recognition or VAD models into ~/.gleann/models.
 
 Examples:
-  gleann-plugin-sound models download --default             # Downloads base.en + silero-vad
-  gleann-plugin-sound models download base.en silero-vad
+  gleann-plugin-sound models download --default             # Downloads base + silero-vad
+  gleann-plugin-sound models download small silero-vad
   gleann-plugin-sound models download small-q5_1
   gleann-plugin-sound models download onnx-base
   gleann-plugin-sound models download nemotron-3.5-asr-int4`,
@@ -85,8 +85,8 @@ Examples:
 					}
 				}
 			} else if flagDefault || (len(args) == 0 && !flagVAD) {
-				// Default profile: base.en (or base) + Silero VAD
-				if m := config.FindModel("base.en"); m != nil {
+				// Default profile: base (multilingual) + Silero VAD
+				if m := config.FindModel(config.DefaultModelName); m != nil {
 					targets = append(targets, *m)
 				}
 				targets = append(targets, config.SileroVADModel())
@@ -138,7 +138,7 @@ Examples:
 		},
 	}
 
-	cmd.Flags().BoolVar(&flagDefault, "default", false, "Download default recommended models (base.en + silero-vad)")
+	cmd.Flags().BoolVar(&flagDefault, "default", false, "Download default recommended models (base + silero-vad)")
 	cmd.Flags().BoolVar(&flagVAD, "vad", false, "Download only Silero VAD model")
 	cmd.Flags().BoolVar(&flagAll, "all", false, "Download all available models")
 

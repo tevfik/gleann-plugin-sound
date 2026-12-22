@@ -102,7 +102,7 @@ func installPlugin(cmd *cobra.Command, port int) error {
 	}
 
 	// Flags override the config only when given on the command line. Their
-	// defaults (e.g. ~/.gleann/models/ggml-base.en.bin) must not replace a
+	// defaults (e.g. ~/.gleann/models/ggml-base.bin) must not replace a
 	// model from sound.json.
 	if f := cmd.Flags().Lookup("model"); f != nil && f.Changed {
 		command = replaceFlag(command, "--model", config.ExpandPath(f.Value.String()))
@@ -116,7 +116,10 @@ func installPlugin(cmd *cobra.Command, port int) error {
 	if isRemoteBackend(flagValue(command, "--backend")) {
 		// a remote server needs no model file; its settings are checked at startup
 	} else if model := flagValue(command, "--model"); model == "" {
-		fmt.Fprintln(os.Stderr, "Warning: no model configured; plugin-serve will use its default. Set one with --model or 'gleann-plugin-sound tui'.")
+		b := flagValue(command, "--backend")
+		if _, err := os.Stat(config.FallbackModelPath()); err != nil || (b != "" && b != "whisper") {
+			fmt.Fprintln(os.Stderr, "Warning: no model configured; plugin-serve will use its default. Set one with --model or 'gleann-plugin-sound tui'.")
+		}
 	} else if _, err := os.Stat(model); err != nil {
 		fmt.Fprintf(os.Stderr, "Warning: model %s not found; download it with 'gleann-plugin-sound models download'.\n", model)
 	}
@@ -237,7 +240,9 @@ func soleInstalledModel(models []config.ModelEntry, backend string) (string, str
 		}
 		pick, n = e, n+1
 	}
-	if n != 1 {
+	// The fallback model is not written into the command: it would stay there
+	// when a better default is downloaded later.
+	if n != 1 || config.ExpandPath(pick.Path) == config.FallbackModelPath() {
 		return "", backend
 	}
 	return config.ExpandPath(pick.Path), config.BackendForModel(pick)

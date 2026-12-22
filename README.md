@@ -89,7 +89,7 @@ cd gleann-plugin-sound
 make whisper-setup
 
 # Download a Whisper model
-make whisper-model                         # default: base.en (~142 MB)
+make whisper-model                         # default: base, multilingual (~142 MB)
 make whisper-model MODEL_SIZE=small-q5_1   # quantized, ~181 MB ★★
 make whisper-model MODEL_SIZE=large-v3-turbo-q5_0  # best quantized, ~547 MB
 
@@ -745,7 +745,7 @@ flags change the cuts, for recognizers that do better on longer pieces:
 Transcribe any audio/video file to timestamped JSONL (requires ffmpeg):
 
 ```bash
-gleann-plugin-sound transcribe --file recording.mp3 --model models/ggml-base.en.bin
+gleann-plugin-sound transcribe --file recording.mp3 --model models/ggml-base.bin
 ```
 
 Output is written to both stdout and a file (default: `<input>.jsonl`):
@@ -1108,8 +1108,8 @@ CUDA-capable builds (with `libonnxruntime_providers_cuda.so` alongside) are pref
 |-------|------|----------|-------|
 | `tiny` | 75 MB | Multilingual | Fastest, lower accuracy |
 | `tiny.en` | 75 MB | English only | Fastest for English |
-| `base` | 142 MB | Multilingual | Fast, good for real-time |
-| `base.en` | 142 MB | English only | Default for English |
+| `base` | 142 MB | Multilingual | Default; fast, good for real-time |
+| `base.en` | 142 MB | English only | Fast for English; writes invented English for other languages |
 | `small` | 466 MB | Multilingual | Good balance ★ |
 | `small.en` | 466 MB | English only | Good for English |
 | `medium` | 1.5 GB | Multilingual | High quality |
@@ -1332,7 +1332,7 @@ make lint
 | `make build-stub` | Stub build without whisper.cpp |
 | `make whisper-setup` | Clone & build whisper.cpp (CPU-only), at the release pinned in `native/whisper.cpp.version` |
 | `make test-whisper` | Test the whisper.cpp binding (no model needed) |
-| `make whisper-model` | Download default GGML model (base.en) |
+| `make whisper-model` | Download default GGML model (base) |
 | `make onnx-model` | Download ONNX whisper model (base.en) |
 | `make test` | Run all tests |
 | `make test-cover` | Tests with coverage report |

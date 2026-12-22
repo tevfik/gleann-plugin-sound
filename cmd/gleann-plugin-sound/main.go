@@ -79,8 +79,8 @@ Common tasks:
 		SilenceErrors: true,
 	}
 
-	// Load saved config for defaults (fall back to absolute ~/.gleann/models/ggml-base.en.bin).
-	defaultModel := config.ModelPath("ggml-base.en.bin")
+	// Load saved config for defaults (else see config.FallbackModelPath).
+	defaultModel := config.FallbackModelPath()
 	if cfg := config.Load(); cfg != nil && cfg.Completed {
 		if cfg.DefaultModel != "" {
 			defaultModel = cfg.DefaultModel

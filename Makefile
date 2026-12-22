@@ -4,7 +4,7 @@
 BINARY     := gleann-plugin-sound
 CMD_DIR    := ./cmd/gleann-plugin-sound
 BUILD_DIR  := ./build
-WHISPER_MODEL ?= models/ggml-base.en.bin
+WHISPER_MODEL ?= models/ggml-base.bin
 
 # Go toolchain
 GO      := go
@@ -52,10 +52,10 @@ whisper-setup:
 	@echo "==> whisper.cpp built successfully at $(WHISPER_DIR)/build"
 
 # ─── Download a Whisper GGML model ────────────────────────────────────
-# Downloads the base.en model by default. Override MODEL_SIZE for others
+# Downloads the multilingual base model by default. Override MODEL_SIZE for others
 # (tiny, tiny.en, base, base.en, small, small.en, medium, medium.en,
 #  large-v3, large-v3-turbo).
-MODEL_SIZE ?= base.en
+MODEL_SIZE ?= base
 whisper-model:
 	@mkdir -p models
 	@if [ ! -f "models/ggml-$(MODEL_SIZE).bin" ]; then \

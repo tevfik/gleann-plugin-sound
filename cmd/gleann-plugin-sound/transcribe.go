@@ -21,7 +21,7 @@ import (
 //
 // Usage:
 //
-//	gleann-plugin-sound transcribe --file recording.mp3 --model models/ggml-base.en.bin
+//	gleann-plugin-sound transcribe --file recording.mp3 --model models/ggml-base.bin
 //
 // Reads an audio file, converts it to 16 kHz PCM (via ffmpeg), runs the recogniser,
 // and outputs timestamped JSONL to stdout.
