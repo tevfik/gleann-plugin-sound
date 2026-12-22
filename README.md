@@ -494,6 +494,7 @@ utterance is one request (up to the 2 minute utterance limit).
 | Server URL | `--remote-url` | `GLEANN_SOUND_REMOTE_URL` | `remote_url` |
 | Model name (optional when the server serves one model) | `--remote-model` | `GLEANN_SOUND_REMOTE_MODEL` | `remote_model` |
 | API key (optional) | none, to keep it out of `ps` | `GLEANN_SOUND_REMOTE_API_KEY` | `remote_api_key` |
+| Longest wait for a busy server | | `GLEANN_SOUND_REMOTE_BUSY_WAIT` | |
 | Language | `--language` | | `language` (a code, a list such as `tr,en`; empty or `auto` sends none) |
 
 Flags override the environment, which overrides `sound.json`. The URL is the server's base
@@ -551,10 +552,15 @@ Behaviour to know:
   A failed request (busy server, timeout) loses only that utterance: `/live` sends
   `{"type":"warning",...}`, `listen` and `dictate` log it, and the session goes on. `dictate` keeps
   about two minutes of audio buffered while a request is in flight.
+- **Busy server**: a 503 or 429 answer is an error at once, unless `GLEANN_SOUND_REMOTE_BUSY_WAIT` (a duration such as
+  `2m`) allows sending the piece again, after the `Retry-After` the server names, for that long in total.
+- **Failures in a file**: after a dropped connection, a timeout or another 5xx answer, `transcribe` and `/convert` send
+  the piece up to two more times. Live utterances are not sent again.
 - A non-2xx answer becomes an error with the status and a short excerpt of the body; a response over
   1 MiB is refused. Each request has a 2 minute deadline and is aborted when the caller cancels.
 - `--refine-model` (or `refine_model`) takes precedence over this backend for `transcribe` and
-  `plugin-serve`. Speaker names in `/convert` and `transcribe` come with the refine path only.
+  `plugin-serve`. Speaker names work here too: voices are told apart on this machine and voice prints
+  never reach the server.
   `evaluate` and `benchmark` accept the same flags; `test` skips this backend.
 
 ### Voice activity detection
@@ -760,7 +766,7 @@ Output:
 ### Live Streaming
 
 ```bash
-# Real time: one JSON line per utterance (nemotron backend)
+# Real time: one JSON line per utterance (tc or nemotron backend)
 gleann-plugin-sound listen --language tr
 
 # Word-by-word: provisional lines ("partial":true) while you speak
@@ -796,7 +802,7 @@ Other backends (whisper, onnx) still use the older sliding-window pipeline.
 
 `plugin-serve` also exposes `GET /live`, a WebSocket for streaming audio from
 another device (a phone app, a browser, a meeting recorder) and getting words back
-in real time. Requires the nemotron backend.
+in real time. Requires a streaming backend (`tc` or `nemotron`) or the remote one (`openai`: words after each pause).
 
 ```bash
 # Accept connections from the network; a token is mandatory when not on loopback
@@ -814,13 +820,15 @@ Protocol (`ws://host:8767/live?token=...&lang=tr`):
 | client → server | `{"type":"end"}` — no more audio; the last words are flushed |
 | server → client | `{"type":"ready","sample_rate":16000,"format":"pcm_s16le"}` |
 | server → client | `{"type":"partial","seq":0,"text":"...","start":1.2,"end":3.4}` — the utterance so far; replaces the previous partial |
-| server → client | `{"type":"final","seq":0,"text":"...","start":1.2,"end":5.0}` — the utterance ended |
+| server → client | `{"type":"final","seq":0,"text":"...","start":1.2,"end":5.0}` — the utterance ended. With speaker recognition also `speaker` (`?`: nobody enrolled), `speaker_score`, `speaker_best` and, when scores are shown, `speaker_label` |
+| server → client | `{"type":"refined","seq":0,"text":"...","refined":true}` — later, when the server has a refiner: the better transcript of utterance `seq`, in several messages with `part`/`parts` when speakers took turns. `"refined":false` carries the live text of an utterance that could not be refined |
 | server → client | `{"type":"warning","seq":N,"message":"..."}` when one utterance could not be transcribed (remote engine failed) and the session goes on; `{"type":"done"}` then a normal close; `{"type":"error","message":"..."}` on failure |
 
 Options: `lang` (default: the server's language, `auto` detects), `partials=0` to
 drop partial events, `Authorization: Bearer <token>` instead of `token=`. Times
 are seconds on the session's audio clock. Up to `--max-live` (default 4) sessions
-share one loaded model; capture at 16 kHz on the device (Android `AudioRecord`
+run at once. With `tc` each one loads its own copy of the model (about 0.8 GB), with `nemotron` they share one.
+Capture at 16 kHz on the device (Android `AudioRecord`
 and iOS `AVAudioEngine` can do this natively). The connection is plain `ws://`;
 put a TLS proxy in front if it crosses an untrusted network.
 
