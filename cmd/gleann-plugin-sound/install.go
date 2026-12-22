@@ -10,6 +10,7 @@ import (
 	"github.com/tevfik/gleann-plugin-sound/internal/config"
 	"github.com/tevfik/gleann-plugin-sound/internal/fsutil"
 	"github.com/tevfik/gleann-plugin-sound/internal/httpserver"
+	"github.com/tevfik/gleann-plugin-sound/internal/systools"
 )
 
 // Supported audio/video extensions for document extraction.
@@ -213,6 +214,9 @@ func installPlugin(cmd *cobra.Command, port int) error {
 	fmt.Printf("  URL:          %s\n", entry.URL)
 	fmt.Printf("  Command:      %v\n", entry.Command)
 	fmt.Printf("  Extensions:   %v\n", entry.Extensions)
+	if t := systools.FFmpeg(); !t.OK {
+		fmt.Fprintf(os.Stderr, "Warning: ffmpeg is not installed; %s needs it. Install it with: %s\n", t.NeededFor, t.Hint())
+	}
 	return nil
 }
 

@@ -7,6 +7,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/tevfik/gleann-plugin-sound/internal/config"
+	"github.com/tevfik/gleann-plugin-sound/internal/systools"
 )
 
 // Screen represents the active screen.
@@ -158,6 +159,13 @@ func (m HomeModel) View() string {
 			b.WriteString("\n")
 			b.WriteString(DescStyle.Render(item.desc))
 		}
+		b.WriteString("\n")
+	}
+
+	if t := systools.FFmpeg(); !t.OK {
+		b.WriteString("\n")
+		b.WriteString(lipgloss.NewStyle().Foreground(ColorError).Render(
+			"  ⚠ ffmpeg is not installed: " + t.NeededFor + " needs it\n    " + t.Hint()))
 		b.WriteString("\n")
 	}
 

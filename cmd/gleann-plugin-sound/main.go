@@ -142,6 +142,7 @@ Common tasks:
 
 	// Register execution modes, TUI, and plugin integration.
 	root.AddCommand(
+		newDepsCmd(),
 		newTranscribeCmd(),
 		newListenCmd(),
 		newDictateCmd(),

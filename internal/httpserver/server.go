@@ -31,6 +31,7 @@ import (
 	"github.com/tevfik/gleann-plugin-sound/internal/core"
 	"github.com/tevfik/gleann-plugin-sound/internal/pipeline"
 	"github.com/tevfik/gleann-plugin-sound/internal/remote"
+	"github.com/tevfik/gleann-plugin-sound/internal/systools"
 	"github.com/tevfik/gleann/modules/settings"
 )
 
@@ -152,15 +153,17 @@ func decodeStatus(err error) int {
 }
 
 // ffmpegMissingHint is the operator-facing fix for a 503 dependency_missing.
-const ffmpegMissingHint = "ffmpeg is not installed on the plugin host: /convert needs ffmpeg and ffprobe. " +
-	"Install it (sudo apt install ffmpeg / sudo dnf install ffmpeg / brew install ffmpeg) and retry."
+func ffmpegMissingHint() string {
+	return "ffmpeg is not installed on the plugin host: /convert needs ffmpeg and ffprobe. Install it (" +
+		systools.FFmpeg().Hint() + ") and retry."
+}
 
 // writeDependencyMissing answers the 503 with the plan-12 contract code.
 func writeDependencyMissing(w http.ResponseWriter) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusServiceUnavailable)
 	_ = json.NewEncoder(w).Encode(map[string]string{
-		"error": ffmpegMissingHint,
+		"error": ffmpegMissingHint(),
 		"code":  "dependency_missing",
 	})
 }

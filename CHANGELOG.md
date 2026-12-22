@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Added
+
+- `gleann-plugin-sound deps` says whether ffmpeg is installed and prints the command that installs it on this system
+  (`--json` for gleann). `install`, the setup screen and the 503 answer of `/convert` name the same command.
+
 ### Security
 
 - Without an access token every route except `/health` refuses a request whose `Origin` is not a loopback name (403), as
