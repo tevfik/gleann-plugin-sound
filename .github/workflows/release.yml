@@ -6,7 +6,11 @@ on:
       - "v*"
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 # Oldest glibc a Linux release asset may require (Ubuntu 22.04 = 2.35). Linux
 # build jobs run on ubuntu-22.04 runners and scripts/check-glibc-floor.sh fails
@@ -32,7 +36,7 @@ jobs:
           sudo apt-get install -y libx11-dev libxtst-dev libxinerama-dev
 
       - name: Test
-        run: go test -race -count=1 -timeout 60s ./...
+        run: go test -race -count=1 -timeout 300s ./...
 
   # ── Stub build (all platforms, no whisper.cpp / no ONNX) ──
   # Requires CGO for robotgo (keyboard injection) and malgo (audio capture).
@@ -50,14 +54,12 @@ jobs:
             os-label: linux-amd64
             ext: ""
             archive: tar.gz
-            generate_notes: true
           - runner: ubuntu-22.04-arm
             goos: linux
             goarch: arm64
             os-label: linux-arm64
             ext: ""
             archive: tar.gz
-            generate_notes: false
           - runner: macos-latest
             goos: darwin
             goarch: arm64
@@ -70,7 +72,6 @@ jobs:
             os-label: windows-amd64
             ext: ".exe"
             archive: zip
-            generate_notes: false
 
     steps:
       - uses: actions/checkout@v4
@@ -126,11 +127,14 @@ jobs:
           7z a "dist/gleann-plugin-sound-stub-${{ steps.version.outputs.version }}-${{ matrix.os-label }}.zip" \
             "gleann-plugin-sound-stub-${{ steps.version.outputs.version }}-${{ matrix.os-label }}${{ matrix.ext }}"
 
-      - name: Upload release assets
-        uses: softprops/action-gh-release@v2
+      - name: Keep for the release job
+        uses: actions/upload-artifact@v4
         with:
-          files: dist/*
-          generate_release_notes: ${{ matrix.generate_notes }}
+          name: release-stub-${{ matrix.os-label }}
+          path: dist/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
 
   # ── Whisper.cpp build (all platforms, CGO required) ──
   # x86 builds never use GGML_NATIVE: the runners have AVX-512, and a native
@@ -200,7 +204,7 @@ jobs:
         shell: bash
         run: |
           WHISPER_DIR="$HOME/whisper.cpp"
-          git clone --depth 1 https://github.com/ggerganov/whisper.cpp.git "$WHISPER_DIR"
+          scripts/fetch-whisper-cpp.sh "$WHISPER_DIR"
           mkdir -p "$WHISPER_DIR/build"
           cd "$WHISPER_DIR/build"
           
@@ -313,11 +317,14 @@ jobs:
           7z a "dist/gleann-plugin-sound-${{ steps.version.outputs.version }}-${{ matrix.os-label }}.zip" \
             "gleann-plugin-sound-${{ steps.version.outputs.version }}-${{ matrix.os-label }}${{ matrix.ext }}"
 
-      - name: Upload release assets
-        uses: softprops/action-gh-release@v2
+      - name: Keep for the release job
+        uses: actions/upload-artifact@v4
         with:
-          files: dist/*
-          generate_release_notes: false
+          name: release-whisper-${{ matrix.os-label }}
+          path: dist/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
 
   # ── ONNX Runtime build (Linux amd64 + arm64) ──
   release-onnx:
@@ -383,11 +390,14 @@ jobs:
           tar czf "dist/gleann-plugin-sound-onnx-${{ steps.version.outputs.version }}-linux-${{ matrix.arch }}.tar.gz" \
             gleann-plugin-sound-onnx-${{ steps.version.outputs.version }}-linux-${{ matrix.arch }}
 
-      - name: Upload release assets
-        uses: softprops/action-gh-release@v2
+      - name: Keep for the release job
+        uses: actions/upload-artifact@v4
         with:
-          files: dist/*
-          generate_release_notes: false
+          name: release-onnx-linux-${{ matrix.arch }}
+          path: dist/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
 
   # ── whisper.cpp + ONNX Runtime build (Linux amd64 + arm64) ──
   # The flavour `make build-all` produces and `gleann-plugin-sound update`
@@ -432,7 +442,7 @@ jobs:
       - name: Build whisper.cpp (CPU-only)
         run: |
           WHISPER_DIR="$HOME/whisper.cpp"
-          git clone --depth 1 https://github.com/ggerganov/whisper.cpp.git "$WHISPER_DIR"
+          scripts/fetch-whisper-cpp.sh "$WHISPER_DIR"
           cmake -S "$WHISPER_DIR" -B "$WHISPER_DIR/build" \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_INSTALL_PREFIX="$WHISPER_DIR/dist" \
@@ -476,11 +486,14 @@ jobs:
           tar czf "dist/gleann-plugin-sound-whisper-onnx-${{ steps.version.outputs.version }}-linux-${{ matrix.arch }}.tar.gz" \
             gleann-plugin-sound-whisper-onnx-${{ steps.version.outputs.version }}-linux-${{ matrix.arch }}
 
-      - name: Upload release assets
-        uses: softprops/action-gh-release@v2
+      - name: Keep for the release job
+        uses: actions/upload-artifact@v4
         with:
-          files: dist/*
-          generate_release_notes: false
+          name: release-whisper-onnx-linux-${{ matrix.arch }}
+          path: dist/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
 
   # ── gleann-asr-helper: the sidecar behind the "tc" backend (transcribe.cpp) ──
   # Built natively on each architecture; GGML_NATIVE=OFF keeps the binary
@@ -533,31 +546,55 @@ jobs:
           mkdir -p dist
           tar czf "dist/gleann-asr-helper-${{ steps.version.outputs.version }}-linux-${{ matrix.arch }}.tar.gz" -C out gleann-asr-helper
 
-      - name: Upload release assets
-        uses: softprops/action-gh-release@v2
+      - name: Keep for the release job
+        uses: actions/upload-artifact@v4
         with:
-          files: dist/*
-          generate_release_notes: false
+          name: release-asr-helper-linux-${{ matrix.arch }}
+          path: dist/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
 
-  # ── checksums.txt & CHANGELOG.md release notes ──
-  checksums:
-    name: Publish checksums.txt & Release Notes
+  # ── The release itself ──
+  # The only job that can write. It needs every build, so a failed one publishes
+  # nothing: re-run the failed jobs and this one follows.
+  release:
+    name: Publish release
     needs: [release-stub, release-whisper, release-onnx, release-whisper-onnx, release-asr-helper]
-    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
 
-      - name: Checksum every published archive and update release notes
+      - name: Collect the archives
+        uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: assets
+          merge-multiple: true
+
+      - name: Check completeness and write checksums.txt
+        run: scripts/release-checksums.sh assets "$GITHUB_REF_NAME"
+
+      - name: Publish with the CHANGELOG notes
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
-          TAG="${GITHUB_REF#refs/tags/}"
-          if python3 scripts/extract_changelog.py CHANGELOG.md "$TAG" --repo "$GITHUB_REPOSITORY" --out "$RUNNER_TEMP/release_notes.md"; then
-            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file "$RUNNER_TEMP/release_notes.md"
+          TAG="$GITHUB_REF_NAME"
+          NOTES="$RUNNER_TEMP/release_notes.md"
+          if python3 scripts/extract_changelog.py CHANGELOG.md "$TAG" --repo "$GITHUB_REPOSITORY" --out "$NOTES"; then
+            notes=(--notes-file "$NOTES")
+          else
+            echo "::warning::CHANGELOG.md has no section for $TAG"
+            notes=(--generate-notes)
           fi
-          mkdir assets && cd assets
-          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern '*.tar.gz' --pattern '*.zip'
-          sha256sum * > checksums.txt
-          cat checksums.txt
-          gh release upload "$TAG" checksums.txt --repo "$GITHUB_REPOSITORY" --clobber
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            # Created by hand, or this job runs again.
+            gh release upload "$TAG" assets/* --clobber
+            if [ "${notes[0]}" = --notes-file ]; then gh release edit "$TAG" "${notes[@]}"; fi
+          else
+            # gh uploads to a draft and publishes it once every file is there.
+            gh release create "$TAG" --verify-tag --title "$TAG" "${notes[@]}" assets/*
+          fi

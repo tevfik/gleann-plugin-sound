@@ -1276,7 +1276,8 @@ make build-stub     # equivalent to: go build ...
 ```
 
 Release archives are named `gleann-plugin-sound[-stub|-onnx|-whisper-onnx]-<tag>-<os>-<arch>.tar.gz`
-(the plain name is the whisper build) and are accompanied by a `checksums.txt`; `update` relies on both.
+(the plain name is the whisper build) and are accompanied by a `checksums.txt`; `update` relies on both. A release appears only when every build
+succeeded, complete with its checksums.
 
 ## Testing
 
@@ -1321,7 +1322,8 @@ make lint
 | `make build-onnx` | Build with ONNX Runtime backend |
 | `make build-all` | Build with whisper.cpp + ONNX Runtime |
 | `make build-stub` | Stub build without whisper.cpp |
-| `make whisper-setup` | Clone & build whisper.cpp (CPU-only) |
+| `make whisper-setup` | Clone & build whisper.cpp (CPU-only), at the release pinned in `native/whisper.cpp.version` |
+| `make test-whisper` | Test the whisper.cpp binding (no model needed) |
 | `make whisper-model` | Download default GGML model (base.en) |
 | `make onnx-model` | Download ONNX whisper model (base.en) |
 | `make test` | Run all tests |

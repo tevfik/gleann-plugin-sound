@@ -1,0 +1,3 @@
+# Run by bash on Windows runners too, where git would check them out with CRLF.
+*.sh text eol=lf
+native/whisper.cpp.version text eol=lf

@@ -43,7 +43,13 @@
 - `install` refuses to replace a `plugins.json` that exists but cannot be read.
 
 ### Changed
-- `.github/workflows/release.yml`: automatically populates GitHub Release notes from the matching `CHANGELOG.md` section via `scripts/extract_changelog.py` in the final `checksums` job.
+- Releases are published by one final job, with all archives, `checksums.txt` and the notes of the matching
+  `CHANGELOG.md` section, and only when every build succeeded. The names of the archives are unchanged.
+- whisper.cpp is pinned to v1.9.6 (tag and commit, in `native/whisper.cpp.version`) for `make whisper-setup`, CI and
+  releases, which used to take whatever its main branch held. CI also tests the binding (`make test-whisper`).
+- Go toolchain 1.27.5. CI checks for known vulnerabilities with govulncheck and cancels superseded lane runs.
+- `make run-dictate-nemotron` takes its model from `NEMOTRON_MODEL` (default: the downloaded one); `test/benchmark.sh`
+  and `test/benchmark_asr.go` read `NEMOTRON_DIR` and `NEMOTRON_FP32_DIR`.
 
 ## [1.4.2] — 2026-12-13
 

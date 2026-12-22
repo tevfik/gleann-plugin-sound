@@ -1,0 +1,6 @@
+# The whisper.cpp release every build links (Makefile, ci.yml, release.yml).
+# The commit is checked after cloning, so a moved tag fails the build. To update:
+#   git ls-remote https://github.com/ggml-org/whisper.cpp 'refs/tags/v*'
+# then run `make whisper-setup test-whisper` in a fresh WHISPER_DIR.
+WHISPER_CPP_TAG=v1.9.6
+WHISPER_CPP_COMMIT=96ec4d9823e9d0211944172da35f9f29134af990

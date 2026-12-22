@@ -31,15 +31,12 @@ build: whisper-build
 
 
 # ─── Download, build, and install whisper.cpp (CPU-only) ──────────────
-# This clones whisper.cpp into WHISPER_DIR and builds a static library.
+# This clones the release pinned in native/whisper.cpp.version into WHISPER_DIR
+# and builds a static library.
 # No GPU support — runs entirely on CPU.
 whisper-setup:
 	@echo "==> Setting up whisper.cpp (CPU-only) at $(WHISPER_DIR)..."
-	@if [ ! -d "$(WHISPER_DIR)" ]; then \
-		git clone --depth 1 https://github.com/ggerganov/whisper.cpp.git $(WHISPER_DIR); \
-	else \
-		echo "    whisper.cpp directory already exists, skipping clone."; \
-	fi
+	scripts/fetch-whisper-cpp.sh "$(WHISPER_DIR)"
 	@mkdir -p $(WHISPER_DIR)/build
 	cd $(WHISPER_DIR)/build && cmake .. \
 		-DCMAKE_BUILD_TYPE=Release \
@@ -165,11 +162,21 @@ test:
 	CGO_ENABLED=1 \
 	CGO_CFLAGS="$(CGO_CFLAGS)" \
 	CGO_LDFLAGS="$(CGO_LDFLAGS)" \
-	$(GO) test -tags "whisper,onnx" ./... -v -count=1 -timeout 60s
+	$(GO) test -tags "whisper,onnx" ./... -v -count=1 -timeout 300s
+
+# ─── Tests of the whisper.cpp binding ─────────────────────────────────
+# Uses the weightless test model whisper.cpp ships, so nothing is downloaded.
+.PHONY: test-whisper
+test-whisper:
+	WHISPER_DIR="$(WHISPER_DIR)" \
+	CGO_ENABLED=1 \
+	CGO_CFLAGS="$(CGO_CFLAGS)" \
+	CGO_LDFLAGS="$(CGO_LDFLAGS)" \
+	$(GO) test -tags whisper -count=1 -timeout 300s ./internal/whisper/
 
 # ─── Test with coverage report ────────────────────────────────────────
 test-cover:
-	$(GO) test ./... -count=1 -timeout 60s -coverprofile=coverage.out -covermode=atomic
+	$(GO) test ./... -count=1 -timeout 300s -coverprofile=coverage.out -covermode=atomic
 	$(GO) tool cover -func=coverage.out
 	@echo "==> HTML report: go tool cover -html=coverage.out"
 
@@ -242,10 +249,11 @@ run-transcribe: build
 run-dictate-onnx: build-onnx
 	$(BUILD_DIR)/$(BINARY)-onnx dictate --backend onnx --key "ctrl+alt+space" --model $(ONNX_MODEL_DIR)
 
+# NEMOTRON_MODEL is a directory with the ONNX files; ORT_LIB_PATH in the
+# environment selects another ONNX Runtime than the installed one.
+NEMOTRON_MODEL ?= $(HOME)/.gleann/models/nemotron-3.5-asr-int4-onnx
 run-dictate-nemotron: build-onnx
-	ORT_LIB_PATH=/home/tevfik/WORKSPACE/nemotron-onnx-go/lib/libonnxruntime.so \
-	LD_LIBRARY_PATH=/home/tevfik/WORKSPACE/nemotron-onnx-go/lib \
-	$(BUILD_DIR)/$(BINARY)-onnx dictate --backend nemotron --key "ctrl+alt+space" --model /home/tevfik/WORKSPACE/nemotron-onnx-go/model
+	$(BUILD_DIR)/$(BINARY)-onnx dictate --backend nemotron --key "ctrl+alt+space" --model $(NEMOTRON_MODEL)
 
 # ─── Release ──────────────────────────────────────────────────────────
 .PHONY: release

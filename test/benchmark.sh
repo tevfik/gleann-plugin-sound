@@ -12,7 +12,8 @@ echo -e "${CYAN}=== GLEANN SOUND AUTOMATED BENCHMARK MANAGER ===${NC}"
 
 # 1. Detect and set workspaces
 SOUND_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-NEMOTRON_SANDBOX_DIR="/home/tevfik/WORKSPACE/nemotron-onnx-go"
+# Directory with lib/libonnxruntime.so, model/ and test.wav; each can also be given on its own.
+NEMOTRON_SANDBOX_DIR="${NEMOTRON_DIR:-$SOUND_DIR/../nemotron-onnx-go}"
 
 # 2. Build the latest gleann-plugin-sound binary with ONNX support
 echo -e "${YELLOW}[1/4] Rebuilding gleann-plugin-sound with ONNX build tags...${NC}"

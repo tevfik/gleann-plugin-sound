@@ -169,10 +169,10 @@ func main() {
 	ortLib := os.Getenv("ORT_LIB_PATH")
 	if ortLib == "" {
 		// Try common locations
-		candidates := []string{
-			"/home/tevfik/WORKSPACE/nemotron-onnx-go/lib/libonnxruntime.so",
-			"/home/tevfik/.gleann/lib/libonnxruntime.so.1.26.0",
-			"/usr/lib/libonnxruntime.so",
+		candidates := []string{"/usr/lib/libonnxruntime.so"}
+		if home, err := os.UserHomeDir(); err == nil {
+			downloaded, _ := filepath.Glob(filepath.Join(home, ".gleann", "lib", "libonnxruntime.so*"))
+			candidates = append(downloaded, candidates...)
 		}
 		for _, c := range candidates {
 			if _, err := os.Stat(c); err == nil {
@@ -199,8 +199,8 @@ func main() {
 	if _, err := os.Stat(filepath.Join(nemotronDir, "encoder.onnx")); err == nil {
 		models = append(models, ModelConfig{Name: "Nemotron-3.5-0.6B (int4)", Backend: "nemotron", Path: nemotronDir})
 	}
-	// Also try the full-precision nemotron
-	nemotronFPDir := "/home/tevfik/WORKSPACE/nemotron-onnx-go/model"
+	// Also try the full-precision nemotron, when NEMOTRON_FP32_DIR names it
+	nemotronFPDir := os.Getenv("NEMOTRON_FP32_DIR")
 	if _, err := os.Stat(filepath.Join(nemotronFPDir, "encoder.onnx")); err == nil {
 		models = append(models, ModelConfig{Name: "Nemotron-3.5-0.6B (fp32)", Backend: "nemotron", Path: nemotronFPDir})
 	}
