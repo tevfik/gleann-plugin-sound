@@ -11,6 +11,7 @@
   `GLEANN_SOUND_REMOTE_URL`. Give that server's key in `GLEANN_SOUND_REMOTE_API_KEY`.
 - `update` installs nothing when the release has no checksum for the archive; it used to warn and install.
 - The HTTP server gives a client 10 s to send its request headers.
+- `golang.org/x/image` 0.45.0 (GO-2026-4815); it comes in through the keyboard library.
 
 ### Fixed
 
