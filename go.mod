@@ -15,6 +15,7 @@ require (
 	github.com/tevfik/gleann/modules/settings v0.0.0-20261026125249-6940c866c9f4
 	github.com/yalue/onnxruntime_go v1.26.0
 	golang.design/x/hotkey v0.4.1
+	golang.org/x/sys v0.38.0
 )
 
 require (
@@ -65,6 +66,5 @@ require (
 	golang.org/x/exp v0.0.0-20241004190924-225e2abe05e6 // indirect
 	golang.org/x/image v0.21.0 // indirect
 	golang.org/x/net v0.35.0 // indirect
-	golang.org/x/sys v0.38.0 // indirect
 	golang.org/x/text v0.22.0 // indirect
 )

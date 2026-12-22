@@ -204,7 +204,9 @@ func (m *InstallModel) runInstall() {
 	cfg.InputGroupSetup = m.options[2].selected
 	cfg.ONNXRuntimeSystemWide = m.options[3].selected
 	cfg.DaemonEnabled = m.options[4].selected
-	_ = config.Save(cfg)
+	if err := config.Save(cfg); err != nil {
+		m.log = append(m.log, fmt.Sprintf("✗ Settings: %v", err))
+	}
 }
 
 func (m *InstallModel) runUninstall() {

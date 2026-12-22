@@ -91,7 +91,7 @@ func Catalog() *settings.Catalog {
 
 // RegisterModel adds a downloaded transcription or refine model to the
 // config's model list (the choices of the Model settings). VAD models are
-// not listed there.
+// not listed there. An unusable sound.json is an error (see Save).
 func RegisterModel(m WhisperModel) error {
 	if m.Name == "silero-vad" {
 		return nil

@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- `sound.json` with a syntax error is no longer replaced by an almost empty file when a model is registered or a
+  setting is saved: the save is refused with an error that names the problem (`/settings` answers 500 until the file is
+  corrected).
+- `speakers.json` is written atomically, always with mode 0600, and changed under a lock (`speakers.json.lock`), so
+  concurrent enrolments keep every voice and no reader sees a partial file.
+- `install` refuses to replace a `plugins.json` that exists but cannot be read.
+
 ### Changed
 - `.github/workflows/release.yml`: automatically populates GitHub Release notes from the matching `CHANGELOG.md` section via `scripts/extract_changelog.py` in the final `checksums` job.
 

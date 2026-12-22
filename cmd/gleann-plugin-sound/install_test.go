@@ -259,6 +259,21 @@ func TestInstallRefusesMalformedRegistry(t *testing.T) {
 	}
 }
 
+// A registry that exists but cannot be read may hold other plugins: it is not
+// replaced by one that lists only this plugin.
+func TestInstallRefusesUnreadableRegistry(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	// A directory cannot be read as a file on any platform, also not by root.
+	if err := os.MkdirAll(filepath.Join(home, ".gleann", "plugins.json"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := installPlugin(newInstallPluginCmd(), 8767); err == nil || !strings.Contains(err.Error(), "refusing to overwrite") {
+		t.Errorf("err = %v", err)
+	}
+}
+
 // R3: the write goes through a temp file and a rename; mode and symlinks are
 // kept and nothing is left behind.
 func TestInstallWritesAtomicallyKeepingModeAndSymlink(t *testing.T) {

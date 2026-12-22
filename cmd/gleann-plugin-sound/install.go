@@ -8,6 +8,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/tevfik/gleann-plugin-sound/internal/config"
+	"github.com/tevfik/gleann-plugin-sound/internal/fsutil"
 	"github.com/tevfik/gleann-plugin-sound/internal/httpserver"
 )
 
@@ -131,7 +132,11 @@ func installPlugin(cmd *cobra.Command, port int) error {
 	// round-trip would silently drop them.
 	top := map[string]json.RawMessage{}
 	var rawEntries []json.RawMessage
-	if data, err := os.ReadFile(pluginsFile); err == nil && len(data) > 0 {
+	data, err := os.ReadFile(pluginsFile)
+	if err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("cannot read %s: %w: refusing to overwrite the registry", pluginsFile, err)
+	}
+	if len(data) > 0 {
 		if err := json.Unmarshal(data, &top); err != nil {
 			return fmt.Errorf("%s is not valid JSON (%v); fix or remove it and run install again: refusing to overwrite the registry", pluginsFile, err)
 		} else if raw, ok := top["plugins"]; ok {
@@ -196,7 +201,7 @@ func installPlugin(cmd *cobra.Command, port int) error {
 	}
 
 	// Write registry.
-	data, err := json.MarshalIndent(top, "", "  ")
+	data, err = json.MarshalIndent(top, "", "  ")
 	if err != nil {
 		return fmt.Errorf("marshal registry: %w", err)
 	}
@@ -255,47 +260,13 @@ func replaceFlag(cmd []string, flag, value string) []string {
 	return append(cmd, flag, value)
 }
 
-// writeFileAtomic replaces path with data: it writes a temp file in the same
-// directory, gives it the existing file's mode (perm for a new file), and
-// renames it over the target. A symlink at path is followed, so the link
-// stays and its target is updated.
+// writeFileAtomic replaces path with data through a temp file and a rename,
+// keeping the existing file's mode (perm is for a new file).
 func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
-	if resolved, err := filepath.EvalSymlinks(path); err == nil {
-		path = resolved
-	}
 	if st, err := os.Stat(path); err == nil {
 		perm = st.Mode().Perm()
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".tmp-*")
-	if err != nil {
-		return err
-	}
-	tmpName := tmp.Name()
-	cleanup := func() { _ = os.Remove(tmpName) }
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
-		cleanup()
-		return err
-	}
-	if err := tmp.Chmod(perm); err != nil {
-		tmp.Close()
-		cleanup()
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		tmp.Close()
-		cleanup()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		cleanup()
-		return err
-	}
-	if err := os.Rename(tmpName, path); err != nil {
-		cleanup()
-		return err
-	}
-	return nil
+	return fsutil.WriteFileAtomic(path, data, perm)
 }
 
 // dropRefineForRemote removes an inherited --refine-model when the effective

@@ -277,8 +277,11 @@ func (m SpeakersModel) updateConfirm(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "enter", " ":
 		if m.sub == 1 && m.voice < m.reg.Len() {
 			name := m.reg.Profiles[m.voice].Name
-			m.reg.Remove(name)
-			if err := m.reg.Save(); err != nil {
+			_, err := speaker.Update(m.path, func(reg *speaker.Registry) error {
+				reg.Remove(name)
+				return nil
+			})
+			if err != nil {
 				m.err = err
 			} else {
 				m.notice = fmt.Sprintf("Forgot %s.", name)

@@ -32,7 +32,10 @@ func Settings() *settings.Registry[Config] {
 			if c := Load(); c != nil {
 				return c, nil
 			}
-			return &Config{}, nil
+			// No file yet is an empty form; a damaged one is an error (with a
+			// usable value for callers that only display).
+			_, err := readFile()
+			return &Config{}, err
 		},
 		Save: Save,
 		Internal: []string{

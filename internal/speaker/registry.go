@@ -10,6 +10,8 @@ import (
 	"sort"
 	"strings"
 	"sync"
+
+	"github.com/tevfik/gleann-plugin-sound/internal/fsutil"
 )
 
 // Profile is an enrolled voice: the normalised mean of its sample embeddings.
@@ -48,7 +50,9 @@ func LoadRegistry(path string) (*Registry, error) {
 	return r, nil
 }
 
-// Save writes the registry (0600: voice prints are personal data).
+// Save replaces the file atomically (0600, also when an older file was more
+// open: voice prints are personal data). To change an existing registry use
+// Update.
 func (r *Registry) Save() error {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
@@ -59,7 +63,30 @@ func (r *Registry) Save() error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(r.path, data, 0o600)
+	return fsutil.WriteFileAtomic(r.path, data, 0o600)
+}
+
+// Update changes the registry at path as one step: under a lock shared with
+// other processes it reads the file, applies change and saves. Every writer
+// goes through it, so two of them (the TUI and an enrolment, say) cannot undo
+// each other's work. Nothing is written when change returns an error.
+func Update(path string, change func(*Registry) error) (*Registry, error) {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return nil, err
+	}
+	unlock, err := fsutil.Lock(path)
+	if err != nil {
+		return nil, fmt.Errorf("lock %s: %w", path, err)
+	}
+	defer unlock()
+	r, err := LoadRegistry(path)
+	if err != nil {
+		return nil, err
+	}
+	if err := change(r); err != nil {
+		return nil, err
+	}
+	return r, r.Save()
 }
 
 // Enroll adds or replaces a voice from sample embeddings (each unit length).

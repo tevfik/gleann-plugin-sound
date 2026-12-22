@@ -5,7 +5,9 @@
 package config
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/url"
@@ -14,6 +16,8 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+
+	"github.com/tevfik/gleann-plugin-sound/internal/fsutil"
 )
 
 // Config holds the persisted gleann-plugin-sound configuration.
@@ -366,19 +370,37 @@ func Load() *Config {
 	return cfg
 }
 
-// loadFile reads sound.json as it is, without expanding paths.
+// loadFile reads sound.json as it is, without expanding paths; nil when it is
+// missing or cannot be used (which is logged).
 func loadFile() *Config {
-	data, err := os.ReadFile(ConfigPath())
+	cfg, err := readFile()
 	if err != nil {
+		log.Printf("[config] %v; it is ignored", err)
 		return nil
+	}
+	return cfg
+}
+
+// readFile is loadFile that tells a missing (or empty) file (nil, nil) from
+// one that exists but cannot be used, which must never be overwritten: it
+// still holds the user's settings behind, say, one stray comma.
+func readFile() (*Config, error) {
+	data, err := os.ReadFile(ConfigPath())
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("cannot read the settings: %w", err)
+	}
+	if len(bytes.TrimSpace(data)) == 0 {
+		return nil, nil
 	}
 	var cfg Config
 	if err := json.Unmarshal(data, &cfg); err != nil {
-		log.Printf("[config] %s is not valid and is ignored: %v", ConfigPath(), err)
-		return nil
+		return nil, fmt.Errorf("%s is not valid: %w", ConfigPath(), err)
 	}
 	cfg.SpeakerMethod = strings.ToLower(strings.TrimSpace(cfg.SpeakerMethod))
-	return &cfg
+	return &cfg, nil
 }
 
 // expandPaths expands ~ in the path settings.
@@ -419,12 +441,19 @@ func NormalizeRemoteURL(raw string) string {
 // updated), so changing the URL can never send the old key somewhere new.
 // The file is written through a 0600 temp file and renamed, so it is never
 // readable by others, not even for a moment.
+//
+// A sound.json that exists but cannot be read or parsed is left alone and
+// reported: saving would replace everything in it with what this caller knows.
 func Save(cfg *Config) error {
 	dir := DefaultDir()
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	if old := loadFile(); old != nil && old.RemoteAPIKey != "" && cfg.RemoteAPIKey == old.RemoteAPIKey &&
+	old, err := readFile()
+	if err != nil {
+		return fmt.Errorf("%w; correct or remove it first: nothing was saved", err)
+	}
+	if old != nil && old.RemoteAPIKey != "" && cfg.RemoteAPIKey == old.RemoteAPIKey &&
 		old.RemoteURL != "" && NormalizeRemoteURL(old.RemoteURL) != NormalizeRemoteURL(cfg.RemoteURL) {
 		cfg.RemoteAPIKey = ""
 		log.Printf("[config] remote_url changed: the stored remote API key was cleared; set it again for the new server")
@@ -433,24 +462,7 @@ func Save(cfg *Config) error {
 	if err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(dir, "sound.json.tmp-*") // created 0600
-	if err != nil {
-		return err
-	}
-	name := tmp.Name()
-	_, werr := tmp.Write(data)
-	if cerr := tmp.Close(); werr == nil {
-		werr = cerr
-	}
-	if werr != nil {
-		_ = os.Remove(name)
-		return werr
-	}
-	if err := os.Rename(name, ConfigPath()); err != nil {
-		_ = os.Remove(name)
-		return err
-	}
-	return nil
+	return fsutil.WriteFileAtomic(ConfigPath(), data, 0o600)
 }
 
 // ExpandPath expands ~ prefix to the user's home directory.

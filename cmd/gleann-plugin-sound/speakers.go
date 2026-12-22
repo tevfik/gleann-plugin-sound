@@ -81,14 +81,13 @@ Enrol each person with 15-30 s of clean speech in the room where you will record
 		Short: "Forget a voice",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			reg, err := speaker.LoadRegistry(speaker.DefaultPath())
-			if err != nil {
-				return err
-			}
-			if !reg.Remove(args[0]) {
-				return fmt.Errorf("no voice named %q", args[0])
-			}
-			return reg.Save()
+			_, err := speaker.Update(speaker.DefaultPath(), func(reg *speaker.Registry) error {
+				if !reg.Remove(args[0]) {
+					return fmt.Errorf("no voice named %q", args[0])
+				}
+				return nil
+			})
+			return err
 		},
 	}
 
@@ -193,14 +192,10 @@ func enrollClips(emb embedCloser, name string, clips [][]int16, maxWindows int) 
 	if len(samples) < 2 {
 		return fmt.Errorf("found only %d usable 5 s speech windows: record at least ~15 s of the person speaking", len(samples))
 	}
-	reg, err := speaker.LoadRegistry(speaker.DefaultPath())
+	reg, err := speaker.Update(speaker.DefaultPath(), func(reg *speaker.Registry) error {
+		return reg.Enroll(name, samples)
+	})
 	if err != nil {
-		return err
-	}
-	if err := reg.Enroll(name, samples); err != nil {
-		return err
-	}
-	if err := reg.Save(); err != nil {
 		return err
 	}
 	low := 2.0
