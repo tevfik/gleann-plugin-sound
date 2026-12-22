@@ -7,12 +7,12 @@ import (
 	"fmt"
 	"log"
 	"os"
-	"path/filepath"
 	"sync"
 
 	ort "github.com/yalue/onnxruntime_go"
 
 	"github.com/tevfik/gleann-plugin-sound/internal/core"
+	"github.com/tevfik/gleann-plugin-sound/internal/datadir"
 	"github.com/tevfik/gleann-plugin-sound/internal/ortrt"
 )
 
@@ -328,8 +328,5 @@ func sileroCandidates() []string {
 	if p := os.Getenv("GLEANN_SILERO_VAD"); p != "" {
 		c = append(c, p)
 	}
-	if home, err := os.UserHomeDir(); err == nil {
-		c = append(c, filepath.Join(home, ".gleann", "models", "silero_vad.onnx"))
-	}
-	return c
+	return append(c, datadir.Path("models", "silero_vad.onnx"))
 }

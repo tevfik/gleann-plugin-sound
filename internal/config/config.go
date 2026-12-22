@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/tevfik/gleann-plugin-sound/internal/datadir"
 	"github.com/tevfik/gleann-plugin-sound/internal/fsutil"
 )
 
@@ -333,25 +334,24 @@ func IsRefineModel(name string) bool {
 	return false
 }
 
-// DefaultDir returns the gleann config directory: ~/.gleann
+// DefaultDir returns the gleann config directory: $GLEANN_CONFIG_DIR, else ~/.gleann.
 func DefaultDir() string {
-	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".gleann")
+	return datadir.Dir()
 }
 
 // ModelsDir returns ~/.gleann/models
 func ModelsDir() string {
-	return filepath.Join(DefaultDir(), "models")
+	return datadir.Path("models")
 }
 
 // LibDir returns ~/.gleann/lib — used for auto-downloaded runtime libraries.
 func LibDir() string {
-	return filepath.Join(DefaultDir(), "lib")
+	return datadir.Path("lib")
 }
 
 // ConfigPath returns ~/.gleann/sound.json
 func ConfigPath() string {
-	return filepath.Join(DefaultDir(), "sound.json")
+	return datadir.Path("sound.json")
 }
 
 // Load reads the config from disk. Returns nil if not found.

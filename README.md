@@ -656,7 +656,7 @@ gleann build my-vault --docs ~/Documents/
 
 ### What `install` does
 
-The `install` command writes an entry to `~/.gleann/plugins.json`:
+The `install` command writes an entry to `~/.gleann/plugins.json` (with `GLEANN_CONFIG_DIR` set, to that directory, as gleann does):
 
 ```json
 {

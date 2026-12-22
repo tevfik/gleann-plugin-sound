@@ -20,6 +20,7 @@ import (
 	"github.com/tevfik/gleann-plugin-sound/internal/audio"
 	"github.com/tevfik/gleann-plugin-sound/internal/config"
 	"github.com/tevfik/gleann-plugin-sound/internal/core"
+	"github.com/tevfik/gleann-plugin-sound/internal/datadir"
 	"github.com/tevfik/gleann-plugin-sound/internal/hotkey"
 	"github.com/tevfik/gleann-plugin-sound/internal/keyboard"
 	"github.com/tevfik/gleann-plugin-sound/internal/pipeline"
@@ -402,8 +403,7 @@ func dictateLoopLive(
 		if !didType {
 			// Keep the audio of a session that typed nothing so it can be
 			// replayed: gleann-plugin-sound transcribe <file>.
-			if dir, derr := os.UserHomeDir(); derr == nil {
-				p := filepath.Join(dir, ".gleann", "last-dictation.wav")
+			if p := filepath.Join(datadir.Dir(), "last-dictation.wav"); filepath.IsAbs(p) {
 				if serr := meter.SaveWAV(p); serr == nil {
 					log.Printf("[dictate] audio of this session saved to %s", p)
 				}

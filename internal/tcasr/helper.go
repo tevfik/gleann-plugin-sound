@@ -26,6 +26,7 @@ import (
 	"time"
 
 	"github.com/tevfik/gleann-plugin-sound/internal/core"
+	"github.com/tevfik/gleann-plugin-sound/internal/datadir"
 )
 
 // HelperEnv overrides the helper location.
@@ -46,7 +47,7 @@ func FindHelper() (string, error) {
 	}
 	if home, err := os.UserHomeDir(); err == nil {
 		cands = append(cands,
-			filepath.Join(home, ".gleann", "bin", "gleann-asr-helper"),
+			datadir.Path("bin", "gleann-asr-helper"),
 			filepath.Join(home, ".local", "bin", "gleann-asr-helper"))
 	}
 	for _, c := range cands {

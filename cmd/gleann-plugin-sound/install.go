@@ -8,6 +8,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/tevfik/gleann-plugin-sound/internal/config"
+	"github.com/tevfik/gleann-plugin-sound/internal/datadir"
 	"github.com/tevfik/gleann-plugin-sound/internal/fsutil"
 	"github.com/tevfik/gleann-plugin-sound/internal/httpserver"
 	"github.com/tevfik/gleann-plugin-sound/internal/systools"
@@ -125,11 +126,7 @@ func installPlugin(cmd *cobra.Command, port int) error {
 	}
 
 	// Read existing registry.
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return fmt.Errorf("user home dir: %w", err)
-	}
-	pluginsFile := filepath.Join(home, ".gleann", "plugins.json")
+	pluginsFile := filepath.Join(datadir.Dir(), "plugins.json")
 
 	// The registry is edited as raw JSON: gleann owns fields this tool does not
 	// know (token, ...), on every entry and at the top level, and a typed

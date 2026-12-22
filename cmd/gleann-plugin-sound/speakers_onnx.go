@@ -13,6 +13,7 @@ import (
 
 	"github.com/tevfik/gleann-plugin-sound/internal/config"
 	"github.com/tevfik/gleann-plugin-sound/internal/core"
+	"github.com/tevfik/gleann-plugin-sound/internal/datadir"
 	"github.com/tevfik/gleann-plugin-sound/internal/speaker"
 )
 
@@ -20,8 +21,7 @@ func speakerModelPath(cfg *config.Config) string {
 	if cfg != nil && cfg.SpeakerModel != "" {
 		return config.ExpandPath(cfg.SpeakerModel)
 	}
-	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".gleann", "models", "nemo_en_titanet_small.onnx")
+	return datadir.Path("models", "nemo_en_titanet_small.onnx")
 }
 
 // Voice-print model published with sherpa-onnx (NVIDIA TitaNet-small, ONNX).

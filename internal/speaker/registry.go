@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/tevfik/gleann-plugin-sound/internal/datadir"
 	"github.com/tevfik/gleann-plugin-sound/internal/fsutil"
 )
 
@@ -30,8 +31,7 @@ type Registry struct {
 
 // DefaultPath is ~/.gleann/speakers.json.
 func DefaultPath() string {
-	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".gleann", "speakers.json")
+	return datadir.Path("speakers.json")
 }
 
 // LoadRegistry reads the file; a missing file is an empty registry.

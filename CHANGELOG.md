@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- The plugin follows `GLEANN_CONFIG_DIR` like gleann: `install` registers it in the `plugins.json` gleann reads, and
+  settings, models and libraries are kept there. Before, it always used `~/.gleann`, so gleann with that variable set
+  did not see the plugin. Files that exist only in `~/.gleann` are still found.
+
 ### Added
 
 - `gleann-plugin-sound deps` says whether ffmpeg is installed and prints the command that installs it on this system

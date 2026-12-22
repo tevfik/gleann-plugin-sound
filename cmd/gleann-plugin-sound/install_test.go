@@ -336,3 +336,20 @@ func TestDropRefineForRemote(t *testing.T) {
 		t.Errorf("whisper: %v", got)
 	}
 }
+
+// gleann reads plugins.json from GLEANN_CONFIG_DIR when that is set.
+func TestInstallFollowsConfigDir(t *testing.T) {
+	home, dir := t.TempDir(), t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("GLEANN_CONFIG_DIR", dir)
+	if err := installPlugin(installCmdWithRootFlags(), 8767); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "plugins.json")); err != nil {
+		t.Error(err)
+	}
+	if _, err := os.Stat(filepath.Join(home, ".gleann", "plugins.json")); err == nil {
+		t.Error("the plugin was registered in ~/.gleann")
+	}
+}
