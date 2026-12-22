@@ -502,7 +502,8 @@ set" is shown, and it is masked while typed), never logged. `sound.json` is writ
 on Linux and macOS (on Windows it relies on the profile directory's permissions). The key belongs to
 one server: **changing `remote_url` to a different server clears the stored key** (a cosmetic edit
 such as a trailing `/` or `/v1` keeps it) and says so; send a new key together with the new URL to
-keep one. Over HTTP (`PUT /settings`) `remote_url` and `remote_api_key` can be changed only when the
+keep one. For the same reason the stored key is not sent to another server named by `--remote-url` or
+`GLEANN_SOUND_REMOTE_URL`; pass that server's key in `GLEANN_SOUND_REMOTE_API_KEY`. Over HTTP (`PUT /settings`) `remote_url` and `remote_api_key` can be changed only when the
 plugin runs with an access token; without one use the TUI or edit `sound.json`. Redirects are never
 followed: a 3xx answer is an error naming the `Location`, so the key and audio go only to the
 configured URL.

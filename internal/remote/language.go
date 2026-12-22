@@ -128,8 +128,12 @@ func first(c []string) string {
 // guards cannot apply; the candidate list itself is the guard. It implements
 // core.Refiner.
 type langSession struct {
-	e     *Engine
-	codes []string // candidates; one entry is a forced language, none is auto
+	e *Engine
+	// request transcribes a piece: Engine.request, or requestRetry for a file.
+	// The detection always gets one attempt, as some servers answer verbose_json
+	// with a 500.
+	request func(ctx context.Context, pcm []int16, lang string, verbose bool) (reply, error)
+	codes   []string // candidates; one entry is a forced language, none is auto
 
 	mu     sync.Mutex
 	chosen string // the language in force once known
@@ -138,7 +142,7 @@ type langSession struct {
 }
 
 func (e *Engine) newSession(spec string) *langSession {
-	s := &langSession{e: e, codes: parseLanguages(spec)}
+	s := &langSession{e: e, request: e.request, codes: parseLanguages(spec)}
 	if len(s.codes) == 1 {
 		s.chosen = s.codes[0]
 	}
@@ -237,11 +241,11 @@ func (s *langSession) Refine(ctx context.Context, pcm []int16) (string, error) {
 			}
 		}
 		if s.undecided() { // too short to decide (or cancelled)
-			r, err := s.e.request(ctx, pcm, s.codes[0], false)
+			r, err := s.request(ctx, pcm, s.codes[0], false)
 			return r.text, err
 		}
 	}
-	r, err := s.e.request(ctx, pcm, s.chosen, false)
+	r, err := s.request(ctx, pcm, s.chosen, false)
 	if err == nil && s.chosen == "" && r.language != "" && s.seen == "" {
 		s.seen = r.language
 	}

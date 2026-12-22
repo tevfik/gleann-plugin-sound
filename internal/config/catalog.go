@@ -64,17 +64,17 @@ func Catalog() *settings.Catalog {
 			}
 			return out
 		},
-		Download: func(_ context.Context, id string, report func(settings.Progress)) error {
+		Download: func(ctx context.Context, id string, report func(settings.Progress)) error {
 			if id == onnxRuntimeID {
 				report(settings.Progress{Message: "downloading ONNX Runtime"})
-				_, err := DownloadONNXRuntime()
+				_, err := DownloadONNXRuntimeContext(ctx)
 				return err
 			}
 			m := FindModel(id)
 			if m == nil {
 				return fmt.Errorf("unknown model %q", id)
 			}
-			err := DownloadModelWithProgress(*m, func(p DownloadProgress) {
+			err := DownloadModelContext(ctx, *m, func(p DownloadProgress) {
 				msg := p.Message
 				if msg == "" && p.TotalFiles > 1 {
 					msg = fmt.Sprintf("file %d of %d: %s", p.FileIndex, p.TotalFiles, p.FileName)

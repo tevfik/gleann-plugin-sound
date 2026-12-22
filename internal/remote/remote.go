@@ -84,6 +84,10 @@ type Options struct {
 
 // Resolve merges the sources in order of precedence: flags, environment,
 // sound.json. cfg may be nil.
+//
+// The key in sound.json belongs to the server named there: when a flag or the
+// environment names another server, the stored key is not sent to it (Save
+// follows the same rule). A key without a stored URL goes with any server.
 func Resolve(cfg *config.Config, flagURL, flagModel string) Options {
 	var o Options
 	if cfg != nil {
@@ -110,6 +114,12 @@ func Resolve(cfg *config.Config, flagURL, flagModel string) Options {
 	}
 	if flagModel != "" {
 		o.Model = flagModel
+	}
+	if cfg != nil && cfg.RemoteAPIKey != "" && cfg.RemoteURL != "" && os.Getenv(EnvAPIKey) == "" &&
+		config.NormalizeRemoteURL(o.URL) != config.NormalizeRemoteURL(cfg.RemoteURL) {
+		log.Printf("[remote] the API key in sound.json belongs to %s and is not sent to %s; set %s for that server",
+			Redact(cfg.RemoteURL), Redact(o.URL), EnvAPIKey)
+		o.APIKey = ""
 	}
 	return o
 }
@@ -396,6 +406,7 @@ func (e *Engine) TranscribePCMWith(ctx context.Context, pcm []int16, fc pipeline
 // the whole file (see langSession.detectFile), as the whisper backend does.
 func (e *Engine) TranscribePCMLang(ctx context.Context, pcm []int16, fc pipeline.FileConfig, lang string) ([]core.Segment, string, error) {
 	sess := e.newSession(lang)
+	sess.request = e.requestRetry // a live session does not wait: the next utterance is due
 	sess.detectFile(ctx, pcm)
 	vad, closeVAD := audio.OpenVAD()
 	defer closeVAD()
@@ -523,6 +534,34 @@ func (e *Engine) request(ctx context.Context, pcm []int16, lang string, verbose 
 	}
 }
 
+// transientError marks a failure that may not repeat: a broken connection, a
+// timeout, or a 5xx answer other than the busy 503.
+type transientError struct{ error }
+
+func (e *transientError) Unwrap() error { return e.error }
+
+// fileRetryDelays are the pauses before a piece of a file is sent again after
+// a transient failure. Without a retry one dropped connection would throw away
+// the hours of audio already transcribed.
+var fileRetryDelays = []time.Duration{time.Second, 4 * time.Second}
+
+// requestRetry is request, repeated after transient failures.
+func (e *Engine) requestRetry(ctx context.Context, pcm []int16, lang string, verbose bool) (reply, error) {
+	for i := 0; ; i++ {
+		r, err := e.request(ctx, pcm, lang, verbose)
+		var te *transientError
+		if err == nil || i >= len(fileRetryDelays) || ctx.Err() != nil || !errors.As(err, &te) {
+			return r, err
+		}
+		log.Printf("[remote] %v; sending the piece again in %s", err, fileRetryDelays[i])
+		select {
+		case <-ctx.Done():
+			return r, err
+		case <-time.After(fileRetryDelays[i]):
+		}
+	}
+}
+
 // busyDelay reports whether resp says the server is busy (503, 429) and how
 // long to wait before the next attempt (Retry-After in seconds, capped; else
 // busyRetry). It returns -1 for any other answer.
@@ -557,11 +596,14 @@ func (e *Engine) attempt(ctx context.Context, payload []byte, contentType, lang 
 
 	resp, err := e.client.Do(req)
 	if err != nil {
-		return reply{}, retryAfter, e.requestError(ctx, err)
+		return reply{}, retryAfter, &transientError{e.requestError(ctx, err)}
 	}
 	defer resp.Body.Close()
 	retryAfter = busyDelay(resp)
 	r, err := e.answer(ctx, resp, lang, verbose)
+	if err != nil && resp.StatusCode >= 500 && retryAfter < 0 {
+		err = &transientError{err}
+	}
 	return r, retryAfter, err
 }
 
@@ -589,7 +631,7 @@ func (e *Engine) answer(ctx context.Context, resp *http.Response, lang string, v
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, e.maxResp+1))
 	if err != nil {
-		return reply{}, e.requestError(ctx, err)
+		return reply{}, &transientError{e.requestError(ctx, err)}
 	}
 	if int64(len(data)) > e.maxResp {
 		return reply{}, fmt.Errorf("openai backend: response larger than %d bytes", e.maxResp)

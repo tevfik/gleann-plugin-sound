@@ -27,7 +27,7 @@ func newUpdateCmd() *cobra.Command {
 		Short:   "Update this binary from the latest GitHub release",
 		Long: `Replaces this binary with the latest GitHub release of the same build
 flavour (stub, whisper, onnx or whisper-onnx), verified against the release's
-checksums.txt. A flavour with no published build is never swapped for another one:
+checksums.txt; a release without a checksum for the archive is not installed. A flavour with no published build is never swapped for another one:
 rebuild it instead (make build-all).
 
 Models, ~/.gleann/sound.json, enrolled voices and the gleann-asr-helper sidecar are
@@ -66,12 +66,8 @@ func runUpdate(ctx context.Context, check, force bool) error {
 	if resolved, err := filepath.EvalSymlinks(dest); err == nil {
 		dest = resolved
 	}
-	verified, err := selfupdate.Install(ctx, rel, updateRepo, buildinfo.Flavor, dest)
-	if err != nil {
+	if err := selfupdate.Install(ctx, rel, updateRepo, buildinfo.Flavor, dest); err != nil {
 		return fmt.Errorf("update: %w", err)
-	}
-	if !verified {
-		fmt.Fprintln(os.Stderr, "warning: no checksum published for this release; archive not verified")
 	}
 	fmt.Printf("updated %s to %s. Restart running servers (plugin-serve, dictate daemon) to use it.\n", dest, rel.Tag)
 	return nil

@@ -3,6 +3,7 @@ package config
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"net/http"
@@ -73,7 +74,7 @@ func goodEntries() []fakeEntry {
 func TestInstallONNXRuntime_ExtractsExpectedFiles(t *testing.T) {
 	pkg := fakeNupkg(t, goodEntries())
 	dir := t.TempDir()
-	path, err := installONNXRuntime(testInfo(serve(t, pkg), sumHex(pkg)), dir)
+	path, err := installONNXRuntime(context.Background(), testInfo(serve(t, pkg), sumHex(pkg)), dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +99,7 @@ func TestInstallONNXRuntime_ExtractsExpectedFiles(t *testing.T) {
 func TestInstallONNXRuntime_ShaMismatch(t *testing.T) {
 	pkg := fakeNupkg(t, goodEntries())
 	dir := t.TempDir()
-	_, err := installONNXRuntime(testInfo(serve(t, pkg), strings.Repeat("0", 64)), dir)
+	_, err := installONNXRuntime(context.Background(), testInfo(serve(t, pkg), strings.Repeat("0", 64)), dir)
 	if err == nil || !strings.Contains(err.Error(), "sha256") {
 		t.Fatalf("want sha256 error, got %v", err)
 	}
@@ -112,7 +113,7 @@ func TestInstallONNXRuntime_RejectsZipSlip(t *testing.T) {
 		entries := append(goodEntries(), fakeEntry{bad, "evil"})
 		pkg := fakeNupkg(t, entries)
 		dir := t.TempDir()
-		_, err := installONNXRuntime(testInfo(serve(t, pkg), sumHex(pkg)), dir)
+		_, err := installONNXRuntime(context.Background(), testInfo(serve(t, pkg), sumHex(pkg)), dir)
 		if err == nil || !strings.Contains(err.Error(), "unsafe") {
 			t.Fatalf("%q: want unsafe-path error, got %v", bad, err)
 		}
@@ -124,7 +125,7 @@ func TestInstallONNXRuntime_RejectsZipSlip(t *testing.T) {
 
 func TestInstallONNXRuntime_MissingEntry(t *testing.T) {
 	pkg := fakeNupkg(t, []fakeEntry{{"build/x", "y"}})
-	_, err := installONNXRuntime(testInfo(serve(t, pkg), sumHex(pkg)), t.TempDir())
+	_, err := installONNXRuntime(context.Background(), testInfo(serve(t, pkg), sumHex(pkg)), t.TempDir())
 	if err == nil || !strings.Contains(err.Error(), "not found") {
 		t.Fatalf("want not-found error, got %v", err)
 	}
@@ -135,7 +136,7 @@ func TestInstallONNXRuntime_EntryTooLarge(t *testing.T) {
 	info := testInfo(serve(t, pkg), sumHex(pkg))
 	info.maxEntryBytes = 2 // "LIB" is 3 bytes
 	dir := t.TempDir()
-	if _, err := installONNXRuntime(info, dir); err == nil || !strings.Contains(err.Error(), "too large") {
+	if _, err := installONNXRuntime(context.Background(), info, dir); err == nil || !strings.Contains(err.Error(), "too large") {
 		t.Fatalf("want too-large error, got %v", err)
 	}
 	if ents, _ := os.ReadDir(dir); len(ents) != 0 {
@@ -146,7 +147,7 @@ func TestInstallONNXRuntime_EntryTooLarge(t *testing.T) {
 func TestInstallONNXRuntime_HTTPError(t *testing.T) {
 	srv := httptest.NewServer(http.NotFoundHandler())
 	defer srv.Close()
-	if _, err := installONNXRuntime(testInfo(srv.URL, strings.Repeat("0", 64)), t.TempDir()); err == nil {
+	if _, err := installONNXRuntime(context.Background(), testInfo(srv.URL, strings.Repeat("0", 64)), t.TempDir()); err == nil {
 		t.Fatal("want error on 404")
 	}
 }
@@ -178,7 +179,7 @@ func TestONNXRuntimeInfoFor_Unsupported(t *testing.T) {
 			t.Fatalf("%v should be unsupported", p)
 		}
 	}
-	if _, err := installONNXRuntime(nil, t.TempDir()); err == nil {
+	if _, err := installONNXRuntime(context.Background(), nil, t.TempDir()); err == nil {
 		t.Fatal("nil info must error")
 	}
 }

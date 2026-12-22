@@ -82,9 +82,8 @@ func TestInstallReplacesBinaryAfterChecksum(t *testing.T) {
 	if err != nil || rel.Tag != "v1.4.0" {
 		t.Fatalf("latest: %v %v", rel, err)
 	}
-	ok, err := Install(context.Background(), rel, bin, "whisper-onnx", dest)
-	if err != nil || !ok {
-		t.Fatalf("install: verified=%v err=%v", ok, err)
+	if err := Install(context.Background(), rel, bin, "whisper-onnx", dest); err != nil {
+		t.Fatalf("install: %v", err)
 	}
 	if b, _ := os.ReadFile(dest); string(b) != "NEW" {
 		t.Fatalf("dest = %q", b)
@@ -96,7 +95,7 @@ func TestInstallNeverSwapsFlavour(t *testing.T) {
 	dest := filepath.Join(t.TempDir(), bin)
 	_ = os.WriteFile(dest, []byte("OLD"), 0o755)
 	rel, _ := Latest(context.Background(), "tevfik", bin)
-	if _, err := Install(context.Background(), rel, bin, "whisper-onnx", dest); err == nil || !strings.Contains(err.Error(), "whisper-onnx") {
+	if err := Install(context.Background(), rel, bin, "whisper-onnx", dest); err == nil || !strings.Contains(err.Error(), "whisper-onnx") {
 		t.Fatalf("err = %v", err)
 	}
 	if b, _ := os.ReadFile(dest); string(b) != "OLD" {
@@ -110,7 +109,7 @@ func TestInstallKeepsOldBinaryOnChecksumMismatch(t *testing.T) {
 	dest := filepath.Join(dir, bin)
 	_ = os.WriteFile(dest, []byte("OLD"), 0o755)
 	rel, _ := Latest(context.Background(), "tevfik", bin)
-	if _, err := Install(context.Background(), rel, bin, "whisper", dest); err == nil || !strings.Contains(err.Error(), "checksum mismatch") {
+	if err := Install(context.Background(), rel, bin, "whisper", dest); err == nil || !strings.Contains(err.Error(), "checksum mismatch") {
 		t.Fatalf("err = %v", err)
 	}
 	if b, _ := os.ReadFile(dest); string(b) != "OLD" {
@@ -118,5 +117,38 @@ func TestInstallKeepsOldBinaryOnChecksumMismatch(t *testing.T) {
 	}
 	if es, _ := os.ReadDir(dir); len(es) != 1 {
 		t.Errorf("leftover files: %v", es)
+	}
+}
+
+// A release that is still being published (or was altered) has no usable
+// checksum; its archive must not be installed unchecked.
+func TestInstallRefusesAReleaseWithoutChecksum(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		edit func(*Release)
+	}{
+		{"no checksums.txt", func(r *Release) { r.Assets = r.Assets[:1] }},
+		{"asset not listed", func(r *Release) { r.Assets[0].Name = AssetName(bin, "stub", r.Tag) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			release(t, "whisper", "NEW", "")
+			dest := filepath.Join(t.TempDir(), bin)
+			_ = os.WriteFile(dest, []byte("OLD"), 0o755)
+			rel, err := Latest(context.Background(), "tevfik", bin)
+			if err != nil {
+				t.Fatal(err)
+			}
+			tc.edit(rel)
+			flavor := "whisper"
+			if tc.name == "asset not listed" {
+				flavor = "stub"
+			}
+			if err := Install(context.Background(), rel, bin, flavor, dest); err == nil || !strings.Contains(err.Error(), "no checksum") {
+				t.Fatalf("err = %v", err)
+			}
+			if b, _ := os.ReadFile(dest); string(b) != "OLD" {
+				t.Fatalf("dest = %q", b)
+			}
+		})
 	}
 }

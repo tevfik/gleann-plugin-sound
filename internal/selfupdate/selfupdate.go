@@ -130,6 +130,9 @@ func pickAsset(rel *Release, binary, flavor string) (Asset, error) {
 		rel.Tag, flavor, runtime.GOOS, runtime.GOARCH, want)
 }
 
+// expectedSum returns the published sha256 of asset. A release without a
+// checksums file, or one that does not list the asset, is an error: the release
+// is incomplete (still being published) or was tampered with.
 func expectedSum(ctx context.Context, rel *Release, asset string) (string, error) {
 	for _, a := range rel.Assets {
 		n := strings.ToLower(a.Name)
@@ -148,53 +151,55 @@ func expectedSum(ctx context.Context, rel *Release, asset string) (string, error
 				return strings.ToLower(f[0]), nil
 			}
 		}
+		if err := sc.Err(); err != nil {
+			return "", err
+		}
 	}
-	return "", nil
+	return "", fmt.Errorf("release %s publishes no checksum for %s", rel.Tag, asset)
 }
 
 // Install downloads the release asset of this flavour and platform, verifies it against
-// the published checksums (when there are any) and replaces dest with it. The
-// old file is restored on failure. verified reports a checksum match.
-func Install(ctx context.Context, rel *Release, binary, flavor, dest string) (verified bool, err error) {
+// the published checksums and replaces dest with it. Without a matching
+// checksum nothing is installed. The old file is restored on failure.
+func Install(ctx context.Context, rel *Release, binary, flavor, dest string) error {
 	asset, err := pickAsset(rel, binary, flavor)
 	if err != nil {
-		return false, err
+		return err
+	}
+	want, err := expectedSum(ctx, rel, asset.Name)
+	if err != nil {
+		return fmt.Errorf("checksums: %w", err)
 	}
 	resp, err := get(ctx, asset.URL)
 	if err != nil {
-		return false, err
+		return err
 	}
 	defer resp.Body.Close()
 	data, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return false, err
+		return err
 	}
-	if want, err := expectedSum(ctx, rel, asset.Name); err != nil {
-		return false, fmt.Errorf("checksums: %w", err)
-	} else if want != "" {
-		h := sha256.Sum256(data)
-		if got := hex.EncodeToString(h[:]); got != want {
-			return false, fmt.Errorf("checksum mismatch for %s: got %s, want %s", asset.Name, got, want)
-		}
-		verified = true
+	h := sha256.Sum256(data)
+	if got := hex.EncodeToString(h[:]); got != want {
+		return fmt.Errorf("checksum mismatch for %s: got %s, want %s", asset.Name, got, want)
 	}
 
 	tmp := filepath.Join(filepath.Dir(dest), "."+filepath.Base(dest)+".new")
 	defer os.Remove(tmp)
 	if err := extract(data, binary, tmp); err != nil {
-		return false, err
+		return err
 	}
 	old := dest + ".old"
 	_ = os.Remove(old)
 	if err := os.Rename(dest, old); err != nil {
-		return false, fmt.Errorf("move old binary aside: %w", err)
+		return fmt.Errorf("move old binary aside: %w", err)
 	}
 	if err := os.Rename(tmp, dest); err != nil {
 		_ = os.Rename(old, dest)
-		return false, fmt.Errorf("install new binary: %w", err)
+		return fmt.Errorf("install new binary: %w", err)
 	}
 	_ = os.Remove(old)
-	return verified, nil
+	return nil
 }
 
 func extract(archive []byte, binary, dest string) error {

@@ -7,6 +7,9 @@
 - Without an access token every route except `/health` refuses a request whose `Origin` is not a loopback name (403), as
   `/live` already did: a web page could post recordings to `/convert`. Requests without `Origin` (gleann and other
   native clients) are not affected.
+- The API key stored in `sound.json` is no longer sent to a different server named by `--remote-url` or
+  `GLEANN_SOUND_REMOTE_URL`. Give that server's key in `GLEANN_SOUND_REMOTE_API_KEY`.
+- `update` installs nothing when the release has no checksum for the archive; it used to warn and install.
 - The HTTP server gives a client 10 s to send its request headers.
 
 ### Fixed
@@ -27,6 +30,10 @@
   corrected).
 - `speakers.json` is written atomically, always with mode 0600, and changed under a lock (`speakers.json.lock`), so
   concurrent enrolments keep every voice and no reader sees a partial file.
+- Transcribing a file through a remote server survives a dropped connection, a timeout or a 5xx answer: the piece is
+  sent up to two more times. A busy server (503, 429) still follows `GLEANN_SOUND_REMOTE_BUSY_WAIT`.
+- Model and ONNX Runtime downloads fail when the server sends nothing for a minute, instead of hanging; downloads
+  started through `/models` stop with the server.
 - `install` refuses to replace a `plugins.json` that exists but cannot be read.
 
 ### Changed

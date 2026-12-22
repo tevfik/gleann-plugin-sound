@@ -1,6 +1,7 @@
 package config
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -63,6 +64,11 @@ func DownloadModel(model WhisperModel, onProgress func(string)) error {
 
 // DownloadModelWithProgress downloads a WhisperModel with detailed progress updates.
 func DownloadModelWithProgress(model WhisperModel, cb func(DownloadProgress)) error {
+	return DownloadModelContext(context.Background(), model, cb)
+}
+
+// DownloadModelContext is DownloadModelWithProgress that stops when ctx ends.
+func DownloadModelContext(ctx context.Context, model WhisperModel, cb func(DownloadProgress)) error {
 	dir := ModelsDir()
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return fmt.Errorf("create models dir: %w", err)
@@ -109,7 +115,7 @@ func DownloadModelWithProgress(model WhisperModel, cb func(DownloadProgress)) er
 				})
 			}
 
-			err := HTTPDownloadVerified(bf.URL, dest, bf.SHA256, func(read, total int64, speed float64) {
+			err := httpDownload(ctx, bf.URL, dest, bf.SHA256, func(read, total int64, speed float64) {
 				if cb != nil {
 					pct := 0.0
 					if total > 0 {
@@ -159,7 +165,7 @@ func DownloadModelWithProgress(model WhisperModel, cb func(DownloadProgress)) er
 		})
 	}
 
-	return HTTPDownloadVerified(model.URL, dest, model.SHA256, func(read, total int64, speed float64) {
+	return httpDownload(ctx, model.URL, dest, model.SHA256, func(read, total int64, speed float64) {
 		if cb != nil {
 			pct := 0.0
 			if total > 0 {
@@ -194,16 +200,19 @@ func HTTPDownloadWithProgress(url, dest string, progress func(read, total int64,
 // body is hashed while it streams into dest+".tmp", and unless the digest
 // equals wantSHA256 (hex, case-insensitive) the .tmp is removed, dest is not
 // created and the error names the file, got and want. An empty wantSHA256
-// downloads without a check.
+// downloads without a check. A server that sends nothing for
+// downloadIdleTimeout ends the download with an error.
 func HTTPDownloadVerified(url, dest, wantSHA256 string, progress func(read, total int64, speed float64)) error {
-	client := &http.Client{
-		Timeout: 0, // No global timeout for large model downloads
-	}
-	resp, err := client.Get(url)
+	return httpDownload(context.Background(), url, dest, wantSHA256, progress)
+}
+
+func httpDownload(ctx context.Context, url, dest, wantSHA256 string, progress func(read, total int64, speed float64)) error {
+	body, err := getIdle(ctx, url)
 	if err != nil {
 		return err
 	}
-	defer resp.Body.Close()
+	defer body.Close()
+	resp := body.resp
 
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("HTTP %d for %s", resp.StatusCode, url)
@@ -227,7 +236,7 @@ func HTTPDownloadVerified(url, dest, wantSHA256 string, progress func(read, tota
 	lastReport := time.Now()
 
 	for {
-		n, rErr := resp.Body.Read(buf)
+		n, rErr := body.Read(buf)
 		if n > 0 {
 			if _, wErr := f.Write(buf[:n]); wErr != nil {
 				f.Close()

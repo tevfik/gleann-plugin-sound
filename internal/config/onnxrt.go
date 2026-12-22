@@ -2,6 +2,7 @@ package config
 
 import (
 	"archive/zip"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -124,6 +125,11 @@ func IsONNXRuntimeDownloaded() bool {
 // current platform from the official NuGet package into ~/.gleann/lib/.
 // Returns the library path.
 func DownloadONNXRuntime() (string, error) {
+	return DownloadONNXRuntimeContext(context.Background())
+}
+
+// DownloadONNXRuntimeContext is DownloadONNXRuntime that stops when ctx ends.
+func DownloadONNXRuntimeContext(ctx context.Context) (string, error) {
 	info := GetONNXRuntimeInfo()
 	if info == nil {
 		return "", fmt.Errorf("no official ONNX Runtime %s package for %s/%s: install it manually and set ORT_LIB_PATH",
@@ -134,7 +140,7 @@ func DownloadONNXRuntime() (string, error) {
 		return destPath, nil
 	}
 	log.Printf("[onnx] downloading ONNX Runtime v%s for %s/%s...", ONNXRuntimeVersion, runtime.GOOS, runtime.GOARCH)
-	path, err := installONNXRuntime(info, LibDir())
+	path, err := installONNXRuntime(ctx, info, LibDir())
 	if err != nil {
 		return "", err
 	}
@@ -144,7 +150,7 @@ func DownloadONNXRuntime() (string, error) {
 
 // installONNXRuntime downloads info.URL, verifies its sha256 while streaming,
 // and only then extracts info.Files into destDir.
-func installONNXRuntime(info *ONNXRuntimeInfo, destDir string) (string, error) {
+func installONNXRuntime(ctx context.Context, info *ONNXRuntimeInfo, destDir string) (string, error) {
 	if info == nil {
 		return "", fmt.Errorf("unsupported platform: %s/%s", runtime.GOOS, runtime.GOARCH)
 	}
@@ -158,7 +164,7 @@ func installONNXRuntime(info *ONNXRuntimeInfo, destDir string) (string, error) {
 	defer os.Remove(pkg.Name())
 	defer pkg.Close()
 
-	if err := downloadVerified(info.URL, info.SHA256, pkg); err != nil {
+	if err := downloadVerified(ctx, info.URL, info.SHA256, pkg); err != nil {
 		return "", err
 	}
 	if err := extractNupkg(pkg.Name(), info, destDir); err != nil {
@@ -169,17 +175,18 @@ func installONNXRuntime(info *ONNXRuntimeInfo, destDir string) (string, error) {
 
 // downloadVerified streams url into w, hashing on the way, and fails unless
 // the sha256 matches want.
-func downloadVerified(url, want string, w io.Writer) error {
-	resp, err := http.Get(url)
+func downloadVerified(ctx context.Context, url, want string, w io.Writer) error {
+	body, err := getIdle(ctx, url)
 	if err != nil {
 		return fmt.Errorf("download ONNX Runtime: %w", err)
 	}
-	defer resp.Body.Close()
+	defer body.Close()
+	resp := body.resp
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("download ONNX Runtime: HTTP %s", resp.Status)
 	}
 	h := sha256.New()
-	n, err := io.Copy(io.MultiWriter(w, h), io.LimitReader(resp.Body, onnxMaxPkgBytes+1))
+	n, err := io.Copy(io.MultiWriter(w, h), io.LimitReader(body, onnxMaxPkgBytes+1))
 	if err != nil {
 		return fmt.Errorf("download ONNX Runtime: %w", err)
 	}
