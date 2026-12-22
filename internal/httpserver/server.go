@@ -854,6 +854,12 @@ func (s *Server) handleConvert(w http.ResponseWriter, r *http.Request) {
 				s.writeTooLong(w)
 				return
 			}
+			// A video without sound, a damaged stream: a 500 would have gleann
+			// send the file again with every sync.
+			if errors.Is(err, core.ErrUndecodable) {
+				writeError(w, http.StatusUnprocessableEntity, err.Error())
+				return
+			}
 			// A supervised engine whose helper died: temporary, not a 500.
 			if s.refinerRefused(w, err) {
 				return

@@ -7,6 +7,8 @@
 - The plugin follows `GLEANN_CONFIG_DIR` like gleann: `install` registers it in the `plugins.json` gleann reads, and
   settings, models and libraries are kept there. Before, it always used `~/.gleann`, so gleann with that variable set
   did not see the plugin. Files that exist only in `~/.gleann` are still found.
+- A video without an audio track (a screen recording) and a file that cannot be decoded are answered with 422 instead of
+  500. gleann took the 500 for a failing plugin and sent the file again with every sync.
 
 ### Added
 

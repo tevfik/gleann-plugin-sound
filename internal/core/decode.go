@@ -113,7 +113,13 @@ func DecodeFile(ctx context.Context, path string) ([]int16, error) {
 			if len(msg) > 200 {
 				msg = msg[:200]
 			}
-			return nil, fmt.Errorf("ffmpeg cannot decode this file (no audio stream, corrupt or unsupported): %s: %w", msg, waitErr)
+			if ctx.Err() != nil || cmd.ProcessState.ExitCode() < 0 { // stopped, not refused
+				return nil, fmt.Errorf("ffmpeg decode failed: %s: %w", msg, waitErr)
+			}
+			if strings.Contains(msg, "does not contain any stream") {
+				return nil, fmt.Errorf("%w: it has no audio track", ErrUndecodable)
+			}
+			return nil, fmt.Errorf("%w (corrupt or unsupported): %s: %w", ErrUndecodable, msg, waitErr)
 		}
 		return nil, fmt.Errorf("ffmpeg decode failed: %w", waitErr)
 	}
@@ -122,6 +128,10 @@ func DecodeFile(ctx context.Context, path string) ([]int16, error) {
 	}
 	return pcm, nil
 }
+
+// ErrUndecodable reports a file ffmpeg gets no audio from: the file is the
+// problem, and trying it again gives the same answer.
+var ErrUndecodable = errors.New("ffmpeg cannot decode this file")
 
 // limitedBuffer keeps the first 4 KiB written to it (ffmpeg's error text).
 type limitedBuffer struct{ b []byte }

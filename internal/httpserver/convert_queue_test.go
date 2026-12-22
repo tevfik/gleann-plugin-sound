@@ -3,6 +3,7 @@ package httpserver
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"mime/multipart"
 	"net/http"
@@ -282,5 +283,23 @@ func TestReceiveUploadErrorsAndFields(t *testing.T) {
 	}
 	if es, _ := os.ReadDir(s.uploadDir()); len(es) != 0 {
 		t.Errorf("left behind: %v", es)
+	}
+}
+
+type undecodableEngine struct{ fakeEngine }
+
+func (undecodableEngine) TranscribeFile(context.Context, string) ([]core.Segment, error) {
+	return nil, fmt.Errorf("whisper: %w: it has no audio track", core.ErrUndecodable)
+}
+
+// A file without usable audio is the file's fault (422), not a failing plugin.
+func TestConvertUndecodableFileIs422(t *testing.T) {
+	s := New(func() (core.Transcriber, error) { return &undecodableEngine{}, nil }, "", 0)
+	s.SetDecoder(func(context.Context, string) ([]int16, error) { return make([]int16, 16000), nil })
+	ts := httptest.NewServer(s.Handler())
+	defer ts.Close()
+	code, body := send(t, form(t, ts.URL, "a.wav", nil))
+	if code != http.StatusUnprocessableEntity || !strings.Contains(body, "no audio track") {
+		t.Errorf("%d %s, want 422 with the reason", code, body)
 	}
 }

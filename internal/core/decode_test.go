@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -84,5 +85,28 @@ func TestDecodeFileOddAndChunkBoundaries(t *testing.T) {
 	pcm, err := DecodeFile(context.Background(), "ignored.wav")
 	if err != nil || len(pcm) != 300000 {
 		t.Fatalf("pcm %d err %v, want 300000 samples", len(pcm), err)
+	}
+}
+
+// ffmpeg refusing the file is ErrUndecodable; ffmpeg being stopped is not.
+func TestDecodeFileUndecodable(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	script := func(body string) {
+		if err := os.WriteFile(filepath.Join(dir, "ffmpeg"), []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	script("echo 'Output file does not contain any stream' >&2; exit 234")
+	if _, err := DecodeFile(context.Background(), "a.mp4"); !errors.Is(err, ErrUndecodable) || !strings.Contains(err.Error(), "no audio track") {
+		t.Errorf("no audio track: %v", err)
+	}
+	script("echo 'Invalid data found' >&2; exit 183")
+	if _, err := DecodeFile(context.Background(), "a.mp4"); !errors.Is(err, ErrUndecodable) {
+		t.Errorf("damaged file: %v", err)
+	}
+	script("echo busy >&2; kill -9 $$")
+	if _, err := DecodeFile(context.Background(), "a.mp4"); err == nil || errors.Is(err, ErrUndecodable) {
+		t.Errorf("killed ffmpeg: %v", err)
 	}
 }
