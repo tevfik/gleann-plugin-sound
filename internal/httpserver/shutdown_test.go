@@ -34,6 +34,11 @@ func TestServeReturnsNilAfterShutdown(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
+	s.srvMu.Lock()
+	if s.srv == nil || s.srv.ReadHeaderTimeout <= 0 {
+		t.Error("clients may take forever to send their headers")
+	}
+	s.srvMu.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if err := s.Shutdown(ctx); err != nil {

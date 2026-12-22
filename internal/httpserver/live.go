@@ -110,9 +110,10 @@ func isLoopback(host string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
-// originAllowed is the cross-site check for /live when no token protects it: a
-// browser sends Origin on WebSocket upgrades, and a page from another site must
-// not drive the local recogniser. A missing Origin (native clients) is allowed.
+// originAllowed is the cross-site check for a server without a token: a browser
+// sends Origin on WebSocket upgrades and on posts, and a page from another site
+// must not drive the local recogniser. A missing Origin (native clients, the
+// gleann host) is allowed.
 func originAllowed(r *http.Request) bool {
 	o := r.Header.Get("Origin")
 	if o == "" {
@@ -167,7 +168,9 @@ func hostIsLoopback(r *http.Request) bool {
 // serves requests addressed to a loopback Host (DNS rebinding), and when a
 // token is configured it must be presented. A request that presents a valid
 // token is exempt from the Host check: DNS rebinding cannot know the token,
-// and a TLS reverse proxy forwards its public Host name.
+// and a TLS reverse proxy forwards its public Host name. Without a token, a
+// request a browser sends for a page of another site (its Origin says so) is
+// refused: a plain form post needs no CORS permission to reach /convert.
 func (s *Server) guard(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/health" {
@@ -180,6 +183,10 @@ func (s *Server) guard(next http.Handler) http.Handler {
 		}
 		if !s.authorized(r) {
 			writeError(w, http.StatusUnauthorized, "invalid or missing token")
+			return
+		}
+		if !s.hasToken() && !originAllowed(r) {
+			writeError(w, http.StatusForbidden, "Origin is not a loopback name")
 			return
 		}
 		next.ServeHTTP(w, r)
@@ -199,10 +206,6 @@ func (s *Server) authorizedConfig(r *http.Request) bool {
 func (s *Server) handleLive(w http.ResponseWriter, r *http.Request) {
 	if !s.authorized(r) {
 		writeError(w, http.StatusUnauthorized, "invalid or missing token")
-		return
-	}
-	if !s.hasToken() && !originAllowed(r) {
-		writeError(w, http.StatusForbidden, "Origin is not a loopback name")
 		return
 	}
 	select {

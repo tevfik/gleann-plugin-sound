@@ -2,8 +2,21 @@
 
 ## [Unreleased]
 
+### Security
+
+- Without an access token every route except `/health` refuses a request whose `Origin` is not a loopback name (403), as
+  `/live` already did: a web page could post recordings to `/convert`. Requests without `Origin` (gleann and other
+  native clients) are not affected.
+- The HTTP server gives a client 10 s to send its request headers.
+
 ### Fixed
 
+- `/live` sessions start while a `/convert` is running. `/convert` requests waiting for their turn end when their
+  client leaves, and the 30 minute limit counts from when a file's transcription starts.
+- With a refiner, at most two `/convert` requests hold a decoded recording in memory; the others wait.
+- `/convert` never answers 200 with the partial text of a transcription that was cut off.
+- Uploads are written once, to the staging directory; the second copy in the temp directory, which could survive a hard
+  stop, is gone.
 - A `gleann-asr-helper` that hangs no longer blocks refinement and shutdown for good: callers are released when their
   request ends, and a helper that does not answer within 2 minutes plus ten times the audio's length is killed and
   replaced. A caller that gives up does not cost the others the loaded model.

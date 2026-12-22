@@ -695,6 +695,8 @@ The model is loaded **lazily** on the first `/convert` request, so the server st
   a loopback name (`localhost`, any case, optional trailing dot, `127.0.0.0/8`, `::1`) gets `403` (DNS
   rebinding). A request with a valid token skips this check, so a TLS reverse proxy that forwards its public
   `Host` works. `/health` is exempt.
+- Without a token, a request whose `Origin` header names another site than a loopback one gets `403` on every route
+  except `/health`: a web page must not drive the local server. Requests without `Origin` (gleann, `curl`) are fine.
 - With no token at all the server behaves as before and logs a warning at start-up, so older gleann
   versions (which send no token) keep working.
 

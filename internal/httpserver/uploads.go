@@ -3,8 +3,11 @@ package httpserver
 import (
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log"
+	"net/http"
+	"net/url"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -164,6 +167,127 @@ func (s *Server) sweepUploads() {
 			log.Printf("[plugin-serve] upload sweep: %v", err)
 		}
 	}
+}
+
+// stagedUpload is one received /convert request: the media file in the staging
+// directory and the other form values.
+type stagedUpload struct {
+	s        *Server
+	path     string // staged file, removed by remove
+	filename string // the client's name for it (base name only)
+	values   url.Values
+}
+
+// value is a request parameter: from the URL's query, else a form field (the
+// order http.Request.FormValue has).
+func (u *stagedUpload) value(name string) string { return u.values.Get(name) }
+
+func (u *stagedUpload) remove() {
+	if u.path != "" {
+		_ = os.Remove(u.path)
+		u.s.uploads.remove(u.path)
+	}
+}
+
+// maxFieldBytes bounds one form value other than the file.
+const maxFieldBytes = 64 << 10
+
+// receiveUpload reads the multipart body of /convert. The file goes straight
+// into the staging directory (http's own form parser would first spool it to
+// another temp file, which no cleanup of ours knows), with its extension kept
+// for ffmpeg's format detection. The per-port dir lets the startup sweep clean
+// up after a SIGKILLed instance of this port without touching other ports (S3).
+// On an error it returns the HTTP status to answer and leaves nothing behind.
+func (s *Server) receiveUpload(w http.ResponseWriter, r *http.Request) (_ *stagedUpload, status int, err error) {
+	r.Body = http.MaxBytesReader(w, r.Body, maxUploadBytes)
+	up := &stagedUpload{s: s, values: r.URL.Query()}
+	defer func() {
+		if err != nil {
+			up.remove()
+			// Let the client finish sending (within the size limit), or it
+			// sees a broken connection instead of the answer.
+			_, _ = io.Copy(io.Discard, r.Body)
+		}
+	}()
+	badBody := func(err error) (*stagedUpload, int, error) {
+		var tooBig *http.MaxBytesError
+		if errors.As(err, &tooBig) {
+			return nil, http.StatusRequestEntityTooLarge, fmt.Errorf("upload exceeds %d MB", maxUploadBytes>>20)
+		}
+		return nil, http.StatusBadRequest, fmt.Errorf("parse multipart: %w", err)
+	}
+	mr, err := r.MultipartReader()
+	if err != nil {
+		return badBody(err)
+	}
+	for {
+		part, err := mr.NextPart()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return badBody(err)
+		}
+		if part.FileName() == "" {
+			v, err := io.ReadAll(io.LimitReader(part, maxFieldBytes+1))
+			if err != nil {
+				return badBody(err)
+			}
+			if len(v) > maxFieldBytes {
+				return badBody(fmt.Errorf("form field %q is too long", part.FormName()))
+			}
+			up.values.Add(part.FormName(), string(v))
+			continue
+		}
+		if part.FormName() != "file" || up.path != "" {
+			continue // NextPart skips the content
+		}
+		up.filename = part.FileName()
+		ext := strings.ToLower(filepath.Ext(up.filename))
+		if !extSupported(ext) {
+			return nil, http.StatusUnsupportedMediaType, fmt.Errorf("unsupported file extension %q (supported: %s)", ext, strings.Join(SupportedExts, " "))
+		}
+		dir, err := s.stagingDir()
+		if err != nil {
+			return nil, http.StatusInternalServerError, fmt.Errorf("create upload staging dir: %w", err)
+		}
+		tmp, err := os.CreateTemp(dir, uploadPrefix+"*"+ext)
+		if err != nil {
+			return nil, http.StatusInternalServerError, fmt.Errorf("create temp file: %w", err)
+		}
+		up.path = tmp.Name()
+		s.uploads.add(up.path)
+		body := &readErr{r: part}
+		_, err = io.Copy(tmp, body)
+		if cerr := tmp.Close(); err == nil {
+			err = cerr
+		}
+		if body.err != nil {
+			return badBody(body.err)
+		}
+		if err != nil {
+			return nil, http.StatusInternalServerError, fmt.Errorf("write temp file: %w", err)
+		}
+	}
+	if up.path == "" {
+		return nil, http.StatusBadRequest, errors.New("missing 'file' field: no such file")
+	}
+	return up, 0, nil
+}
+
+// readErr remembers a read error, which io.Copy does not tell from one of the
+// destination (a full disk is our problem, a broken body the client's).
+type readErr struct {
+	r   io.Reader
+	err error
+}
+
+func (e *readErr) Read(p []byte) (int, error) {
+	n, err := e.r.Read(p)
+	if err != nil && err != io.EOF {
+		e.err = err
+	}
+	return n, err
 }
 
 // uploadSet tracks the /convert temp files this server created and has not

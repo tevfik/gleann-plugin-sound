@@ -17,13 +17,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log"
 	"net"
 	"net/http"
-	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -56,6 +53,15 @@ const (
 	// configured otherwise.
 	DefaultMaxDuration = 2 * time.Hour
 )
+
+// maxRefineConverts is how many recordings the refiner path keeps decoded at
+// once; further requests wait for their turn. There is one refiner process, so
+// more would only cost memory.
+const maxRefineConverts = 2
+
+// readHeaderTimeout bounds how long a client may take to send its request
+// headers; bodies are not timed, a large upload over a slow link is legitimate.
+const readHeaderTimeout = 10 * time.Second
 
 // probeTimeout bounds the duration probe on its own so a pathological file
 // cannot spend the whole request deadline there; a variable so tests can
@@ -197,9 +203,18 @@ type Server struct {
 	maxDuration time.Duration
 	liveSlot    chan struct{}
 
-	// Lazy-loaded engine with mutex for thread safety.
-	mu     sync.Mutex
-	engine core.Transcriber
+	// mu guards the lazily loaded engine (and is held while it loads), never
+	// while it transcribes: a new /live session must not wait for a /convert.
+	mu        sync.Mutex
+	engine    core.Transcriber
+	engClosed bool // no engine is loaded any more
+
+	// inferSlot is held by the /convert that is using the engine: the engines
+	// transcribe one file at a time. Waiting for it ends with the request.
+	inferSlot chan struct{}
+	// refineSlots bounds how many /convert requests on the refiner path hold a
+	// decoded recording in memory (up to 230 MB each at the default cap).
+	refineSlots chan struct{}
 
 	srvMu    sync.Mutex
 	srv      *http.Server
@@ -332,6 +347,9 @@ func New(factory EngineFactory, language string, port int) *Server {
 		rootCtx:    rootCtx,
 		rootCancel: rootCancel,
 		deps:       &depsCache{},
+
+		inferSlot:   make(chan struct{}, 1),
+		refineSlots: make(chan struct{}, maxRefineConverts),
 	}
 }
 
@@ -359,8 +377,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/convert", s.handleConvert)
 	mux.HandleFunc("/live", s.handleLive)
 	mux.HandleFunc("/settings", s.handleSettings)
-	// Model downloads for the same clients; they outlive the request.
-	mux.Handle("/models", config.Catalog().Handler(context.Background(), s.authorizedConfig))
+	// Model downloads for the same clients; they outlive the request, not the
+	// server.
+	mux.Handle("/models", config.Catalog().Handler(s.rootCtx, s.authorizedConfig))
 	return s.guard(mux)
 }
 
@@ -388,6 +407,9 @@ func (s *Server) Serve() error {
 	srv := &http.Server{
 		Addr:    addr,
 		Handler: mux,
+
+		ReadHeaderTimeout: readHeaderTimeout,
+
 		// BaseContext roots every request context in rootCtx: Shutdown
 		// revokes rootCtx at the drain deadline, cancelling handlers that
 		// outlived the drain — including hijacked /live connections, whose
@@ -526,11 +548,14 @@ func (s *Server) Close() error {
 
 func (s *Server) closeEngine() error {
 	s.closeEng.Do(func() {
+		s.inferSlot <- struct{}{} // a transcription in progress ends first
+		defer func() { <-s.inferSlot }()
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		if s.engine != nil {
 			s.engErr = s.engine.Close()
 		}
+		s.engine, s.engClosed = nil, true
 		s.modelLoaded.Store(false)
 	})
 	return s.engErr
@@ -552,10 +577,31 @@ func (s *Server) closeRefiner() error {
 // calling the factory.
 const engineRetryAfter = 30 * time.Second
 
+var errShuttingDown = errors.New("the server is shutting down")
+
+// acquire takes a place in slots, waiting for one until ctx ends (the client
+// left or the server stops); it then answers 503 and returns false.
+func acquire(ctx context.Context, w http.ResponseWriter, slots chan struct{}) bool {
+	// An ended context never wins a free slot.
+	if ctx.Err() == nil {
+		select {
+		case slots <- struct{}{}:
+			return true
+		case <-ctx.Done():
+		}
+	}
+	w.Header().Set("Retry-After", fmt.Sprint(core.RetryAfter))
+	writeError(w, http.StatusServiceUnavailable, "the request ended while it waited for its turn")
+	return false
+}
+
 // getEngine returns the transcription engine, initialising it on first call.
 func (s *Server) getEngine() (core.Transcriber, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.engClosed {
+		return nil, errShuttingDown
+	}
 	if s.engine != nil {
 		return s.engine, nil
 	}
@@ -656,59 +702,13 @@ func (s *Server) handleConvert(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// The 256 MB argument of ParseMultipartForm is only the in-memory
-	// threshold; the body itself is capped so an oversized upload is refused
-	// instead of being spooled to disk and decoded (P-05).
-	r.Body = http.MaxBytesReader(w, r.Body, maxUploadBytes)
-	if err := r.ParseMultipartForm(32 << 20); err != nil {
-		var tooBig *http.MaxBytesError
-		if errors.As(err, &tooBig) {
-			writeError(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("upload exceeds %d MB", maxUploadBytes>>20))
-			return
-		}
-		writeError(w, http.StatusBadRequest, fmt.Sprintf("parse multipart: %v", err))
-		return
-	}
-
-	file, header, err := r.FormFile("file")
+	up, status, err := s.receiveUpload(w, r)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, fmt.Sprintf("missing 'file' field: %v", err))
+		writeError(w, status, err.Error())
 		return
 	}
-	defer file.Close()
-
-	// Save to a staging file under TempDir/gleann-plugin-sound/port-N/,
-	// preserving the extension (ffmpeg needs it for format detection). The
-	// per-port dir lets the startup sweep clean up after a SIGKILLed
-	// instance of this port without touching other ports (S3).
-	ext := strings.ToLower(filepath.Ext(header.Filename))
-	if !extSupported(ext) {
-		writeError(w, http.StatusUnsupportedMediaType, fmt.Sprintf("unsupported file extension %q (supported: %s)", ext, strings.Join(SupportedExts, " ")))
-		return
-	}
-	dir, err := s.stagingDir()
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, fmt.Sprintf("create upload staging dir: %v", err))
-		return
-	}
-	tmp, err := os.CreateTemp(dir, "upload-*"+ext)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, fmt.Sprintf("create temp file: %v", err))
-		return
-	}
-	tmpPath := tmp.Name()
-	s.uploads.add(tmpPath)
-	defer func() {
-		_ = os.Remove(tmpPath)
-		s.uploads.remove(tmpPath)
-	}()
-
-	if _, err := io.Copy(tmp, file); err != nil {
-		tmp.Close()
-		writeError(w, http.StatusInternalServerError, fmt.Sprintf("write temp file: %v", err))
-		return
-	}
-	tmp.Close()
+	defer up.remove()
+	tmpPath := up.path
 
 	ctx, cancel := context.WithTimeout(r.Context(), requestTimeout)
 	defer cancel()
@@ -739,24 +739,31 @@ func (s *Server) handleConvert(w http.ResponseWriter, r *http.Request) {
 	// per call honour it (whisper, and the remote openai backend); the others,
 	// and the refiner path, fix the language when they start and ignore the
 	// field. The answer names the language actually used.
-	reqLang, langErr := requestLanguage(r.FormValue("language"))
+	reqLang, langErr := requestLanguage(up.value("language"))
 	if langErr != nil {
 		writeError(w, http.StatusBadRequest, langErr.Error())
 		return
 	}
-	showScore, scoreErr := requestSpeakerScore(r.FormValue("speaker_score"), s.speakerScore)
+	showScore, scoreErr := requestSpeakerScore(up.value("speaker_score"), s.speakerScore)
 	if scoreErr != nil {
 		writeError(w, http.StatusBadRequest, scoreErr.Error())
 		return
 	}
-	method, methodErr := requestSpeakerMethod(r.FormValue("speaker_method"), s.speakerMethod)
+	method, methodErr := requestSpeakerMethod(up.value("speaker_method"), s.speakerMethod)
 	if methodErr != nil {
 		writeError(w, http.StatusBadRequest, methodErr.Error())
 		return
 	}
 	usedLang := s.language
 
-	convertStart := time.Now()
+	// The transcription's own time limit starts when its turn comes, so a long
+	// file ahead in the queue does not use it up.
+	work := func() (context.Context, context.CancelFunc) {
+		wctx, wcancel := context.WithTimeout(r.Context(), requestTimeout)
+		return core.WithMaxDecode(wctx, s.maxDuration), wcancel
+	}
+
+	var convertStart time.Time
 	var decodeMs, transcribeMs int64
 	var segments []core.Segment
 	// pipelined: the offline pipeline already applied the corrections (once only).
@@ -767,6 +774,13 @@ func (s *Server) handleConvert(w http.ResponseWriter, r *http.Request) {
 		if s.refinerDownNow(w) {
 			return
 		}
+		if !acquire(r.Context(), w, s.refineSlots) {
+			return
+		}
+		defer func() { <-s.refineSlots }()
+		ctx, cancel := work()
+		defer cancel()
+		convertStart = time.Now()
 		// Offline path: Silero finds the speech, speaker turns are split and
 		// the accurate model transcribes each piece (no streaming model needed).
 		tDec := time.Now()
@@ -814,14 +828,24 @@ func (s *Server) handleConvert(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		// Hold the mutex so concurrent requests are serialised
-		// (whisper engine is NOT thread-safe).
-		s.mu.Lock()
-		_, pipelined = engine.(pipeline.PCMFileTranscriber)
-		tTr := time.Now()
-		segments, usedLang, err = s.transcribe(ctx, engine, lt, perRequest, tmpPath, reqLang, method)
-		transcribeMs = time.Since(tTr).Milliseconds()
-		s.mu.Unlock()
+		// One file at a time: the whisper engine is NOT thread-safe.
+		if !acquire(r.Context(), w, s.inferSlot) {
+			return
+		}
+		func() {
+			defer func() { <-s.inferSlot }()
+			ctx, cancel := work()
+			defer cancel()
+			_, pipelined = engine.(pipeline.PCMFileTranscriber)
+			convertStart = time.Now()
+			segments, usedLang, err = s.transcribe(ctx, engine, lt, perRequest, tmpPath, reqLang, method)
+			transcribeMs = time.Since(convertStart).Milliseconds()
+			if err == nil && ctx.Err() != nil {
+				// Some engines answer a stopped run with what they had: half
+				// a transcript is not a success.
+				err = ctx.Err()
+			}
+		}()
 		if err != nil {
 			if errors.Is(err, core.ErrTooLong) {
 				s.writeTooLong(w)
@@ -904,7 +928,7 @@ func (s *Server) handleConvert(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{
 		"schema_version": SchemaVersion,
-		"markdown":       formatMarkdown(header.Filename, corrected, showScore),
+		"markdown":       formatMarkdown(up.filename, corrected, showScore),
 		"text":           strings.Join(texts, " "),
 		"language":       usedLang,
 		"segments":       segs,
@@ -971,7 +995,7 @@ func resolveRequestLanguage(lt core.LanguageTranscriber, rl *reqLanguage) string
 var decodeFile = core.DecodeFile
 
 // transcribe transcribes path and returns the segments and the language used.
-// The caller holds s.mu. An engine that does not take the language per call
+// The caller holds inferSlot. An engine that does not take the language per call
 // transcribes in its own (the server's) language, whatever the request said,
 // and the answer reports s.language.
 func (s *Server) transcribe(ctx context.Context, engine core.Transcriber, lt core.LanguageTranscriber, perRequest bool, path string, rl reqLanguage, method string) ([]core.Segment, string, error) {
