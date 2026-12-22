@@ -30,15 +30,20 @@ type IncrementalWAVWriter struct {
 
 // NewIncrementalWAVWriter creates path and writes an initial valid 44-byte WAV header.
 func NewIncrementalWAVWriter(path string, sampleRate, channels int) (*IncrementalWAVWriter, error) {
+	f, err := os.Create(path)
+	if err != nil {
+		return nil, fmt.Errorf("wav writer: create %s: %w", path, err)
+	}
+	return newWAVWriter(f, sampleRate, channels)
+}
+
+// newWAVWriter writes to an empty file it takes over.
+func newWAVWriter(f *os.File, sampleRate, channels int) (*IncrementalWAVWriter, error) {
 	if sampleRate <= 0 {
 		sampleRate = WhisperSampleRate
 	}
 	if channels <= 0 {
 		channels = WhisperChannels
-	}
-	f, err := os.Create(path)
-	if err != nil {
-		return nil, fmt.Errorf("wav writer: create %s: %w", path, err)
 	}
 	w := &IncrementalWAVWriter{
 		f:          f,

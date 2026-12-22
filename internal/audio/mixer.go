@@ -13,6 +13,10 @@ const (
 	// mixerMaxBufferSamples caps each channel's queue to 2 seconds so a stalled
 	// device can never cause unbounded memory growth.
 	mixerMaxBufferSamples = WhisperSampleRate * 2
+	// mixerMaxLag is how far one channel may be ahead before the other counts as
+	// silent: more than the bursts devices deliver in, short enough to go
+	// unnoticed (240 ms).
+	mixerMaxLag = 8 * mixerFrameSamples
 	// mixerTickInterval is the real-time cadence for draining frames when one
 	// channel is temporarily silent or lagging.
 	mixerTickInterval = 30 * time.Millisecond
@@ -127,82 +131,56 @@ func (m *DualMixer) StopAndWait() {
 
 // PushMic enqueues microphone samples and immediately mixes any complete pairs
 // of frames when both channels have data ready.
-func (m *DualMixer) PushMic(samples []int16) {
-	if len(samples) == 0 {
-		return
-	}
-	var frames [][]int16
-	var acts []ChannelActivity
-
-	m.mu.Lock()
-	m.micBuf = appendCapped(m.micBuf, samples, mixerMaxBufferSamples)
-	frames, acts = m.drainPairedLocked()
-	m.mu.Unlock()
-
-	m.emit(frames, acts)
-}
+func (m *DualMixer) PushMic(samples []int16) { m.push(&m.micBuf, samples) }
 
 // PushSpeaker enqueues system/loopback samples and immediately mixes any
 // complete pairs of frames when both channels have data ready.
-func (m *DualMixer) PushSpeaker(samples []int16) {
+func (m *DualMixer) PushSpeaker(samples []int16) { m.push(&m.spkBuf, samples) }
+
+func (m *DualMixer) push(buf *[]int16, samples []int16) {
 	if len(samples) == 0 {
 		return
 	}
-	var frames [][]int16
-	var acts []ChannelActivity
-
 	m.mu.Lock()
-	m.spkBuf = appendCapped(m.spkBuf, samples, mixerMaxBufferSamples)
-	frames, acts = m.drainPairedLocked()
-	m.mu.Unlock()
-
-	m.emit(frames, acts)
+	defer m.mu.Unlock()
+	*buf = appendCapped(*buf, samples, mixerMaxBufferSamples)
+	for len(m.micBuf) >= m.frameSize && len(m.spkBuf) >= m.frameSize {
+		m.emitLocked(m.frameSize)
+	}
 }
 
-// DrainTick emits one frame if either channel has at least one frame buffered,
-// zero-padding a silent/lagging partner channel so one quiet source never
-// stalls the pipeline.
+// DrainTick emits frames while one channel is more than mixerMaxLag ahead,
+// zero-padding the silent partner so one quiet source never stalls the
+// pipeline. A smaller lead is left alone: the partner's samples are most
+// likely on their way, and padding now would add their duration a second time.
 func (m *DualMixer) DrainTick() {
 	m.mu.Lock()
-	if len(m.micBuf) < m.frameSize && len(m.spkBuf) < m.frameSize {
-		m.mu.Unlock()
-		return
+	defer m.mu.Unlock()
+	for max(len(m.micBuf), len(m.spkBuf)) > mixerMaxLag {
+		m.emitLocked(m.frameSize)
 	}
-	mic := popFrame(&m.micBuf, m.frameSize)
-	spk := popFrame(&m.spkBuf, m.frameSize)
-	mixed, act := m.mixFrameLocked(mic, spk)
-	m.mu.Unlock()
-
-	m.emit([][]int16{mixed}, []ChannelActivity{act})
 }
 
 // Flush drains any remaining partial samples from either channel.
 func (m *DualMixer) Flush() {
 	m.mu.Lock()
-	n := max(len(m.micBuf), len(m.spkBuf))
-	if n == 0 {
-		m.mu.Unlock()
-		return
+	defer m.mu.Unlock()
+	if n := max(len(m.micBuf), len(m.spkBuf)); n > 0 {
+		m.emitLocked(n)
 	}
-	mic := popFrame(&m.micBuf, n)
-	spk := popFrame(&m.spkBuf, n)
-	mixed, act := m.mixFrameLocked(mic, spk)
-	m.mu.Unlock()
-
-	m.emit([][]int16{mixed}, []ChannelActivity{act})
 }
 
-func (m *DualMixer) drainPairedLocked() ([][]int16, []ChannelActivity) {
-	var frames [][]int16
-	var acts []ChannelActivity
-	for len(m.micBuf) >= m.frameSize && len(m.spkBuf) >= m.frameSize {
-		mic := popFrame(&m.micBuf, m.frameSize)
-		spk := popFrame(&m.spkBuf, m.frameSize)
-		mixed, act := m.mixFrameLocked(mic, spk)
-		frames = append(frames, mixed)
-		acts = append(acts, act)
+// emitLocked mixes the next n samples and delivers them. The callbacks run
+// under m.mu, so frames arrive one at a time and in order whichever goroutine
+// made them; a callback must not call back into the mixer.
+func (m *DualMixer) emitLocked(n int) {
+	mixed, act := m.mixFrameLocked(popFrame(&m.micBuf, n), popFrame(&m.spkBuf, n))
+	if m.onActivity != nil {
+		m.onActivity(act)
 	}
-	return frames, acts
+	if m.onData != nil {
+		m.onData(mixed)
+	}
 }
 
 func (m *DualMixer) mixFrameLocked(mic, spk []int16) ([]int16, ChannelActivity) {
@@ -235,17 +213,6 @@ func (m *DualMixer) mixFrameLocked(mic, spk []int16) ([]int16, ChannelActivity) 
 		Dominant:   classifyDominant(micRMS, spkRMS),
 	}
 	return out, act
-}
-
-func (m *DualMixer) emit(frames [][]int16, acts []ChannelActivity) {
-	for i, f := range frames {
-		if m.onActivity != nil {
-			m.onActivity(acts[i])
-		}
-		if m.onData != nil {
-			m.onData(f)
-		}
-	}
 }
 
 func appendCapped(dst, src []int16, limit int) []int16 {

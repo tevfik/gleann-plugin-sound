@@ -48,7 +48,7 @@ Audio sources:
   both     — Microphone and speaker simultaneously
 
 Press Ctrl+C to stop.`,
-		RunE: func(cmd *cobra.Command, args []string) error {
+		RunE: func(cmd *cobra.Command, args []string) (retErr error) {
 			modelPath, _ := cmd.Flags().GetString("model")
 			lang, _ := cmd.Flags().GetString("language")
 
@@ -177,30 +177,12 @@ Press Ctrl+C to stop.`,
 			}
 
 			// ── Optional crash-safe incremental WAV recording ──────
-			var wavCh chan []int16
-			var wavDone chan struct{}
+			var rec *audio.Recorder
 			if saveAudioPath != "" {
-				wavPath := expandOutputPath(saveAudioPath)
-				if err := os.MkdirAll(filepath.Dir(wavPath), 0o755); err != nil {
-					return fmt.Errorf("failed to create audio output directory: %w", err)
+				if rec, err = audio.NewRecorder(expandOutputPath(saveAudioPath)); err != nil {
+					return err
 				}
-				wavWriter, err := audio.NewIncrementalWAVWriter(wavPath, audio.WhisperSampleRate, audio.WhisperChannels)
-				if err != nil {
-					return fmt.Errorf("failed to open audio recording file: %w", err)
-				}
-				wavCh = make(chan []int16, 1024)
-				wavDone = make(chan struct{})
-				go func() {
-					defer close(wavDone)
-					defer func() { _ = wavWriter.Close() }()
-					for chunk := range wavCh {
-						if werr := wavWriter.WritePCM(chunk); werr != nil {
-							log.Printf("[listen] WARNING: audio save failed: %v", werr)
-							return
-						}
-					}
-				}()
-				log.Printf("[listen] saving crash-safe WAV audio to: %s", wavPath)
+				log.Printf("[listen] saving crash-safe WAV audio to: %s", rec.Path())
 			}
 
 			// ── Start audio capture into channel ───────────────────
@@ -213,11 +195,8 @@ Press Ctrl+C to stop.`,
 				// Copy data to avoid malgo buffer reuse issues.
 				chunk := make([]int16, len(pcmData))
 				copy(chunk, pcmData)
-				if wavCh != nil {
-					select {
-					case wavCh <- chunk:
-					default:
-					}
+				if rec != nil {
+					rec.Push(chunk)
 				}
 				select {
 				case audioCh <- chunk:
@@ -232,17 +211,18 @@ Press Ctrl+C to stop.`,
 				}
 			})
 			if err != nil {
-				if wavCh != nil {
-					close(wavCh)
-					<-wavDone
+				if rec != nil {
+					_ = rec.Close()
+					_ = os.Remove(rec.Path()) // nothing was recorded
 				}
 				return fmt.Errorf("failed to start audio capture: %w", err)
 			}
 			defer func() {
 				_ = capturer.Stop()
-				if wavCh != nil {
-					close(wavCh)
-					<-wavDone
+				if rec != nil {
+					if cerr := rec.Close(); cerr != nil && retErr == nil {
+						retErr = cerr
+					}
 				}
 			}()
 
@@ -339,7 +319,7 @@ Press Ctrl+C to stop.`,
 	cmd.Flags().StringVarP(&outputFile, "output", "o", "",
 		"Write transcription output to this file (in addition to stdout)")
 	cmd.Flags().StringVar(&saveAudioPath, "save-audio", "",
-		"Save captured 16 kHz PCM audio incrementally to a crash-safe WAV file")
+		"Save captured 16 kHz PCM audio incrementally to a crash-safe WAV file; an existing file is kept and a numbered name used")
 	cmd.Flags().StringVarP(&sourceFlag, "source", "s", "",
 		"Audio source: mic (default), speaker (loopback/desktop audio), both")
 	cmd.Flags().String("language", "",

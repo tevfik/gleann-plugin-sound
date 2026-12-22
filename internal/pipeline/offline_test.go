@@ -139,3 +139,34 @@ func TestTranscribeFile_SpeakerScoreRoundingToZeroIsKept(t *testing.T) {
 		t.Fatalf("segs %+v err %v", segs, err)
 	}
 }
+
+// Any limit cuts into pieces of a sensible length and loses no speech, also at
+// the end of a stretch just longer than the limit.
+func TestDetectSpans_CutsWithoutLoss(t *testing.T) {
+	for _, tc := range []struct{ speechMs, maxS int }{
+		{40000, 1}, {40000, 3}, {40000, 6}, {40000, 25}, {25100, 25}, {15050, 15}, {6010, 3},
+	} {
+		// Quiet dips tempt the search for the best cut to the edges.
+		pcm := tone(tc.speechMs)
+		for _, at := range []int{0, len(pcm) - SampleRate/10} {
+			clear(pcm[at : at+SampleRate/50])
+		}
+		maxLen := tc.maxS * SampleRate
+		spans := detectSpans(pcm, loudVAD{}, SampleRate, 0, maxLen)
+		if len(spans) == 0 || spans[0].start > SampleRate/20 || spans[len(spans)-1].end < len(pcm)-SampleRate/20 {
+			t.Fatalf("%+v: speech lost at an edge: %v", tc, spans)
+		}
+		for i, s := range spans {
+			n := s.end - s.start
+			if n > maxLen+SampleRate/50 || n < SampleRate/4 {
+				t.Errorf("%+v: piece %d of %d lasts %d samples", tc, i, len(spans), n)
+			}
+			if i > 0 && s.start != spans[i-1].end {
+				t.Errorf("%+v: gap before piece %d", tc, i)
+			}
+		}
+		if limit := 2*tc.speechMs/(tc.maxS*1000) + 2; len(spans) > limit {
+			t.Errorf("%+v: %d pieces", tc, len(spans))
+		}
+	}
+}

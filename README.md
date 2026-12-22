@@ -485,7 +485,8 @@ The `openai` backend sends audio to a server that implements OpenAI's
 instead of running a model here. **Audio leaves this machine**, so point it only at a server you
 trust. Silence detection, splitting at pauses, the duration cap, `/live` endpointing, corrections
 and cancellation stay in the plugin: the server receives the same VAD-cut pieces a local engine
-would decode, as 16 kHz mono WAV. A recording is cut into pieces of at most 25 s; a live
+would decode, as 16 kHz mono WAV. A recording is cut into pieces of at most 25 s (see
+[Piece length](#piece-length)); a live
 utterance is one request (up to the 2 minute utterance limit).
 
 | What | Flag | Environment | `sound.json` |
@@ -718,6 +719,14 @@ The duration probe has its own 30 s timeout; a probe that hangs answers `422`.
 roughly 0.2x real time, 2 h of audio takes about 24 minutes on a typical CPU. On slower hardware media near the
 limit can still time out; lower `--max-duration` (for example `90m`) if you want a `413` instead of a timeout.
 
+#### Piece length
+
+With a refiner or the `openai` backend `/convert` transcribes a recording in pieces cut at pauses. Two `plugin-serve`
+flags change the cuts, for recognizers that do better on longer pieces:
+
+- `--piece-pause-ms` joins speech separated by shorter pauses than this into one piece (default 700).
+- `--piece-max-s` splits longer pieces at a quiet moment (default 25).
+
 ### Notes
 
 - **Timeout**: gleann's PluginManager uses a configurable HTTP timeout per file (default: 120 seconds). Plugins can specify their own timeout in `plugins.json`. For very long files, use `gleann-plugin-sound transcribe --file` separately.
@@ -762,7 +771,14 @@ gleann-plugin-sound listen --source speaker
 
 # Save output to file (also prints to stdout)
 gleann-plugin-sound listen -o transcription.jsonl
+
+# Keep the audio too (16 kHz mono WAV, still playable after a crash)
+gleann-plugin-sound listen --source both --save-audio meeting.wav
 ```
+
+`--save-audio` never overwrites: when `meeting.wav` exists the recording goes to `meeting-1.wav` (the log names the
+file). The file is readable by its owner only. If audio could not be written (full or slow disk) `listen` says how much
+is missing and exits with an error.
 
 **How real time works.** Nemotron is a cache-aware streaming model, so it is fed
 audio continuously in 0.56 s chunks and keeps its state between them. There is

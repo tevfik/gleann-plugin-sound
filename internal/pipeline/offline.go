@@ -242,9 +242,14 @@ func detectSpans(pcm []int16, vad core.VADProvider, gap, pad, maxLen int) []span
 	}
 	// Cut long stretches.
 	var final []span
+	maxLen = max(maxLen, SampleRate)
 	for _, s := range out {
 		for s.end-s.start > maxLen {
-			cut := quietest(pcm, s.start+maxLen-6*SampleRate, s.start+maxLen)
+			// Search the last 6 s, but not the first half of a short limit, and
+			// leave a rest long enough to be kept (see below).
+			lo := s.start + max(maxLen/2, maxLen-6*SampleRate)
+			hi := min(s.start+maxLen, s.end-SampleRate/2)
+			cut := quietest(pcm, lo, hi)
 			final = append(final, span{s.start, cut})
 			s.start = cut
 		}

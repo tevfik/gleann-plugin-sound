@@ -34,6 +34,12 @@
   sent up to two more times. A busy server (503, 429) still follows `GLEANN_SOUND_REMOTE_BUSY_WAIT`.
 - Model and ONNX Runtime downloads fail when the server sends nothing for a minute, instead of hanging; downloads
   started through `/models` stop with the server.
+- `listen --source both` no longer stretches the audio with inserted silence when the devices deliver in bursts, and
+  frames cannot reach the recognizer out of order. A lone source is delayed by about a quarter of a second.
+- `listen --save-audio` keeps an existing recording and writes `name-1.wav` next to it, creates the file readable by its
+  owner only, and exits with an error when audio is missing from the recording.
+- `--piece-max-s` of 6 or less no longer hangs or shreds `/convert` pieces, and cutting a long stretch of speech never
+  drops its last moments.
 - `install` refuses to replace a `plugins.json` that exists but cannot be read.
 
 ### Changed
