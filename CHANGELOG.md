@@ -2,18 +2,7 @@
 
 ## [Unreleased]
 
-### Fixed
-
-- The plugin follows `GLEANN_CONFIG_DIR` like gleann: `install` registers it in the `plugins.json` gleann reads, and
-  settings, models and libraries are kept there. Before, it always used `~/.gleann`, so gleann with that variable set
-  did not see the plugin. Files that exist only in `~/.gleann` are still found.
-- A video without an audio track (a screen recording) and a file that cannot be decoded are answered with 422 instead of
-  500. gleann took the 500 for a failing plugin and sent the file again with every sync.
-
-### Added
-
-- `gleann-plugin-sound deps` says whether ffmpeg is installed and prints the command that installs it on this system
-  (`--json` for gleann). `install`, the setup screen and the 503 answer of `/convert` name the same command.
+## [1.5.0] — 2026-12-23
 
 ### Security
 
@@ -26,8 +15,31 @@
 - The HTTP server gives a client 10 s to send its request headers.
 - `golang.org/x/image` 0.45.0 (GO-2026-4815); it comes in through the keyboard library.
 
+### Added
+
+- `gleann-plugin-sound deps` says whether ffmpeg is installed and prints the command that installs it on this system
+  (`--json` for gleann). `install`, the setup screen and the 503 answer of `/convert` name the same command.
+
+### Changed
+
+- The default speech model is the multilingual `base` instead of the English-only `base.en` (same size). With `base.en`,
+  Turkish and other languages came out as invented English sentences. Installations that only have `base.en` keep using
+  it until `gleann-plugin-sound models download --default` fetches `base`; a model you chose is not changed.
+- Releases are published by one final job, with all archives, `checksums.txt` and the notes of the matching
+  `CHANGELOG.md` section, and only when every build succeeded. The names of the archives are unchanged.
+- whisper.cpp is pinned to v1.9.6 (tag and commit, in `native/whisper.cpp.version`) for `make whisper-setup`, CI and
+  releases, which used to take whatever its main branch held. CI also tests the binding (`make test-whisper`).
+- Go toolchain 1.27.5. CI checks for known vulnerabilities with govulncheck and cancels superseded lane runs.
+- `make run-dictate-nemotron` takes its model from `NEMOTRON_MODEL` (default: the downloaded one); `test/benchmark.sh`
+  and `test/benchmark_asr.go` read `NEMOTRON_DIR` and `NEMOTRON_FP32_DIR`.
+
 ### Fixed
 
+- The plugin follows `GLEANN_CONFIG_DIR` like gleann: `install` registers it in the `plugins.json` gleann reads, and
+  settings, models and libraries are kept there. Before, it always used `~/.gleann`, so gleann with that variable set
+  did not see the plugin. Files that exist only in `~/.gleann` are still found.
+- A video without an audio track (a screen recording) and a file that cannot be decoded are answered with 422 instead of
+  500. gleann took the 500 for a failing plugin and sent the file again with every sync.
 - `/live` sessions start while a `/convert` is running. `/convert` requests waiting for their turn end when their
   client leaves, and the 30 minute limit counts from when a file's transcription starts.
 - With a refiner, at most two `/convert` requests hold a decoded recording in memory; the others wait.
@@ -55,19 +67,6 @@
 - `--piece-max-s` of 6 or less no longer hangs or shreds `/convert` pieces, and cutting a long stretch of speech never
   drops its last moments.
 - `install` refuses to replace a `plugins.json` that exists but cannot be read.
-
-### Changed
-
-- The default speech model is the multilingual `base` instead of the English-only `base.en` (same size). With `base.en`,
-  Turkish and other languages came out as invented English sentences. Installations that only have `base.en` keep using
-  it until `gleann-plugin-sound models download --default` fetches `base`; a model you chose is not changed.
-- Releases are published by one final job, with all archives, `checksums.txt` and the notes of the matching
-  `CHANGELOG.md` section, and only when every build succeeded. The names of the archives are unchanged.
-- whisper.cpp is pinned to v1.9.6 (tag and commit, in `native/whisper.cpp.version`) for `make whisper-setup`, CI and
-  releases, which used to take whatever its main branch held. CI also tests the binding (`make test-whisper`).
-- Go toolchain 1.27.5. CI checks for known vulnerabilities with govulncheck and cancels superseded lane runs.
-- `make run-dictate-nemotron` takes its model from `NEMOTRON_MODEL` (default: the downloaded one); `test/benchmark.sh`
-  and `test/benchmark_asr.go` read `NEMOTRON_DIR` and `NEMOTRON_FP32_DIR`.
 
 ## [1.4.2] — 2026-12-13
 
