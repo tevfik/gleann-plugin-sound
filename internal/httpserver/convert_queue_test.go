@@ -16,6 +16,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gorilla/websocket"
+
 	"github.com/tevfik/gleann-plugin-sound/internal/core"
 )
 
@@ -93,15 +95,12 @@ func TestConvertInProgressBlocksNobodyElse(t *testing.T) {
 	}()
 	<-g.entered
 
-	c := http.Client{Timeout: 5 * time.Second}
-	resp, err := c.Get(url + "/live")
-	if err != nil {
+	d := websocket.Dialer{HandshakeTimeout: 5 * time.Second}
+	_, resp, err := d.Dial("ws"+strings.TrimPrefix(url, "http")+"/live", nil)
+	if resp == nil {
 		t.Errorf("/live while a file is transcribed: %v", err)
-	} else {
-		resp.Body.Close()
-		if resp.StatusCode != http.StatusNotImplemented { // the fake engine cannot stream
-			t.Errorf("/live: %d", resp.StatusCode)
-		}
+	} else if resp.StatusCode != http.StatusNotImplemented { // the fake engine cannot stream
+		t.Errorf("/live: %d", resp.StatusCode)
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)

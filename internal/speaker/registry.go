@@ -131,7 +131,8 @@ func (r *Registry) Remove(name string) bool {
 	return false
 }
 
-// Match returns the enrolled voice closest to v (unit length) and the cosine.
+// Match returns the enrolled voice closest to v (unit length) and the cosine,
+// or "" and 0 when no voice was enrolled with the model v comes from.
 func (r *Registry) Match(v []float32) (name string, score float64) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
@@ -147,6 +148,9 @@ func (r *Registry) Match(v []float32) (name string, score float64) {
 		if dot > score {
 			name, score = p.Name, dot
 		}
+	}
+	if name == "" {
+		return "", 0
 	}
 	return name, score
 }

@@ -34,6 +34,9 @@ where you will record meetings, with nobody else talking and no TV or music on.
 			if seconds < 10 || seconds > 120 {
 				return fmt.Errorf("--seconds must be between 10 and 120")
 			}
+			if maxWindows < 2 {
+				return fmt.Errorf("--windows must be at least 2") // a profile needs two samples
+			}
 			emb, err := openEmbedder()
 			if err != nil {
 				return err

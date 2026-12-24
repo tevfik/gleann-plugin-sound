@@ -15,8 +15,8 @@ import (
 // (about 0.4 s of compute per second of speech after each pause) and types only
 // text that does not need correcting later.
 //
-// An utterance the refiner did not return (queue full, refiner failed) falls
-// back to its live transcript when the session ends, so words are never lost.
+// An utterance the refiner did not return (queue full, refiner failed) is typed
+// as its live transcript, in its place, so words are never lost.
 type refinedTyper struct {
 	inject func(string) error
 
@@ -39,7 +39,7 @@ func (r *refinedTyper) Handle(ev pipeline.LiveEvent) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	switch {
-	case ev.Refined:
+	case ev.Refined, ev.Unrefined: // unrefined: Text is the live transcript
 		delete(r.pending, ev.Seq)
 		if r.matchVoice && (r.rejected[ev.Seq] || !voiceAccepted(ev.Speaker)) {
 			return

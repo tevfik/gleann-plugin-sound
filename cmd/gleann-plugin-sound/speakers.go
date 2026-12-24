@@ -38,6 +38,9 @@ Enrol each person with 15-30 s of clean speech in the room where you will record
 		Args:  cobra.MinimumNArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			name := args[0]
+			if maxWindows < 1 {
+				return fmt.Errorf("--windows must be at least 1")
+			}
 			emb, err := openEmbedder()
 			if err != nil {
 				return err
@@ -98,6 +101,9 @@ Enrol each person with 15-30 s of clean speech in the room where you will record
 		Short: "Print who is speaking over time in a recording (checks enrolment and the threshold)",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if windowSec < 2 { // a shorter piece gets no name
+				return fmt.Errorf("--window must be at least 2 seconds")
+			}
 			emb, err := openEmbedder()
 			if err != nil {
 				return err

@@ -36,6 +36,25 @@
 - `gleann-plugin-sound update` works on Windows; it looked for a `.tar.gz`, but the Windows files are `.zip`.
 - `update` refreshes the version and the file types in the `plugins.json` entry. Address, command and token stay as they
   are.
+- The setup wizard keeps what it does not offer when you save: the remote (`openai`) backend, a language outside its
+  list, and a default model that is your own file. "Save & Exit" used to replace them.
+- The setup wizard's default model list marks the current model, and only Enter changes it.
+- Paths typed or pasted in the setup wizard may contain spaces and letters such as `é`.
+- A hotkey that `dictate` cannot use is refused when you save it, and `dictate --key` always beats `sound.json`.
+- The Speakers menu names the problem in a damaged `sound.json` instead of asking for a setup.
+- `/live` no longer drops audio after the recognizer has kept the client waiting for a minute.
+- `/live` finds the pauses inside long messages; speech in them could be lost or run together.
+- When the server stops, open `/live` sessions still get their last words and `done`.
+- `/live` answers 503 with `Retry-After` when the remote server is busy, uses the server's language for an empty `lang`,
+  and loads no model for a request that is not a WebSocket.
+- Ctrl+C during speech no longer loses the last words of `listen` or ends it with an error.
+- `listen` with whisper or onnx reports the right end time for each result; it was up to 2 seconds late.
+- Times in `listen` stay correct after a week of listening, and `--save-audio` files after 37 hours.
+- With a refine model, `dictate` types an utterance that could not be refined in its place, not after all the others.
+- Files with a colon in a relative name, such as `10:30.wav`, can be transcribed.
+- `evaluate` finds models by file name like the other commands, and counts wrong vowel signs (Hindi, Thai) as errors.
+- `speakers test --window` and `speakers enroll --windows` refuse values that made them crash or run forever.
+- Voices enrolled with another speaker model no longer give a match score of -2.
 
 ## [1.5.0] — 2026-12-23
 

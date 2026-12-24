@@ -859,6 +859,7 @@ Options: `lang` (default: the server's language, `auto` detects), `partials=0` t
 drop partial events, `Authorization: Bearer <token>` instead of `token=`. Times
 are seconds on the session's audio clock. Up to `--max-live` (default 4) sessions
 run at once. With `tc` each one loads its own copy of the model (about 0.8 GB), with `nemotron` they share one.
+When the server stops, a session ends as after `end`: last words, then `done`.
 Capture at 16 kHz on the device (Android `AudioRecord`
 and iOS `AVAudioEngine` can do this natively). The connection is plain `ws://`;
 put a TLS proxy in front if it crosses an untrusted network.

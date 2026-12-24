@@ -87,7 +87,7 @@ func (m *SetupModel) applyPreset(i int) {
 		m.selectAvailable("nemotron-3.5-asr-q8-gguf")
 		m.selectAvailable(config.RecommendedRefineModel)
 		m.setBackend("tc")
-		m.existingDefaultModel = config.ModelPath("nemotron-3.5-asr-streaming-0.6b-Q8_0.gguf")
+		m.defaultPath = config.ModelPath("nemotron-3.5-asr-streaming-0.6b-Q8_0.gguf")
 		for _, r := range config.AvailableRefineModels() {
 			if r.Name == config.RecommendedRefineModel {
 				m.refinePath = config.ModelPath(r.FileName)
@@ -102,7 +102,7 @@ func (m *SetupModel) applyPreset(i int) {
 		m.selectAvailable("silero-vad")
 		m.selectAvailable("small-q5_1")
 		m.setBackend("whisper")
-		m.existingDefaultModel = config.ModelPath("ggml-small-q5_1.bin")
+		m.defaultPath = config.ModelPath("ggml-small-q5_1.bin")
 		m.refinePath = ""
 		m.setLanguage(systemLanguage())
 	}
@@ -217,9 +217,7 @@ func (m SetupModel) updateRefine(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				m.refineInput = string(r[:len(r)-1])
 			}
 		default:
-			if msg.Type == tea.KeyRunes {
-				m.refineInput += string(msg.Runes)
-			}
+			m.refineInput += typedText(msg)
 		}
 		return m, nil
 	}

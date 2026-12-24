@@ -137,6 +137,9 @@ func DiarizeWindows(ctx context.Context, wins []Window, spans [][2]float64, voic
 	if err != nil {
 		return nil, err
 	}
+	if k == 0 { // no window has a usable embedding
+		return res, nil
+	}
 	cent := centroids(wins, lab, k)
 	for range smoothRounds {
 		lab = viterbi(wins, cent)

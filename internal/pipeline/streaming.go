@@ -189,6 +189,7 @@ func (p *StreamingPipeline) Run(ctx context.Context, audioCh <-chan []int16, onR
 			for len(p.buf) >= p.stepSamples {
 				// Build the full window: overlap prefix + step data.
 				var window []int16
+				overlap := len(p.overlapBuf) // already covered by the previous result
 				if len(p.overlapBuf) > 0 {
 					window = make([]int16, 0, p.windowSamples)
 					window = append(window, p.overlapBuf...)
@@ -227,7 +228,7 @@ func (p *StreamingPipeline) Run(ctx context.Context, audioCh <-chan []int16, onR
 
 				// Compute timing.
 				windowStart := time.Duration(float64(seq)*p.cfg.StepSizeSec*1000) * time.Millisecond
-				windowEnd := windowStart + time.Duration(float64(len(window))/SampleRate*1000)*time.Millisecond
+				windowEnd := windowStart + time.Duration(float64(len(window)-overlap)/SampleRate*1000)*time.Millisecond
 
 				// Transcribe with context.
 				result, nextPrompt, err := p.transcriber.TranscribeWindow(ctx, window, promptText)
@@ -377,7 +378,7 @@ func (p *StreamingPipeline) flush(ctx context.Context, onResult OnResult) {
 	}
 
 	windowStart := time.Duration(float64(seq)*p.cfg.StepSizeSec*1000) * time.Millisecond
-	windowEnd := windowStart + time.Duration(float64(len(window))/SampleRate*1000)*time.Millisecond
+	windowEnd := windowStart + time.Duration(float64(len(remaining))/SampleRate*1000)*time.Millisecond
 
 	log.Printf("[pipeline] flush transcribing window #%d (%d samples)...", seq, len(window))
 

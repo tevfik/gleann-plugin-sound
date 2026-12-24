@@ -16,9 +16,29 @@ import (
 const DefaultSpeakerThreshold = 0.35
 
 var (
-	langRe   = regexp.MustCompile(`^[a-z]{2,3}$`)
-	hotkeyRe = regexp.MustCompile(`^[a-z0-9_]+(\+[a-z0-9_]+)*$`)
+	langRe      = regexp.MustCompile(`^[a-z]{2,3}$`)
+	hotkeyModRe = regexp.MustCompile(`^(ctrl|control|alt|option|shift|super|win|cmd|meta)$`)
+	hotkeyKeyRe = regexp.MustCompile(`^([a-z0-9]|f[1-9]|f1[0-2]|space|return|enter|escape|esc|tab)$`)
 )
+
+// CheckHotkey reports what is wrong with a hotkey such as ctrl+shift+space:
+// modifiers and one key that 'dictate' knows (its parseHotkey), joined by +.
+func CheckHotkey(s string) error {
+	keys := 0
+	for _, p := range strings.Split(strings.ToLower(s), "+") {
+		switch p = strings.TrimSpace(p); {
+		case hotkeyModRe.MatchString(p):
+		case hotkeyKeyRe.MatchString(p):
+			keys++
+		default:
+			return fmt.Errorf("%q is not a key dictate knows; use keys joined by +, e.g. ctrl+shift+space or f9", p)
+		}
+	}
+	if keys != 1 {
+		return fmt.Errorf("use modifiers and exactly one key, e.g. ctrl+shift+space or f9")
+	}
+	return nil
+}
 
 // Settings lists every user-editable setting once. The web form (GET/PUT
 // /settings), the TUI menus and their validation all come from it, so a new
@@ -123,10 +143,10 @@ func Settings() *settings.Registry[Config] {
 				Bind: func(c *Config) any { return &c.Hotkey },
 				Check: func(_ *Config, v any) (any, error) {
 					s := strings.ToLower(v.(string))
-					if s != "" && !hotkeyRe.MatchString(s) {
-						return nil, fmt.Errorf("use keys joined by +, e.g. ctrl+shift+space")
+					if s == "" {
+						return s, nil
 					}
-					return s, nil
+					return s, CheckHotkey(s)
 				}},
 			{Key: "output_dir", Label: "Output directory", Type: settings.Path, Group: "Output",
 				Help: "Where 'transcribe' and 'listen' write results.", Bind: func(c *Config) any { return &c.OutputDir }},

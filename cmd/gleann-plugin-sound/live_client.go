@@ -11,6 +11,8 @@ import (
 
 	"github.com/gorilla/websocket"
 	"github.com/spf13/cobra"
+
+	"github.com/tevfik/gleann-plugin-sound/internal/core"
 )
 
 // newLiveClientCmd streams an audio file to a running 'plugin-serve' /live
@@ -40,7 +42,7 @@ func newLiveClientCmd() *cobra.Command {
 			}
 			u.RawQuery = q.Encode()
 
-			raw, err := exec.CommandContext(cmd.Context(), "ffmpeg", "-v", "error", "-i", args[0],
+			raw, err := exec.CommandContext(cmd.Context(), "ffmpeg", "-v", "error", "-i", core.MediaArg(args[0]),
 				"-ar", "16000", "-ac", "1", "-f", "s16le", "-").Output()
 			if err != nil {
 				return fmt.Errorf("ffmpeg: %w", err)

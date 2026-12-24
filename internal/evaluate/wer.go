@@ -43,12 +43,18 @@ func CalculateCER(reference, hypothesis string) float64 {
 	return float64(dist) / float64(len(refClean))
 }
 
+// spoken reports whether r is part of a word. Marks are: the vowel signs of
+// Hindi or Thai tell words apart like letters do.
+func spoken(r rune) bool {
+	return unicode.IsLetter(r) || unicode.IsNumber(r) || unicode.IsMark(r)
+}
+
 func splitWords(s string) []string {
 	var words []string
 	fields := strings.Fields(s)
 	for _, f := range fields {
 		clean := strings.TrimFunc(f, func(r rune) bool {
-			return !unicode.IsLetter(r) && !unicode.IsNumber(r)
+			return !spoken(r)
 		})
 		if clean != "" {
 			words = append(words, clean)
@@ -60,7 +66,7 @@ func splitWords(s string) []string {
 func filterAlphanumeric(runes []rune) []rune {
 	var res []rune
 	for _, r := range runes {
-		if unicode.IsLetter(r) || unicode.IsNumber(r) {
+		if spoken(r) {
 			res = append(res, r)
 		}
 	}

@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"time"
 )
@@ -43,6 +45,17 @@ func maxDecodeBytes(ctx context.Context) int64 {
 	return int64(sec * bytesPerSecond)
 }
 
+// MediaArg is path as an input argument of ffmpeg and ffprobe, which take a name
+// such as "10:30.wav" for an address with the protocol "10".
+func MediaArg(path string) string {
+	if strings.Contains(path, ":") && !filepath.IsAbs(path) {
+		if _, err := os.Stat(path); err == nil {
+			return "file:" + path
+		}
+	}
+	return path
+}
+
 // DecodeFile decodes any audio or video file to 16 kHz mono PCM through ffmpeg.
 // When ctx carries a cap (WithMaxDecode) the ffmpeg process is killed as soon
 // as its output crosses it, so an over-long stream is never buffered whole.
@@ -53,7 +66,7 @@ func DecodeFile(ctx context.Context, path string) ([]int16, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	cmd := exec.CommandContext(ctx,
-		"ffmpeg", "-v", "error", "-i", path,
+		"ffmpeg", "-v", "error", "-i", MediaArg(path),
 		"-ar", "16000", "-ac", "1", "-f", "s16le", "-acodec", "pcm_s16le", "-",
 	)
 	// A child that outlives the killed ffmpeg must not hold Wait forever.
@@ -226,7 +239,7 @@ const uploadFormats = "wav,mp3,flac,ogg,mov,matroska,webm,aac,ac3,avi,asf,flv,mp
 // handing the file to any engine.
 func ValidateUpload(ctx context.Context, path string) error {
 	cmd := exec.CommandContext(ctx, "ffmpeg", "-v", "error",
-		"-format_whitelist", uploadFormats, "-i", path, "-t", "0", "-f", "null", "-")
+		"-format_whitelist", uploadFormats, "-i", MediaArg(path), "-t", "0", "-f", "null", "-")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		var ee *exec.Error
 		if errors.As(err, &ee) {

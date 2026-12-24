@@ -206,6 +206,10 @@ type Server struct {
 	// maxDuration caps the media length /convert accepts; 0 disables the cap.
 	maxDuration time.Duration
 	liveSlot    chan struct{}
+	// liveCtx ends when the server begins to shut down: the /live sessions
+	// then finish. Their connections are not covered by http.Server.Shutdown.
+	liveCtx    context.Context
+	liveCancel context.CancelFunc
 
 	// mu guards the lazily loaded engine (and is held while it loads), never
 	// while it transcribes: a new /live session must not wait for a /convert.
@@ -343,7 +347,10 @@ func (s *Server) SetCorrector(c *core.Corrector) { s.corrector = c }
 // health endpoint responds immediately (within the PluginManager's 10s timeout).
 func New(factory EngineFactory, language string, port int) *Server {
 	rootCtx, rootCancel := context.WithCancel(context.Background())
+	liveCtx, liveCancel := context.WithCancel(rootCtx)
 	return &Server{
+		liveCtx:    liveCtx,
+		liveCancel: liveCancel,
 		factory:    factory,
 		language:   language,
 		port:       port,
@@ -475,6 +482,7 @@ func (s *Server) Shutdown(ctx context.Context) error {
 		case <-stopWatch:
 		}
 	}()
+	s.liveCancel()
 	var errs []error
 	if srv != nil {
 		if err := srv.Shutdown(ctx); err != nil {
@@ -482,11 +490,26 @@ func (s *Server) Shutdown(ctx context.Context) error {
 			errs = append(errs, fmt.Errorf("drain: %w", err))
 		}
 	}
+	s.waitLive(ctx)
 	s.rootCancel()
 	s.uploads.drop() // uploads of handlers that could not unwind in time
 	defer s.removeFallback()
 	errs = append(errs, s.release())
 	return errors.Join(errs...)
+}
+
+// waitLive waits until every /live session has ended (all places are free) or
+// ctx expires. liveCtx keeps new ones out.
+func (s *Server) waitLive(ctx context.Context) {
+	for range cap(s.liveSlot) {
+		select {
+		case s.liveSlot <- struct{}{}:
+			defer func() { <-s.liveSlot }()
+		case <-ctx.Done():
+			log.Println("[plugin-serve] a /live session did not end in time")
+			return
+		}
+	}
 }
 
 // closeGrace bounds how long Shutdown/Close wait for refiner and engine

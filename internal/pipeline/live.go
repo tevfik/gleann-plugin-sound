@@ -100,6 +100,12 @@ type LiveEvent struct {
 // handler delays recognition.
 type OnLive func(LiveEvent)
 
+// sampleTime is the length of n samples. n*time.Second alone would overflow
+// after a week of listening.
+func sampleTime(n int) time.Duration {
+	return time.Duration(n/SampleRate)*time.Second + time.Duration(n%SampleRate)*time.Second/SampleRate
+}
+
 // RunLive drives a LiveStream from captured audio. Audio is fed to the model
 // continuously while someone is speaking; while it is quiet nothing is
 // processed at all, which keeps idle CPU use at the cost of one VAD check per
@@ -135,7 +141,7 @@ func RunLive(ctx context.Context, stream core.LiveStream, vad core.VADProvider,
 	}
 
 	samples := func(d time.Duration) int { return int(d * SampleRate / time.Second) }
-	dur := func(n int) time.Duration { return time.Duration(n) * time.Second / SampleRate }
+	dur := sampleTime
 
 	// Events come from this goroutine and from the refinement worker.
 	var cbMu sync.Mutex
@@ -344,11 +350,15 @@ func RunLive(ctx context.Context, stream core.LiveStream, vad core.VADProvider,
 		})
 	}
 
-	feed := func(c context.Context, pcm []int16) error {
+	// A cancelled context must still let the last words out, so the recogniser
+	// never sees it: a call in progress completes and the loop below stops.
+	flushCtx := context.WithoutCancel(ctx)
+
+	feed := func(pcm []int16) error {
 		if jobs != nil || cfg.Speakers != nil {
 			uttPCM = append(uttPCM, pcm...)
 		}
-		u, err := stream.Accept(c, pcm)
+		u, err := stream.Accept(flushCtx, pcm)
 		if err != nil {
 			return err
 		}
@@ -356,8 +366,8 @@ func RunLive(ctx context.Context, stream core.LiveStream, vad core.VADProvider,
 		return nil
 	}
 
-	finish := func(c context.Context) error {
-		u, err := stream.Flush(c)
+	finish := func() error {
+		u, err := stream.Flush(flushCtx)
 		if err != nil {
 			return err
 		}
@@ -412,23 +422,27 @@ func RunLive(ctx context.Context, stream core.LiveStream, vad core.VADProvider,
 		return nil
 	}
 
-	// A cancelled context must still let the last words out.
-	flushCtx := context.WithoutCancel(ctx)
+	stop := func() error {
+		if speaking {
+			if err := finish(); err != nil {
+				return err
+			}
+		}
+		return ctx.Err()
+	}
 
 	for {
+		if ctx.Err() != nil { // also while audio is waiting: select picks at random
+			return stop()
+		}
 		select {
 		case <-ctx.Done():
-			if speaking {
-				if err := finish(flushCtx); err != nil {
-					return err
-				}
-			}
-			return ctx.Err()
+			return stop()
 
 		case chunk, ok := <-audioCh:
 			if !ok {
 				if speaking {
-					return finish(flushCtx)
+					return finish()
 				}
 				return nil
 			}
@@ -458,7 +472,7 @@ func RunLive(ctx context.Context, stream core.LiveStream, vad core.VADProvider,
 				preroll = nil
 				clock += len(chunk)
 				uttSamples = len(lead)
-				if err := feed(ctx, lead); err != nil {
+				if err := feed(lead); err != nil {
 					return fmt.Errorf("live transcription: %w", err)
 				}
 				continue
@@ -471,11 +485,11 @@ func RunLive(ctx context.Context, stream core.LiveStream, vad core.VADProvider,
 			} else {
 				silence += len(chunk)
 			}
-			if err := feed(ctx, chunk); err != nil {
+			if err := feed(chunk); err != nil {
 				return fmt.Errorf("live transcription: %w", err)
 			}
 			if silence >= samples(cfg.EndpointSilence) || dur(uttSamples) >= cfg.MaxUtterance {
-				if err := finish(ctx); err != nil {
+				if err := finish(); err != nil {
 					return fmt.Errorf("live transcription: %w", err)
 				}
 			}

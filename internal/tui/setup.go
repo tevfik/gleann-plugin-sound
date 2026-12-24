@@ -135,9 +135,9 @@ type SetupModel struct {
 	lastProgressMsg string
 
 	// Default model.
-	installedModels      []config.ModelEntry
-	defaultCursor        int
-	existingDefaultModel string // path from existing config, used for pre-filling cursor
+	installedModels []config.ModelEntry
+	defaultCursor   int    // row in the list of models that fit the backend
+	defaultPath     string // the chosen default model (at first the configured one)
 
 	// Language.
 	languages  []langOption
@@ -148,6 +148,7 @@ type SetupModel struct {
 	hotkeyCursor  int            // cursor position in preset list
 	hotkeyCustom  bool           // user is typing custom hotkey string
 	hotkeyInput   string         // custom text input buffer
+	hotkeyErr     string         // why the typed hotkey was refused
 
 	// Backend selection.
 	backendOptions []string // available backends
@@ -259,6 +260,8 @@ func NewSetupModel(existingCfg *config.Config) SetupModel {
 	hotkeyCustom := false
 	hotkeyInput := ""
 	existingDefault := ""
+	backends := []string{"whisper", "onnx", "nemotron", "tc"}
+	languages := defaultLanguages
 	backendCursor := 0  // 0 = whisper
 	providerCursor := 0 // 0 = auto
 	outputDir := "~/.gleann/transcriptions"
@@ -272,6 +275,11 @@ func NewSetupModel(existingCfg *config.Config) SetupModel {
 			backendCursor = 2
 		} else if existingCfg.Backend == "tc" {
 			backendCursor = 3
+		} else if existingCfg.Backend == "openai" {
+			// Its server is entered in Settings, so the wizard offers it only
+			// to those who have it.
+			backends = append(backends, "openai")
+			backendCursor = 4
 		}
 		switch existingCfg.ExecutionProvider {
 		case "cuda":
@@ -288,11 +296,16 @@ func NewSetupModel(existingCfg *config.Config) SetupModel {
 		case "both":
 			audioSourceCursor = 2
 		}
-		for i, l := range defaultLanguages {
+		langIdx = -1
+		for i, l := range languages {
 			if l.code == existingCfg.Language {
 				langIdx = i
 				break
 			}
+		}
+		if langIdx < 0 { // set in Settings or by hand: keep it
+			langIdx = len(languages)
+			languages = append(languages[:langIdx:langIdx], langOption{code: existingCfg.Language, name: existingCfg.Language})
 		}
 		// Match existing hotkey to a preset.
 		if existingCfg.Hotkey != "" {
@@ -320,27 +333,27 @@ func NewSetupModel(existingCfg *config.Config) SetupModel {
 	}
 
 	m := SetupModel{
-		phase:                startPhase,
-		isReconfigure:        isReconfigure,
-		returnPhase:          -1,
-		available:            available,
-		selected:             selected,
-		spinner:              s,
-		languages:            defaultLanguages,
-		langCursor:           langIdx,
-		hotkeyPresets:        defaultHotkeyPresets,
-		hotkeyCursor:         hotkeyCursor,
-		hotkeyCustom:         hotkeyCustom,
-		hotkeyInput:          hotkeyInput,
-		existingDefaultModel: existingDefault,
-		backendOptions:       []string{"whisper", "onnx", "nemotron", "tc"},
-		backendCursor:        backendCursor,
-		providerOptions:      []string{"auto", "cuda", "cpu"},
-		providerCursor:       providerCursor,
-		outputDir:            outputDir,
-		audioSourceOptions:   []string{"mic", "speaker", "both"},
-		audioSourceCursor:    audioSourceCursor,
-		base:                 existingCfg,
+		phase:              startPhase,
+		isReconfigure:      isReconfigure,
+		returnPhase:        -1,
+		available:          available,
+		selected:           selected,
+		spinner:            s,
+		languages:          languages,
+		langCursor:         langIdx,
+		hotkeyPresets:      defaultHotkeyPresets,
+		hotkeyCursor:       hotkeyCursor,
+		hotkeyCustom:       hotkeyCustom,
+		hotkeyInput:        hotkeyInput,
+		defaultPath:        existingDefault,
+		backendOptions:     backends,
+		backendCursor:      backendCursor,
+		providerOptions:    []string{"auto", "cuda", "cpu"},
+		providerCursor:     providerCursor,
+		outputDir:          outputDir,
+		audioSourceOptions: []string{"mic", "speaker", "both"},
+		audioSourceCursor:  audioSourceCursor,
+		base:               existingCfg,
 	}
 	if existingCfg != nil && existingCfg.RefineModel != "" {
 		m.refinePath = config.ExpandPath(existingCfg.RefineModel)
@@ -482,6 +495,16 @@ func (m *SetupModel) goBackOnboarding() bool {
 // ── Update ─────────────────────────────────────────────────────
 
 func (m SetupModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	before := m.phase
+	next, cmd := m.update(msg)
+	if sm, ok := next.(SetupModel); ok && sm.phase == phaseDefaultModel && before != phaseDefaultModel {
+		sm.prefillDefaultCursor() // the list depends on the backend and the downloads
+		return sm, cmd
+	}
+	return next, cmd
+}
+
+func (m SetupModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width = msg.Width
@@ -682,16 +705,28 @@ func (m SetupModel) handlePhaseKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 // ── Overview (reconfigure mode) ────────────────────────────────
 
+// overviewRowShown reports whether row i applies to the chosen backend.
+func (m SetupModel) overviewRowShown(i int) bool {
+	backend := m.backendOptions[m.backendCursor]
+	return overviewItems[i].phase != phaseExecutionProvider || backend == "onnx" || backend == "nemotron"
+}
+
+// moveOverview moves the overview cursor to the next visible row in direction d.
+func (m *SetupModel) moveOverview(d int) {
+	for i := m.overviewCursor + d; i >= 0 && i < len(overviewItems); i += d {
+		if m.overviewRowShown(i) {
+			m.overviewCursor = i
+			return
+		}
+	}
+}
+
 func (m SetupModel) updateOverview(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
 	case "up", "k":
-		if m.overviewCursor > 0 {
-			m.overviewCursor--
-		}
+		m.moveOverview(-1)
 	case "down", "j":
-		if m.overviewCursor < len(overviewItems)-1 {
-			m.overviewCursor++
-		}
+		m.moveOverview(1)
 	case "enter":
 		item := overviewItems[m.overviewCursor]
 		if item.phase == phaseSummary {
@@ -751,19 +786,57 @@ func (m SetupModel) updateModelSelect(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// prefillDefaultCursor sets defaultCursor to the index of the existing
-// default model in installedModels so the user sees their previous choice
-// pre-selected.
+// prefillDefaultCursor puts the cursor of the default model step on the model
+// that is the default now.
 func (m *SetupModel) prefillDefaultCursor() {
-	if m.existingDefaultModel == "" {
-		return
-	}
-	for i, e := range m.installedModels {
-		if e.Path == m.existingDefaultModel {
+	m.defaultCursor = 0
+	cur := m.defaultModel()
+	for i, e := range m.filteredInstalledModels() {
+		if e.Path == cur {
 			m.defaultCursor = i
-			return
 		}
 	}
+}
+
+// defaultModel is the path of the default model: the chosen one when it fits
+// the backend, a configured one the wizard does not list (the user's own file)
+// as long as the backend stays, else the first that fits ("" for none).
+func (m SetupModel) defaultModel() string {
+	models := m.filteredInstalledModels()
+	for _, e := range models {
+		if config.ExpandPath(e.Path) == config.ExpandPath(m.defaultPath) {
+			return e.Path
+		}
+	}
+	backend := m.backendOptions[m.backendCursor]
+	if m.base != nil && m.defaultPath == m.base.DefaultModel {
+		had := m.base.Backend
+		if had == "" {
+			had = "whisper"
+		}
+		listed := false
+		for _, e := range m.installedModels {
+			listed = listed || config.ExpandPath(e.Path) == config.ExpandPath(m.defaultPath)
+		}
+		if m.defaultPath != "" && backend == had && (!listed || backend == "openai") {
+			return m.defaultPath
+		}
+	}
+	if len(models) > 0 {
+		return models[0].Path
+	}
+	return ""
+}
+
+// defaultModelName is the default model for the overview and the summary.
+func (m SetupModel) defaultModelName() string {
+	path := m.defaultModel()
+	for _, e := range m.installedModels {
+		if e.Path == path {
+			return e.Name
+		}
+	}
+	return path
 }
 
 func (m *SetupModel) addPreExistingModels() {
@@ -823,17 +896,7 @@ func (m SetupModel) updateDefaultModel(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.defaultCursor++
 		}
 	case "enter":
-		// Store the selected model from filtered list back to the actual index.
-		if m.defaultCursor < len(filtered) {
-			selected := filtered[m.defaultCursor]
-			// Find actual index in full list so buildConfig uses the right entry.
-			for i, e := range m.installedModels {
-				if e.Name == selected.Name && e.Path == selected.Path {
-					m.defaultCursor = i
-					break
-				}
-			}
-		}
+		m.defaultPath = filtered[m.defaultCursor].Path
 		m.finishPhase()
 	}
 	return m, nil
@@ -862,12 +925,18 @@ func (m SetupModel) updateLanguage(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 func (m SetupModel) updateHotkey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	// Custom text input mode.
 	if m.hotkeyCustom {
+		m.hotkeyErr = ""
 		key := msg.String()
 		switch key {
 		case "enter":
-			if m.hotkeyInput != "" {
-				m.finishPhase()
+			if m.hotkeyInput == "" {
+				break
 			}
+			if err := config.CheckHotkey(m.hotkeyInput); err != nil {
+				m.hotkeyErr = err.Error()
+				break
+			}
+			m.finishPhase()
 		case "backspace":
 			if len(m.hotkeyInput) > 0 {
 				m.hotkeyInput = m.hotkeyInput[:len(m.hotkeyInput)-1]
@@ -918,10 +987,6 @@ func (m SetupModel) updateBackend(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.backendCursor++
 		}
 	case "enter":
-		// Reset default model cursor when backend changes — the filtered
-		// list will be different so the old cursor position is invalid.
-		m.defaultCursor = 0
-
 		// In onboarding: onnx/nemotron → exec provider, whisper → skip to default model.
 		// In overview: onnx/nemotron → exec provider, whisper → back to overview.
 		backend := m.backendOptions[m.backendCursor]
@@ -1006,6 +1071,14 @@ func (m SetupModel) updatePipInstall(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+// typedText is the text of a key press or a paste ("" for other keys).
+func typedText(msg tea.KeyMsg) string {
+	if msg.Type == tea.KeyRunes || msg.Type == tea.KeySpace {
+		return strings.TrimRight(string(msg.Runes), "\r\n")
+	}
+	return ""
+}
+
 // ── Output Directory ───────────────────────────────────────────
 
 func (m SetupModel) updateOutput(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
@@ -1017,13 +1090,11 @@ func (m SetupModel) updateOutput(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				m.outputEditing = false
 			}
 		case "backspace":
-			if len(m.outputDir) > 0 {
-				m.outputDir = m.outputDir[:len(m.outputDir)-1]
+			if r := []rune(m.outputDir); len(r) > 0 {
+				m.outputDir = string(r[:len(r)-1])
 			}
 		default:
-			if len(key) == 1 && key[0] >= 32 && key[0] <= 126 {
-				m.outputDir += key
-			}
+			m.outputDir += typedText(msg)
 		}
 		return m, nil
 	}
@@ -1076,11 +1147,15 @@ func modelFitsBackend(backend string, e config.ModelEntry) bool {
 
 // selectedHotkey returns the currently selected hotkey string.
 func (m SetupModel) selectedHotkey() string {
-	if m.hotkeyCustom && m.hotkeyInput != "" {
+	if v := m.hotkeyPresets[m.hotkeyCursor].value; v != "" {
+		return v
+	}
+	// "Custom…": what was typed, unless it was left unfinished.
+	if m.hotkeyInput != "" && config.CheckHotkey(m.hotkeyInput) == nil {
 		return m.hotkeyInput
 	}
-	if m.hotkeyCursor < len(m.hotkeyPresets) && m.hotkeyPresets[m.hotkeyCursor].value != "" {
-		return m.hotkeyPresets[m.hotkeyCursor].value
+	if m.base != nil && m.base.Hotkey != "" {
+		return m.base.Hotkey
 	}
 	return "ctrl+shift+space"
 }
@@ -1101,26 +1176,6 @@ func (m SetupModel) updateSummary(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 }
 
 func (m SetupModel) buildConfig() *config.Config {
-	defaultModel := ""
-	if m.defaultCursor < len(m.installedModels) {
-		candidate := m.installedModels[m.defaultCursor]
-		// Validate that the selected model matches the backend.
-		backend := m.backendOptions[m.backendCursor]
-		isCompatible := modelFitsBackend(backend, candidate)
-		if isCompatible {
-			defaultModel = candidate.Path
-		} else {
-			// Mismatch — pick the first compatible model instead.
-			for _, e := range m.installedModels {
-				compatible := modelFitsBackend(backend, e)
-				if compatible {
-					defaultModel = e.Path
-					break
-				}
-			}
-		}
-	}
-
 	lang := ""
 	if m.langCursor < len(m.languages) {
 		lang = m.languages[m.langCursor].code
@@ -1136,7 +1191,7 @@ func (m SetupModel) buildConfig() *config.Config {
 	if m.base != nil {
 		*cfg = *m.base
 	}
-	cfg.DefaultModel = defaultModel
+	cfg.DefaultModel = m.defaultModel()
 	cfg.Language = lang
 	cfg.Hotkey = hotkey
 	cfg.Models = m.installedModels
@@ -1243,8 +1298,7 @@ func (m SetupModel) viewOverview() string {
 		}
 
 		// Skip execution provider row when backend isn't onnx or nemotron.
-		backend := m.backendOptions[m.backendCursor]
-		if item.phase == phaseExecutionProvider && backend != "onnx" && backend != "nemotron" {
+		if !m.overviewRowShown(i) {
 			continue
 		}
 
@@ -1298,11 +1352,8 @@ func (m SetupModel) overviewValues() map[setupPhase]string {
 	vals[phaseExecutionProvider] = m.providerOptions[m.providerCursor]
 
 	// Default model (show from filtered list matching backend)
-	filtered := m.filteredInstalledModels()
-	if m.defaultCursor < len(m.installedModels) {
-		vals[phaseDefaultModel] = m.installedModels[m.defaultCursor].Name
-	} else if len(filtered) > 0 {
-		vals[phaseDefaultModel] = filtered[0].Name
+	if name := m.defaultModelName(); name != "" {
+		vals[phaseDefaultModel] = name
 	} else {
 		vals[phaseDefaultModel] = "(no matching models)"
 	}
@@ -1439,6 +1490,7 @@ func (m SetupModel) viewBackend() string {
 		"whisper":  "whisper.cpp — CPU-only, low latency, no extra deps",
 		"onnx":     "ONNX Runtime — Whisper ONNX bundles, CPU/GPU, requires libonnxruntime",
 		"nemotron": "Nemotron 3.5 streaming, int4 ONNX — real time, CPU/GPU",
+		"openai":   "OpenAI-compatible server — the one entered in Settings",
 		"tc":       "Nemotron 3.5 streaming, GGUF Q8 (transcribe.cpp sidecar) — real time, best live accuracy",
 	}
 
@@ -1626,6 +1678,10 @@ func (m SetupModel) viewHotkey() string {
 			Render("▎ " + input))
 	}
 
+	if m.hotkeyErr != "" {
+		b.WriteString("\n" + ErrorBadge.Render("  "+m.hotkeyErr))
+	}
+
 	b.WriteString("\n\n")
 	if m.hotkeyCustom {
 		b.WriteString(StatusBarStyle.Render("  Type hotkey string • backspace to delete • enter to confirm • esc back"))
@@ -1711,8 +1767,8 @@ func (m SetupModel) viewSummary() string {
 	b.WriteString("  Configuration Summary:\n\n")
 
 	defaultModel := "(none)"
-	if m.defaultCursor < len(m.installedModels) {
-		defaultModel = m.installedModels[m.defaultCursor].Name
+	if name := m.defaultModelName(); name != "" {
+		defaultModel = name
 	}
 
 	lang := "auto-detect"

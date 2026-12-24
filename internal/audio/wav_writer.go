@@ -3,6 +3,7 @@ package audio
 import (
 	"encoding/binary"
 	"fmt"
+	"math"
 	"os"
 	"sync"
 )
@@ -21,7 +22,7 @@ type IncrementalWAVWriter struct {
 	f           *os.File
 	sampleRate  int
 	channels    int
-	dataBytes   uint32
+	dataBytes   int64
 	unflushed   int
 	syncEvery   int
 	closed      bool
@@ -91,7 +92,7 @@ func (w *IncrementalWAVWriter) WritePCM(samples []int16) error {
 	if _, err := w.f.Write(buf); err != nil {
 		return fmt.Errorf("wav writer: write pcm: %w", err)
 	}
-	w.dataBytes += uint32(need)
+	w.dataBytes += int64(need)
 	w.unflushed += need
 
 	if w.unflushed >= w.syncEvery {
@@ -121,7 +122,7 @@ func (w *IncrementalWAVWriter) Flush() error {
 }
 
 // DataBytes returns the number of PCM payload bytes written so far.
-func (w *IncrementalWAVWriter) DataBytes() uint32 {
+func (w *IncrementalWAVWriter) DataBytes() int64 {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return w.dataBytes
@@ -147,10 +148,14 @@ func (w *IncrementalWAVWriter) Close() error {
 	return closeErr
 }
 
+// wavSize is n as a size field of the header. From 4 GiB on (37 hours of 16 kHz
+// mono) it stays at the maximum, which players take for "until the file ends".
+func wavSize(n int64) uint32 { return uint32(min(n, math.MaxUint32)) }
+
 func (w *IncrementalWAVWriter) writeHeaderLocked() error {
 	var hdr [wavHeaderSize]byte
 	copy(hdr[0:4], "RIFF")
-	binary.LittleEndian.PutUint32(hdr[4:8], 36+w.dataBytes)
+	binary.LittleEndian.PutUint32(hdr[4:8], wavSize(36+w.dataBytes))
 	copy(hdr[8:12], "WAVE")
 	copy(hdr[12:16], "fmt ")
 	binary.LittleEndian.PutUint32(hdr[16:20], 16) // PCM fmt chunk size
@@ -162,7 +167,7 @@ func (w *IncrementalWAVWriter) writeHeaderLocked() error {
 	binary.LittleEndian.PutUint16(hdr[32:34], uint16(w.channels*2))
 	binary.LittleEndian.PutUint16(hdr[34:36], 16) // bits per sample
 	copy(hdr[36:40], "data")
-	binary.LittleEndian.PutUint32(hdr[40:44], w.dataBytes)
+	binary.LittleEndian.PutUint32(hdr[40:44], wavSize(w.dataBytes))
 	_, err := w.f.WriteAt(hdr[:], 0)
 	if err != nil {
 		return fmt.Errorf("wav writer: write header: %w", err)
@@ -173,11 +178,11 @@ func (w *IncrementalWAVWriter) writeHeaderLocked() error {
 
 func (w *IncrementalWAVWriter) patchSizesLocked() error {
 	var sz [4]byte
-	binary.LittleEndian.PutUint32(sz[:], 36+w.dataBytes)
+	binary.LittleEndian.PutUint32(sz[:], wavSize(36+w.dataBytes))
 	if _, err := w.f.WriteAt(sz[:], 4); err != nil {
 		return fmt.Errorf("wav writer: patch riff size: %w", err)
 	}
-	binary.LittleEndian.PutUint32(sz[:], w.dataBytes)
+	binary.LittleEndian.PutUint32(sz[:], wavSize(w.dataBytes))
 	if _, err := w.f.WriteAt(sz[:], 40); err != nil {
 		return fmt.Errorf("wav writer: patch data size: %w", err)
 	}

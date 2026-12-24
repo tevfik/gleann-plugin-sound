@@ -46,6 +46,13 @@ The tool transcribes your speech and calculates the Word Error Rate (WER) and Ch
 			if modelPath == "" && !isRemoteBackend(backend) {
 				return fmt.Errorf("model path not specified")
 			}
+			if !isRemoteBackend(backend) {
+				resolved, err := resolveModelPath(modelPath)
+				if err != nil {
+					return err
+				}
+				modelPath = resolved
+			}
 
 			fmt.Println("=== GLEANN SOUND INTERACTIVE EVALUATION ===")
 			fmt.Printf("Loading model: %s (backend: %s)\n", modelPath, backend)

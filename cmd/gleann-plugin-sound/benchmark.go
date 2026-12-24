@@ -7,6 +7,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/tevfik/gleann-plugin-sound/internal/config"
+	"github.com/tevfik/gleann-plugin-sound/internal/core"
 )
 
 // newBenchmarkCmd creates the "benchmark" subcommand.
@@ -42,7 +43,7 @@ If RTF < 1.0, transcription is faster than real-time (can decode live microphone
 			startFFmpeg := time.Now()
 			cmdFFmpeg := exec.CommandContext(cmd.Context(),
 				"ffmpeg",
-				"-i", filePath,
+				"-i", core.MediaArg(filePath),
 				"-ar", "16000",
 				"-ac", "1",
 				"-f", "s16le",

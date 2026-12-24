@@ -84,10 +84,7 @@ Press Ctrl+C to exit.`,
 				if modelPath == "" && cfg.DefaultModel != "" {
 					modelPath = cfg.DefaultModel
 				}
-				if hotkeyStr == "ctrl+alt+space" && cfg.Hotkey != "" {
-					// Only override if the flag is still the default.
-					hotkeyStr = cfg.Hotkey
-				}
+				hotkeyStr = dictateHotkey(cmd, cfg)
 				if lang == "" && cfg.Language != "" {
 					lang = cfg.Language
 				}
@@ -210,6 +207,16 @@ Press Ctrl+C to exit.`,
 		"Language code (e.g. tr, en, de). Default: language in sound.json; empty = auto-detect")
 
 	return cmd
+}
+
+// dictateHotkey is --key when it was given, else the configured hotkey, else
+// the default of --key.
+func dictateHotkey(cmd *cobra.Command, cfg *config.Config) string {
+	hotkeyStr, _ := cmd.Flags().GetString("key")
+	if !cmd.Flags().Changed("key") && cfg.Hotkey != "" {
+		return cfg.Hotkey
+	}
+	return hotkeyStr
 }
 
 // dictateLoop implements the core push-to-talk cycle with streaming transcription.

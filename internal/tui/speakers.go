@@ -328,6 +328,10 @@ func (m *SpeakersModel) updateTranscription(change func(*config.Config) error) {
 func (m *SpeakersModel) save(change func(*config.Config) error) bool {
 	cfg := config.Load()
 	if cfg == nil {
+		if _, err := m.prefs.Load(); err != nil { // there is one, but it is damaged
+			m.err = err
+			return false
+		}
 		m.err = fmt.Errorf("no configuration yet: run Setup first")
 		return false
 	}

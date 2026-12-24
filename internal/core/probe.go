@@ -22,7 +22,7 @@ var ErrDurationUnknown = errors.New("media duration is not declared by the conta
 func ProbeDuration(ctx context.Context, path string) (time.Duration, error) {
 	out, err := exec.CommandContext(ctx, "ffprobe", "-v", "error",
 		"-show_entries", "format=duration:stream=duration",
-		"-of", "default=noprint_wrappers=1:nokey=1", path).Output()
+		"-of", "default=noprint_wrappers=1:nokey=1", MediaArg(path)).Output()
 	if err == nil {
 		if d, ok := parseFFprobeDurations(string(out)); ok {
 			return d, nil
@@ -35,7 +35,7 @@ func ProbeDuration(ctx context.Context, path string) (time.Duration, error) {
 		return 0, fmt.Errorf("ffprobe: %w", err)
 	}
 	// No ffprobe: ffmpeg -i exits 1 but prints the duration on stderr.
-	b, err := exec.CommandContext(ctx, "ffmpeg", "-hide_banner", "-i", path).CombinedOutput()
+	b, err := exec.CommandContext(ctx, "ffmpeg", "-hide_banner", "-i", MediaArg(path)).CombinedOutput()
 	var ee2 *exec.Error
 	if errors.As(err, &ee2) {
 		return 0, fmt.Errorf("probing duration: %w", err)

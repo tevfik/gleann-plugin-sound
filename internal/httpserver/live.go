@@ -69,6 +69,13 @@ const DefaultMaxLive = 4
 // supersedes the previous partial; a "final" ends the utterance.
 const liveSampleRate = 16000
 
+// liveChunk is the longest buffer handed to the recogniser at once (100 ms).
+const liveChunk = liveSampleRate / 10
+
+// liveIdle is how long a client may stay silent on the connection (no audio, no
+// pong). A variable so tests can shorten it.
+var liveIdle = 60 * time.Second
+
 var upgrader = websocket.Upgrader{
 	ReadBufferSize:  16 << 10,
 	WriteBufferSize: 16 << 10,
@@ -208,6 +215,14 @@ func (s *Server) handleLive(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "invalid or missing token")
 		return
 	}
+	if !websocket.IsWebSocketUpgrade(r) {
+		writeError(w, http.StatusBadRequest, "/live is a WebSocket endpoint")
+		return
+	}
+	if s.liveCtx.Err() != nil {
+		writeError(w, http.StatusServiceUnavailable, errShuttingDown.Error())
+		return
+	}
 	select {
 	case s.liveSlot <- struct{}{}:
 		defer func() { <-s.liveSlot }()
@@ -222,13 +237,16 @@ func (s *Server) handleLive(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	engine, err := s.getEngine()
+	if remoteBusy(w, err) {
+		return
+	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, fmt.Sprintf("load model: %v", err))
 		return
 	}
 	lang := s.language
-	if q, ok := r.URL.Query()["lang"]; ok && len(q) > 0 {
-		lang = q[0]
+	if q := strings.TrimSpace(r.URL.Query().Get("lang")); q != "" {
+		lang = q
 	}
 	var stream core.LiveStream
 	switch e := engine.(type) {
@@ -258,6 +276,8 @@ func (s *Server) handleLive(w http.ResponseWriter, r *http.Request) {
 func (s *Server) serveLive(parent context.Context, conn *websocket.Conn, stream core.LiveStream, partials, showScore bool) {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
+	// A shutdown ends the session like an "end": last words, then "done".
+	defer context.AfterFunc(s.liveCtx, cancel)()
 
 	var wmu sync.Mutex
 	send := func(m liveMsg) error {
@@ -267,7 +287,7 @@ func (s *Server) serveLive(parent context.Context, conn *websocket.Conn, stream 
 		return conn.WriteJSON(m)
 	}
 
-	const idle = 60 * time.Second
+	idle := liveIdle
 	conn.SetReadLimit(1 << 20)
 	_ = conn.SetReadDeadline(time.Now().Add(idle))
 	conn.SetPongHandler(func(string) error { return conn.SetReadDeadline(time.Now().Add(idle)) })
@@ -302,11 +322,13 @@ func (s *Server) serveLive(parent context.Context, conn *websocket.Conn, stream 
 	go func() {
 		defer close(audioCh)
 		for {
+			// Counted from here: handing the last message on may have waited
+			// for the recogniser, which is not the client's silence.
+			_ = conn.SetReadDeadline(time.Now().Add(idle))
 			typ, data, err := conn.ReadMessage()
 			if err != nil {
 				return
 			}
-			_ = conn.SetReadDeadline(time.Now().Add(idle))
 			switch typ {
 			case websocket.BinaryMessage:
 				if len(data) < 2 {
@@ -316,10 +338,16 @@ func (s *Server) serveLive(parent context.Context, conn *websocket.Conn, stream 
 				for i := range pcm {
 					pcm[i] = int16(uint16(data[2*i]) | uint16(data[2*i+1])<<8)
 				}
-				select {
-				case audioCh <- pcm:
-				case <-ctx.Done():
-					return
+				// Speech and pauses are told apart per buffer, so a long
+				// message goes on in microphone-sized ones.
+				for len(pcm) > 0 {
+					n := min(len(pcm), liveChunk)
+					select {
+					case audioCh <- pcm[:n:n]:
+					case <-ctx.Done():
+						return
+					}
+					pcm = pcm[n:]
 				}
 			case websocket.TextMessage:
 				var m liveMsg
