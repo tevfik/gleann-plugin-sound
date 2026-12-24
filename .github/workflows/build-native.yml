@@ -15,7 +15,9 @@ permissions:
   contents: read
 
 env:
-  GLIBC_FLOOR: "2.35" # keep equal to release.yml
+  # Keep both equal to release.yml.
+  GLIBC_FLOOR: "2.35"
+  TAG: ${{ github.event_name == 'push' && github.ref_name || 'v0.0.0-rehearsal' }}
 
 jobs:
   # ── Stub build (all platforms, no whisper.cpp / no ONNX) ──
@@ -45,7 +47,7 @@ jobs:
       - name: Determine version
         id: version
         shell: bash
-        run: echo "version=${GITHUB_REF#refs/tags/}" >> "$GITHUB_OUTPUT"
+        run: echo "version=$TAG" >> "$GITHUB_OUTPUT"
 
       - name: Build gleann-plugin-sound (stub)
         shell: bash
@@ -184,7 +186,7 @@ jobs:
       - name: Determine version
         id: version
         shell: bash
-        run: echo "version=${GITHUB_REF#refs/tags/}" >> "$GITHUB_OUTPUT"
+        run: echo "version=$TAG" >> "$GITHUB_OUTPUT"
 
       - name: Build gleann-plugin-sound (whisper)
         shell: bash

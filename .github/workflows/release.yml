@@ -1,9 +1,12 @@
 name: Release
 
+# Started by hand it is a rehearsal: everything is built, collected and checked
+# under a made-up version, and nothing is published.
 on:
   push:
     tags:
       - "v*"
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -17,6 +20,7 @@ concurrency:
 # the job if any binary or bundled .so references a newer GLIBC_ version.
 env:
   GLIBC_FLOOR: "2.35"
+  TAG: ${{ github.event_name == 'push' && github.ref_name || 'v0.0.0-rehearsal' }}
 
 jobs:
   test:
@@ -84,7 +88,7 @@ jobs:
 
       - name: Determine version
         id: version
-        run: echo "version=${GITHUB_REF#refs/tags/}" >> "$GITHUB_OUTPUT"
+        run: echo "version=$TAG" >> "$GITHUB_OUTPUT"
 
       - name: Build gleann-plugin-sound (onnx)
         env:
@@ -173,7 +177,7 @@ jobs:
 
       - name: Determine version
         id: version
-        run: echo "version=${GITHUB_REF#refs/tags/}" >> "$GITHUB_OUTPUT"
+        run: echo "version=$TAG" >> "$GITHUB_OUTPUT"
 
       - name: Build gleann-plugin-sound (whisper + onnx)
         env:
@@ -240,7 +244,7 @@ jobs:
 
       - name: Determine version
         id: version
-        run: echo "version=${GITHUB_REF#refs/tags/}" >> "$GITHUB_OUTPUT"
+        run: echo "version=$TAG" >> "$GITHUB_OUTPUT"
 
       - name: Build gleann-asr-helper
         env:
@@ -293,14 +297,14 @@ jobs:
           merge-multiple: true
 
       - name: Check completeness and write checksums.txt
-        run: scripts/release-checksums.sh core assets "$GITHUB_REF_NAME"
+        run: scripts/release-checksums.sh core assets "$TAG"
 
       - name: Publish with the CHANGELOG notes
+        if: github.event_name == 'push'
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          TAG="$GITHUB_REF_NAME"
           NOTES="$RUNNER_TEMP/release_notes.md"
           if python3 scripts/extract_changelog.py CHANGELOG.md "$TAG" --repo "$GITHUB_REPOSITORY" --out "$NOTES"; then
             notes=(--notes-file "$NOTES")
@@ -332,6 +336,7 @@ jobs:
   publish-macos:
     name: Add macOS files to the release
     needs: [release, release-macos]
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -346,7 +351,7 @@ jobs:
       # users download, also when this job runs hours later.
       - name: Download and verify the published files
         run: |
-          gh release download "$GITHUB_REF_NAME" --dir assets
+          gh release download "$TAG" --dir assets
           cd assets && sha256sum --check --strict checksums.txt
 
       - name: Collect the macOS archives
@@ -359,10 +364,10 @@ jobs:
       - name: Check completeness and write checksums.txt
         run: |
           cp macos/* assets/
-          scripts/release-checksums.sh full assets "$GITHUB_REF_NAME"
+          scripts/release-checksums.sh full assets "$TAG"
 
       # checksums.txt last: until then the updaters refuse the new files.
       - name: Add the files to the release
         run: |
-          gh release upload "$GITHUB_REF_NAME" macos/* --clobber
-          gh release upload "$GITHUB_REF_NAME" assets/checksums.txt --clobber
+          gh release upload "$TAG" macos/* --clobber
+          gh release upload "$TAG" assets/checksums.txt --clobber
