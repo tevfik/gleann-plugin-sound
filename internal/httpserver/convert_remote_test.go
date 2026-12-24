@@ -134,6 +134,38 @@ func TestConvertWithTheRemoteEngineNamesSpeakers(t *testing.T) {
 	}
 }
 
+// A remote server that stays busy is a temporary state, not a failure of the
+// plugin: 503 with the wait that server asked for, whether it is busy when the
+// model is looked up or when a piece is sent.
+func TestConvertPassesOnABusyRemoteServer(t *testing.T) {
+	isolateHome(t)
+	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Retry-After", "17")
+		http.Error(w, "busy", http.StatusServiceUnavailable)
+	}))
+	defer fake.Close()
+	for _, model := range []string{"m", ""} {
+		s := New(func() (core.Transcriber, error) {
+			return remote.New(remote.Options{URL: fake.URL, Model: model, BusyWait: -1})
+		}, "tr", 0)
+		s.SetDecoder(func(context.Context, string) ([]int16, error) { return twoTestVoices(), nil })
+		ts := httptest.NewServer(s.Handler())
+		resp := uploadNamed(t, ts.URL, "talk.wav", []byte("x"), "")
+		var got struct {
+			Error, Code string
+			RetryAfter  int `json:"retry_after"`
+		}
+		err := json.NewDecoder(resp.Body).Decode(&got)
+		resp.Body.Close()
+		ts.Close()
+		s.Close()
+		if err != nil || resp.StatusCode != http.StatusServiceUnavailable || resp.Header.Get("Retry-After") != "17" ||
+			got.Code != "remote_busy" || got.RetryAfter != 17 {
+			t.Errorf("model %q: status %d, Retry-After %q, body %+v, %v", model, resp.StatusCode, resp.Header.Get("Retry-After"), got, err)
+		}
+	}
+}
+
 // isolateHome keeps a test away from the real ~/.gleann (the VAD loads a
 // Silero model from there when it exists).
 func isolateHome(t *testing.T) {

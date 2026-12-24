@@ -2,7 +2,7 @@
 //
 // It implements the gleann plugin contract:
 //
-//	GET  /health  → {"status":"ok","plugin":"gleann-plugin-sound","capabilities":[...]}
+//	GET  /health  → {"status":"ok","ready":true,"plugin":"gleann-plugin-sound","capabilities":[...]}
 //	GET  /info    → name, version, schema_version, capabilities, extensions
 //	POST /convert → multipart "file"; returns {"markdown","text","segments","language"}
 //
@@ -176,11 +176,12 @@ type Server struct {
 	factory  EngineFactory
 	language string
 
-	// A failed factory call is remembered for engineRetryAfter so requests fail
-	// fast (a remote server that drops packets would otherwise stall each one
-	// while mu is held). Guarded by mu.
-	loadErr   error
-	loadErrAt time.Time
+	// A failed factory call is remembered for a while so requests fail fast (a
+	// remote server that drops packets would otherwise stall each one while mu
+	// is held). Written under mu; /health reads it without, as mu is held while
+	// a model loads.
+	loadFail  atomic.Pointer[loadFailure]
+	reloading atomic.Bool      // a load started by /health is running
 	now       func() time.Time // clock; nil: time.Now
 	port      int
 
@@ -327,6 +328,8 @@ func (s *Server) SetDecoder(f func(context.Context, string) ([]int16, error)) { 
 // decodeUpload decodes an upload with the configured decoder.
 func (s *Server) decodeUpload(ctx context.Context, path string) ([]int16, error) {
 	if s.decode != nil {
+		start := time.Now()
+		defer func() { core.NoteDecode(ctx, time.Since(start)) }()
 		return s.decode(ctx, path)
 	}
 	return decodeFile(ctx, path)
@@ -435,6 +438,14 @@ func (s *Server) Serve() error {
 	} else {
 		s.sweepUploads()
 	}
+
+	// Probed now, so the first /health does not wait for it.
+	probed := make(chan struct{})
+	go func() {
+		defer close(probed)
+		s.dependencies(s.rootCtx)
+	}()
+	defer func() { <-probed }()
 
 	log.Printf("[plugin-serve] gleann-plugin-sound HTTP plugin on %s", addr)
 	if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
@@ -576,6 +587,21 @@ func (s *Server) closeRefiner() error {
 	return s.refErr
 }
 
+// loadFailure is the last engine load, when it failed.
+type loadFailure struct {
+	err   error
+	at    time.Time
+	retry time.Time // the factory is not called again before
+}
+
+// clock is time.Now, or the test's clock.
+func (s *Server) clock() time.Time {
+	if s.now != nil {
+		return s.now()
+	}
+	return time.Now()
+}
+
 // engineRetryAfter is how long a failed engine load is reported again without
 // calling the factory.
 const engineRetryAfter = 30 * time.Second
@@ -608,20 +634,22 @@ func (s *Server) getEngine() (core.Transcriber, error) {
 	if s.engine != nil {
 		return s.engine, nil
 	}
-	now := time.Now
-	if s.now != nil {
-		now = s.now
-	}
-	if s.loadErr != nil && now().Sub(s.loadErrAt) < engineRetryAfter {
-		return nil, s.loadErr
+	if f := s.loadFail.Load(); f != nil && s.clock().Before(f.retry) {
+		return nil, f.err
 	}
 	log.Println("[plugin-serve] loading transcription model (first request)...")
 	engine, err := s.factory()
 	if err != nil {
-		s.loadErr, s.loadErrAt = err, now()
+		f := &loadFailure{err: err, at: s.clock()}
+		f.retry = f.at.Add(engineRetryAfter)
+		var busy *remote.BusyError
+		if errors.As(err, &busy) { // try again when that server said, if that is sooner
+			f.retry = f.at.Add(min(engineRetryAfter, time.Duration(busy.RetryAfter)*time.Second))
+		}
+		s.loadFail.Store(f)
 		return nil, err
 	}
-	s.loadErr = nil
+	s.loadFail.Store(nil)
 	if s.language != "" {
 		engine.SetLanguage(s.language)
 	}
@@ -631,10 +659,43 @@ func (s *Server) getEngine() (core.Transcriber, error) {
 	return s.engine, nil
 }
 
+// modelState is the "model" object of /health and whether /convert can work: a
+// failed engine load makes the plugin not ready until a load succeeds. A caller
+// that holds its files back while the plugin is not ready would never cause
+// that load, so once the retry is due /health starts it.
+func (s *Server) modelState(r *http.Request) (map[string]any, bool) {
+	model := map[string]any{"loaded": s.modelLoaded.Load()}
+	f := s.loadFail.Load()
+	if f != nil {
+		model["failed_at"] = f.at.UTC().Format(time.RFC3339)
+		// /health needs no token, and the text can name paths and servers.
+		if s.authorizedConfig(r) {
+			model["error"] = f.err.Error()
+		}
+		if !s.clock().Before(f.retry) && s.reloading.CompareAndSwap(false, true) {
+			go func() {
+				defer s.reloading.Store(false)
+				if _, err := s.getEngine(); err != nil {
+					log.Printf("[plugin-serve] the model still does not load: %v", err)
+				}
+			}()
+		}
+	}
+	if s.refiner != nil { // /convert uses the refiner, not the engine
+		return model, s.refinerState() != "down"
+	}
+	return model, f == nil
+}
+
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
+	model, ready := s.modelState(r)
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{
-		"status":         "ok",
+		"status": "ok",
+		// false while the last engine load failed or the refiner is "down":
+		// /convert would refuse every file. A model that was not needed yet
+		// (it loads with the first request) is ready.
+		"ready":          ready,
 		"plugin":         PluginName,
 		"version":        PluginVersion,
 		"schema_version": SchemaVersion,
@@ -654,7 +715,9 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		// "status" above stays "ok" in all of them: the plugin itself is
 		// healthy, and the refiner state says what refinement can do.
 		"refiner": s.refinerState(),
-		"model":   map[string]bool{"loaded": s.modelLoaded.Load()},
+		// loaded; after a failed load also failed_at and, for callers that may
+		// see the settings, error.
+		"model": model,
 	})
 }
 
@@ -819,6 +882,9 @@ func (s *Server) handleConvert(w http.ResponseWriter, r *http.Request) {
 	} else {
 		// Get engine (lazy load on first request).
 		engine, err := s.getEngine()
+		if remoteBusy(w, err) {
+			return
+		}
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, fmt.Sprintf("load model: %v", err))
 			return
@@ -841,8 +907,13 @@ func (s *Server) handleConvert(w http.ResponseWriter, r *http.Request) {
 			defer cancel()
 			_, pipelined = engine.(pipeline.PCMFileTranscriber)
 			convertStart = time.Now()
+			ctx, report := core.WithFileReport(ctx)
 			segments, usedLang, err = s.transcribe(ctx, engine, lt, perRequest, tmpPath, reqLang, method)
-			transcribeMs = time.Since(convertStart).Milliseconds()
+			decodeMs = report.Decode().Milliseconds()
+			transcribeMs = (time.Since(convertStart) - report.Decode()).Milliseconds()
+			if l := report.Language(); l != "" {
+				usedLang = l
+			}
 			if err == nil && ctx.Err() != nil {
 				// Some engines answer a stopped run with what they had: half
 				// a transcript is not a success.
@@ -861,7 +932,7 @@ func (s *Server) handleConvert(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			// A supervised engine whose helper died: temporary, not a 500.
-			if s.refinerRefused(w, err) {
+			if s.refinerRefused(w, err) || remoteBusy(w, err) {
 				return
 			}
 			// A language the remote model does not know is the caller's input.
@@ -932,6 +1003,10 @@ func (s *Server) handleConvert(w http.ResponseWriter, r *http.Request) {
 			End:   time.Duration(sg.End * float64(time.Second)),
 			Text:  sg.Text, Speaker: sg.Speaker, SpeakerScore: sg.SpeakerScore, SpeakerBest: sg.SpeakerBest,
 		}
+	}
+
+	if strings.EqualFold(usedLang, "auto") {
+		usedLang = "" // left to the model, which did not say what it heard
 	}
 
 	w.Header().Set("Content-Type", "application/json")
@@ -1006,7 +1081,8 @@ var decodeFile = core.DecodeFile
 // transcribe transcribes path and returns the segments and the language used.
 // The caller holds inferSlot. An engine that does not take the language per call
 // transcribes in its own (the server's) language, whatever the request said,
-// and the answer reports s.language.
+// and the answer reports s.language. An engine that names the language it used
+// (core.NoteLanguage) beats what is returned here.
 func (s *Server) transcribe(ctx context.Context, engine core.Transcriber, lt core.LanguageTranscriber, perRequest bool, path string, rl reqLanguage, method string) ([]core.Segment, string, error) {
 	if ft, ok := engine.(pipeline.PCMFileTranscriber); ok {
 		// A remote server: the speaker labels, the split at speaker changes

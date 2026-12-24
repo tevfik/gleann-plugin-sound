@@ -237,11 +237,11 @@ func TestAutoWithAJSONOnlyServerReportsNothing(t *testing.T) {
 	}
 }
 
-// Any failure of the detection request settles the file on the first
+// Any failure of the detection request but a busy server settles the file on the first
 // candidate: one detection attempt, then the pieces.
 func TestDetectionFailureSettlesOnTheFirstCandidate(t *testing.T) {
 	isolate(t)
-	for _, status := range []int{500, 401, 429, 422, 400} {
+	for _, status := range []int{500, 401, 422, 400} {
 		ls := &langServer{detected: "en", verboseStatus: status}
 		e := newLangServer(t, ls)
 		used, err := runFile(t, e, twoBursts(), "tr,en")

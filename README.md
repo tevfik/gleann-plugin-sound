@@ -494,7 +494,7 @@ utterance is one request (up to the 2 minute utterance limit).
 | Server URL | `--remote-url` | `GLEANN_SOUND_REMOTE_URL` | `remote_url` |
 | Model name (optional when the server serves one model) | `--remote-model` | `GLEANN_SOUND_REMOTE_MODEL` | `remote_model` |
 | API key (optional) | none, to keep it out of `ps` | `GLEANN_SOUND_REMOTE_API_KEY` | `remote_api_key` |
-| Longest wait for a busy server | | `GLEANN_SOUND_REMOTE_BUSY_WAIT` | |
+| Longest wait for a busy server (files: `2m`, live: none) | | `GLEANN_SOUND_REMOTE_BUSY_WAIT` | |
 | Language | `--language` | | `language` (a code, a list such as `tr,en`; empty or `auto` sends none) |
 
 Flags override the environment, which overrides `sound.json`. The URL is the server's base
@@ -521,12 +521,12 @@ gleann-plugin-sound plugin-serve --backend openai          # /convert and /live
 gleann-plugin-sound dictate --backend openai               # needs no local --model
 ```
 
-or in `sound.json`: `{"backend": "openai", "remote_url": "http://localhost:8000", "remote_model": "Systran/faster-whisper-small"}`
-(`backend: openai` is honoured without `completed: true`). A missing URL is reported with the
+or in `sound.json`: `{"backend": "openai", "remote_url": "http://localhost:8000", "remote_model": "Systran/faster-whisper-small"}`.
+A missing URL is reported with the
 flag and variable to set. Without a model name the plugin asks the server's `GET /v1/models` once at load and uses the
 model when there is exactly one (several or none: the error lists them and names the setting). The discovered model is fixed for the life of the process; restart the plugin if the server's model changes. With `--backend openai`
-(or `backend: openai`) the `refine_model` setting is ignored; pass `--refine-model <path>` to use it anyway. If `plugin-serve enable` or `install` saved `--backend` into the service or
-plugin entry, run them again after switching backends: the saved argument wins.
+(or `backend: openai`) the `refine_model` setting is ignored; pass `--refine-model <path>` to use it anyway. A `--backend` stored in the service or
+plugin entry beats the file (see [Which settings the server uses](#which-settings-the-server-uses)).
 
 Behaviour to know:
 
@@ -543,7 +543,7 @@ Behaviour to know:
   first one with enough speech does. Servers give no probabilities, so the whisper backend's probability guards do
   not apply: list the majority language first. Ordinary requests stay `json`, so a server that only offers `json`
   (and does not return `language`) works; a list then always means its first language. Any failure of the detection request (an error status, a timeout) settles the file or session on the first
-  language after one attempt, logged once. `dictate` opens a new live session per key press, so a list is decided again
+  language after one attempt, logged once; only a file whose server stays busy fails instead (see below). `dictate` opens a new live session per key press, so a list is decided again
   on each press (one extra request per press). A language the server
   rejects (`unsupported_language`) is an error naming it (`/convert`: HTTP 400 when the request named it, 500 when it is the plugin's own `--language`). The `language` of a
   `/convert` answer is the language forced or detected; with `auto` it is what the server reported, or empty when it
@@ -552,8 +552,11 @@ Behaviour to know:
   A failed request (busy server, timeout) loses only that utterance: `/live` sends
   `{"type":"warning",...}`, `listen` and `dictate` log it, and the session goes on. `dictate` keeps
   about two minutes of audio buffered while a request is in flight.
-- **Busy server**: a 503 or 429 answer is an error at once, unless `GLEANN_SOUND_REMOTE_BUSY_WAIT` (a duration such as
-  `2m`) allows sending the piece again, after the `Retry-After` the server names, for that long in total.
+- **Busy server** (a 503 or 429 answer): `transcribe` and `/convert` send the piece again for up to 2 minutes, each
+  time after the `Retry-After` the server names (at most 10 s, else 0.5 s). If the server is still busy then, `/convert`
+  answers 503 with that `Retry-After` and `"code": "remote_busy"`, so gleann tries the file again later. A live utterance
+  is not sent again. `GLEANN_SOUND_REMOTE_BUSY_WAIT` (a duration such as `30s`) sets the wait for files and live
+  utterances alike; `0` switches it off.
 - **Failures in a file**: after a dropped connection, a timeout or another 5xx answer, `transcribe` and `/convert` send
   the piece up to two more times. Live utterances are not sent again.
 - A non-2xx answer becomes an error with the status and a short excerpt of the body; a response over
@@ -627,7 +630,8 @@ pick the wrong language for short clips (Turkish heard as Hungarian), so set it 
 - The **whisper** and **openai** (remote server, see its section) backends honour the field (they take the language per
   call). The tc, nemotron and ONNX backends and `--refine-model` fix the language when they start: they ignore the field
   and use the server's language.
-  The answer's `language` is the language actually used.
+  The answer's `language` is the language actually used, with `auto` the one whisper detected. It is empty when it was
+  left to a model that does not tell (tc, nemotron, ONNX, the refiner).
 - Whisper checks the code against its language list (unknown: HTTP 400); a region form such as `pt-br` is read as `pt`.
 - A list such as `tr,en` makes whisper detect once and transcribe the whole file with the most probable candidate: a
   file gets **one language**, chosen from the 30 seconds that start at the first sound (leading silence is skipped for
@@ -662,16 +666,14 @@ The `install` command writes an entry to `~/.gleann/plugins.json` (with `GLEANN_
 {
   "name": "gleann-plugin-sound",
   "url": "http://localhost:8767",
-  "command": ["/path/to/gleann-plugin-sound", "plugin-serve", "--port", "8767",
-              "--model", "/home/user/.gleann/models/ggml-small-q5_1.bin",
-              "--backend", "whisper", "--language", "tr"],
-  "capabilities": ["document-extraction"],
+  "command": ["/path/to/gleann-plugin-sound", "plugin-serve", "--port", "8767"],
+  "capabilities": ["audio-transcription", "document-extraction"],
   "extensions": [".mp3", ".wav", ".m4a", ".flac", ".ogg", ".webm", ".mp4", ".mkv", ".avi"]
 }
 ```
 
 - Binary path is resolved automatically via `os.Executable()`
-- Model, backend, and language are read from `~/.gleann/sound.json` (set via `gleann-plugin-sound tui`)
+- Model, backend and language are not in the entry; the server reads them from `~/.gleann/sound.json`
 - If the plugin is offline when gleann needs it, the PluginManager auto-starts it using the stored command
 
 ### `plugin-serve` command
@@ -686,7 +688,36 @@ gleann-plugin-sound plugin-serve
 gleann-plugin-sound plugin-serve --port 8767 --language tr
 ```
 
+To run it in the background from login, use `gleann-plugin-sound plugin-serve enable` (`disable`, `status`) or **Serve** in the
+TUI.
+
+#### Which settings the server uses
+
+`plugin-serve` reads `~/.gleann/sound.json` when it starts, so a changed language, model or backend applies after a
+restart (Linux service: `systemctl --user restart gleann-plugin-sound-serve`). A flag beats the file. `install` and
+`plugin-serve enable` therefore store only the flags you give them: `plugin-serve enable --language tr` always runs in
+Turkish, `plugin-serve enable` follows the file. With `GLEANN_CONFIG_DIR` set, `enable` also stores that directory in the
+systemd unit or LaunchAgent; on Windows set it as a user environment variable.
+
+**Coming from v1.5.0 or older**: `install` and `enable` stored the language, model and backend of that day, and those keep
+beating `sound.json`. Nothing rewrites them by itself. To follow the file, run the command that made them once more:
+
+```bash
+gleann-plugin-sound install                # the entry in gleann's plugins.json
+gleann-plugin-sound plugin-serve enable    # the service, if you use it (this restarts it)
+```
+
+`plugin-serve` logs at start-up which of its flags differ from the file.
+
 The model is loaded **lazily** on the first `/convert` request, so the server starts instantly and health checks pass immediately.
+
+#### Health
+
+`GET /health` answers 200 whenever the server runs. `"ready"` is `false` while `/convert` would refuse every file: the
+model could not be loaded, or the refiner is `"down"`. After a failed load `"model"` holds `failed_at` and, for callers
+with the token (or on this machine when there is none), the `error`; the load is tried again after 30 seconds, by the next
+request or the next `/health`. A model that was not needed yet counts as ready. A missing ffmpeg is reported under
+`"deps"`, not in `"ready"`.
 
 #### Access control
 
@@ -1002,7 +1033,8 @@ punctuation; a key with spaces matches a phrase. It applies to `listen`,
 "corrections": { "gılan": "gleann", "kal isiyor": "çalışıyor" }
 ```
 
-**Priority**: CLI flags override config values. If no config exists, hardcoded defaults are used.
+**Priority**: CLI flags override config values. If no config exists, hardcoded defaults are used. `"completed"` only tells
+the TUI that the setup wizard ran; the settings apply without it.
 
 ```bash
 # Uses config defaults

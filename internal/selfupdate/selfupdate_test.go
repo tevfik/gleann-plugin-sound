@@ -2,6 +2,7 @@ package selfupdate
 
 import (
 	"archive/tar"
+	"archive/zip"
 	"bytes"
 	"compress/gzip"
 	"context"
@@ -39,9 +40,12 @@ func TestAssetName(t *testing.T) {
 	for flavor, infix := range map[string]string{
 		"whisper": "", "stub": "-stub", "onnx": "-onnx", "whisper-onnx": "-whisper-onnx",
 	} {
-		got := AssetName(bin, flavor, "v1.0.0")
-		if !strings.HasPrefix(got, bin+infix+"-v1.0.0-") || !strings.HasSuffix(got, ".tar.gz") {
-			t.Errorf("AssetName(%q) = %q", flavor, got)
+		for platform, ext := range map[string]string{"linux/amd64": ".tar.gz", "darwin/arm64": ".tar.gz", "windows/amd64": ".zip"} {
+			goos, goarch, _ := strings.Cut(platform, "/")
+			want := bin + infix + "-v1.0.0-" + goos + "-" + goarch + ext
+			if got := assetName(bin, flavor, "v1.0.0", goos, goarch); got != want {
+				t.Errorf("assetName(%q, %s) = %q, want %q", flavor, platform, got, want)
+			}
 		}
 	}
 }
@@ -150,5 +154,29 @@ func TestInstallRefusesAReleaseWithoutChecksum(t *testing.T) {
 				t.Fatalf("dest = %q", b)
 			}
 		})
+	}
+}
+
+// The archives for Windows are zip files.
+func TestExtractZip(t *testing.T) {
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for name, content := range map[string]string{"README.txt": "no", bin + "-v1.4.0-windows-amd64.exe": "NEW"} {
+		w, err := zw.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = w.Write([]byte(content))
+	}
+	zw.Close()
+	dest := filepath.Join(t.TempDir(), "new.exe")
+	if err := extractZip(buf.Bytes(), bin, dest); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(dest); string(b) != "NEW" {
+		t.Errorf("extracted %q", b)
+	}
+	if err := extractZip(buf.Bytes(), "other-program", dest); err == nil {
+		t.Error("an archive without the program was accepted")
 	}
 }

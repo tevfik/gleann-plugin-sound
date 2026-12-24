@@ -66,9 +66,11 @@ type Engine struct {
 	model string
 	lang  string // language code (e.g. "tr", "en"); empty = auto-detect
 
-	// Reusable float buffer to avoid repeated allocations.
-	// Sized to hold up to 30s of audio at 16 kHz.
-	floatBuf []float32
+	// multilingual is read once at load: asking the model takes mu, which a
+	// running transcription holds.
+	multilingual bool
+
+	floatBuf core.FloatBuffer
 
 	// streamPrompt holds the previous window's transcription text for
 	// context carryover in streaming mode (used as initial_prompt).
@@ -101,7 +103,7 @@ func NewEngine(model string) (*Engine, error) {
 	}
 
 	log.Printf("[whisper] model loaded: %s", model)
-	return &Engine{ctx: wctx, model: model}, nil
+	return &Engine{ctx: wctx, model: model, multilingual: C.whisper_is_multilingual(wctx) != 0}, nil
 }
 
 // errClosed is returned by calls that arrive after Close, such as a request
@@ -261,11 +263,20 @@ func (e *Engine) TranscribeStreamSegments(ctx context.Context, pcmData []int16) 
 // PerRequestLanguage reports that whisper takes the language per call. An
 // English-only model (*.en.bin) has no languages to choose from, and its
 // detection would give meaningless probabilities, so it reports false and the
-// field is ignored.
-func (e *Engine) PerRequestLanguage() bool {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	return e.ctx != nil && C.whisper_is_multilingual(e.ctx) != 0
+// field is ignored. It never waits for a running transcription.
+func (e *Engine) PerRequestLanguage() bool { return e.multilingual }
+
+// usedLanguage is the code of the language the last whisper_full ran in, the
+// detected one included. The caller holds e.mu.
+func (e *Engine) usedLanguage() string {
+	if !e.multilingual {
+		return "en"
+	}
+	id := C.whisper_full_lang_id(e.ctx)
+	if id < 0 {
+		return ""
+	}
+	return C.GoString(C.whisper_lang_str(id))
 }
 
 // ResolveLanguage returns whisper's short code for code (a language name or a
@@ -312,16 +323,8 @@ func (e *Engine) transcribeSegments(ctx context.Context, pcmData []int16, langOv
 	}
 
 	// Convert int16 → float32 in [-1, 1] for the whisper C API.
-	// Reuse the float buffer to avoid repeated allocations (memory leak fix).
 	n := len(pcmData)
-	if cap(e.floatBuf) < n {
-		e.floatBuf = make([]float32, n)
-	} else {
-		e.floatBuf = e.floatBuf[:n]
-	}
-	for i, s := range pcmData {
-		e.floatBuf[i] = float32(s) / 32768.0
-	}
+	samples := e.floatBuf.Convert(pcmData)
 
 	// Set up default full params — "greedy" strategy is fine for short clips.
 	params := C.whisper_full_default_params(C.WHISPER_SAMPLING_GREEDY)
@@ -382,9 +385,10 @@ func (e *Engine) transcribeSegments(ctx context.Context, pcmData []int16, langOv
 		n, float64(n)/float64(audio.WhisperSampleRate))
 
 	// Run inference.
-	if err := e.infer(ctx, params, e.floatBuf); err != nil {
+	if err := e.infer(ctx, params, samples); err != nil {
 		return nil, err
 	}
+	core.NoteLanguage(ctx, e.usedLanguage())
 
 	// Collect segments, filtering out likely hallucinations.
 	nSeg := int(C.whisper_full_n_segments(e.ctx))
@@ -448,14 +452,7 @@ func (e *Engine) TranscribeWindow(ctx context.Context, pcmData []int16, promptTe
 
 	// Convert int16 → float32 in [-1, 1].
 	n := len(pcmData)
-	if cap(e.floatBuf) < n {
-		e.floatBuf = make([]float32, n)
-	} else {
-		e.floatBuf = e.floatBuf[:n]
-	}
-	for i, s := range pcmData {
-		e.floatBuf[i] = float32(s) / 32768.0
-	}
+	samples := e.floatBuf.Convert(pcmData)
 
 	params := C.whisper_full_default_params(C.WHISPER_SAMPLING_GREEDY)
 	params.print_progress = C.bool(false)
@@ -504,7 +501,7 @@ func (e *Engine) TranscribeWindow(ctx context.Context, pcmData []int16, promptTe
 	log.Printf("[whisper] streaming window: %d samples (%.2fs)",
 		n, float64(n)/float64(audio.WhisperSampleRate))
 
-	if err := e.infer(ctx, params, e.floatBuf); err != nil {
+	if err := e.infer(ctx, params, samples); err != nil {
 		return core.StreamResult{}, promptText, err
 	}
 

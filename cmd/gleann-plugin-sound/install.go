@@ -46,6 +46,7 @@ type pluginRegistry struct {
 //	gleann-plugin-sound install [--port 8767]
 func newInstallPluginCmd() *cobra.Command {
 	var port int
+	var refresh bool
 
 	cmd := &cobra.Command{
 		Use:   "install",
@@ -53,15 +54,24 @@ func newInstallPluginCmd() *cobra.Command {
 		Long: `Registers gleann-plugin-sound in the gleann plugin registry so that
 audio/video files are automatically transcribed during 'gleann build'.
 
-This writes an entry to ~/.gleann/plugins.json with the current binary path,
-model configuration, and supported file extensions. If an existing entry
-for gleann-plugin-sound exists, it is replaced.`,
+This writes an entry to ~/.gleann/plugins.json with the current binary path and
+the supported file extensions. If an existing entry for gleann-plugin-sound
+exists, it is replaced.
+
+The server reads language, model and backend from ~/.gleann/sound.json when it
+starts. Only settings given to this command (--language, --model, --backend,
+--provider, --remote-url, --remote-model) are fixed in the entry.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if refresh {
+				return refreshPlugin()
+			}
 			return installPlugin(cmd, port)
 		},
 	}
 
 	cmd.Flags().IntVar(&port, "port", 8767, "HTTP port for the plugin server")
+	cmd.Flags().BoolVar(&refresh, "refresh", false, "only update the version and file types of an existing entry (update does this)")
+	addLanguageFlag(cmd)
 
 	return cmd
 }
@@ -77,52 +87,16 @@ func installPlugin(cmd *cobra.Command, port int) error {
 		return fmt.Errorf("resolve symlinks: %w", err)
 	}
 
-	// Build the auto-start command.
+	// Build the auto-start command. It holds no setting from sound.json, which
+	// plugin-serve reads when it starts.
 	command := []string{exePath, "plugin-serve", "--port", fmt.Sprintf("%d", port)}
+	command = append(command, explicitSettings(cmd)...)
 
-	// Inherit model/backend/language from sound.json. Every field that is set
-	// counts, also before the setup wizard marked the config completed: a
-	// config written by "models download" already names the downloaded model.
-	if cfg := config.Load(); cfg != nil {
-		model, backend := config.ExpandPath(cfg.DefaultModel), cfg.Backend
-		if model == "" {
-			model, backend = soleInstalledModel(cfg.Models, backend)
+	// A remote server needs no model file; its settings are checked at startup.
+	if model, backend := serveEngine(cmd, config.Load()); !isRemoteBackend(backend) && model != "" {
+		if _, err := resolveModelPath(model); err != nil {
+			fmt.Fprintf(os.Stderr, "Warning: model %s not found; download one with 'gleann-plugin-sound models download' or choose one with 'gleann-plugin-sound tui'.\n", model)
 		}
-		if model != "" {
-			command = append(command, "--model", model)
-		}
-		if backend != "" {
-			command = append(command, "--backend", backend)
-		}
-		if cfg.Language != "" {
-			command = append(command, "--language", cfg.Language)
-		}
-		if cfg.RefineModel != "" {
-			command = append(command, "--refine-model", config.ExpandPath(cfg.RefineModel))
-		}
-	}
-
-	// Flags override the config only when given on the command line. Their
-	// defaults (e.g. ~/.gleann/models/ggml-base.bin) must not replace a
-	// model from sound.json.
-	if f := cmd.Flags().Lookup("model"); f != nil && f.Changed {
-		command = replaceFlag(command, "--model", config.ExpandPath(f.Value.String()))
-	}
-	if f := cmd.Flags().Lookup("backend"); f != nil && f.Changed {
-		command = replaceFlag(command, "--backend", f.Value.String())
-	}
-
-	command = dropRefineForRemote(command)
-
-	if isRemoteBackend(flagValue(command, "--backend")) {
-		// a remote server needs no model file; its settings are checked at startup
-	} else if model := flagValue(command, "--model"); model == "" {
-		b := flagValue(command, "--backend")
-		if _, err := os.Stat(config.FallbackModelPath()); err != nil || (b != "" && b != "whisper") {
-			fmt.Fprintln(os.Stderr, "Warning: no model configured; plugin-serve will use its default. Set one with --model or 'gleann-plugin-sound tui'.")
-		}
-	} else if _, err := os.Stat(model); err != nil {
-		fmt.Fprintf(os.Stderr, "Warning: model %s not found; download it with 'gleann-plugin-sound models download'.\n", model)
 	}
 
 	// Read existing registry.
@@ -214,8 +188,66 @@ func installPlugin(cmd *cobra.Command, port int) error {
 	fmt.Printf("  URL:          %s\n", entry.URL)
 	fmt.Printf("  Command:      %v\n", entry.Command)
 	fmt.Printf("  Extensions:   %v\n", entry.Extensions)
+	fmt.Printf("  Settings:     read from %s when the server starts; flags in the command above beat them\n", config.ConfigPath())
 	if t := systools.FFmpeg(); !t.OK {
 		fmt.Fprintf(os.Stderr, "Warning: ffmpeg is not installed; %s needs it. Install it with: %s\n", t.NeededFor, t.Hint())
+	}
+	return nil
+}
+
+// refreshPlugin brings the registered entry up to date after this program was
+// replaced: what depends on the version, and nothing the user may have changed.
+// Without an entry it does nothing.
+func refreshPlugin() error {
+	path := filepath.Join(datadir.Dir(), "plugins.json")
+	data, err := os.ReadFile(path)
+	if os.IsNotExist(err) || err == nil && len(data) == 0 {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	top := map[string]json.RawMessage{}
+	var entries []json.RawMessage
+	if err := json.Unmarshal(data, &top); err != nil {
+		return fmt.Errorf("%s is not valid JSON: %w", path, err)
+	}
+	if raw, ok := top["plugins"]; ok {
+		if err := json.Unmarshal(raw, &entries); err != nil {
+			return fmt.Errorf("the \"plugins\" list in %s is malformed: %w", path, err)
+		}
+	}
+	for i, raw := range entries {
+		entry := map[string]json.RawMessage{}
+		var name string
+		if json.Unmarshal(raw, &entry) != nil || json.Unmarshal(entry["name"], &name) != nil || name != "gleann-plugin-sound" {
+			continue
+		}
+		for k, v := range map[string]any{
+			"capabilities":   httpserver.Capabilities,
+			"extensions":     audioExtensions,
+			"version":        httpserver.PluginVersion,
+			"schema_version": httpserver.SchemaVersion,
+		} {
+			if entry[k], err = json.Marshal(v); err != nil {
+				return err
+			}
+		}
+		if entries[i], err = json.Marshal(entry); err != nil {
+			return err
+		}
+		if top["plugins"], err = json.Marshal(entries); err != nil {
+			return err
+		}
+		out, err := json.MarshalIndent(top, "", "  ")
+		if err != nil {
+			return err
+		}
+		if err := writeFileAtomic(path, out, 0o600); err != nil {
+			return err
+		}
+		fmt.Printf("Plugin entry updated to v%s\n", httpserver.PluginVersion)
+		return nil
 	}
 	return nil
 }
@@ -237,33 +269,11 @@ func soleInstalledModel(models []config.ModelEntry, backend string) (string, str
 		}
 		pick, n = e, n+1
 	}
-	// The fallback model is not written into the command: it would stay there
-	// when a better default is downloaded later.
+	// The fallback model is the default anyway.
 	if n != 1 || config.ExpandPath(pick.Path) == config.FallbackModelPath() {
 		return "", backend
 	}
 	return config.ExpandPath(pick.Path), config.BackendForModel(pick)
-}
-
-// flagValue returns the value that follows flag in cmd, or "".
-func flagValue(cmd []string, flag string) string {
-	for i, arg := range cmd {
-		if arg == flag && i+1 < len(cmd) {
-			return cmd[i+1]
-		}
-	}
-	return ""
-}
-
-// replaceFlag replaces or appends a --flag value pair in a command slice.
-func replaceFlag(cmd []string, flag, value string) []string {
-	for i, arg := range cmd {
-		if arg == flag && i+1 < len(cmd) {
-			cmd[i+1] = value
-			return cmd
-		}
-	}
-	return append(cmd, flag, value)
 }
 
 // writeFileAtomic replaces path with data through a temp file and a rename,
@@ -273,22 +283,4 @@ func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
 		perm = st.Mode().Perm()
 	}
 	return fsutil.WriteFileAtomic(path, data, perm)
-}
-
-// dropRefineForRemote removes an inherited --refine-model when the effective
-// backend is the remote one: refine_model is not used with it (see
-// resolveRefineModelFor), so the plugin entry must not turn it back on.
-func dropRefineForRemote(command []string) []string {
-	if !isRemoteBackend(flagValue(command, "--backend")) {
-		return command
-	}
-	out := make([]string, 0, len(command))
-	for i := 0; i < len(command); i++ {
-		if command[i] == "--refine-model" && i+1 < len(command) {
-			i++
-			continue
-		}
-		out = append(out, command[i])
-	}
-	return out
 }

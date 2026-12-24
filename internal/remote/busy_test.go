@@ -3,6 +3,7 @@ package remote
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -10,6 +11,9 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/tevfik/gleann-plugin-sound/internal/core"
+	"github.com/tevfik/gleann-plugin-sound/internal/pipeline"
 )
 
 // busyServer answers 503 (with retryAfter, when set) to the first busy
@@ -82,6 +86,49 @@ func TestBusyServerWithoutBusyWaitFailsAtOnce(t *testing.T) {
 	}
 }
 
+// Without GLEANN_SOUND_REMOTE_BUSY_WAIT a file waits for a busy server, the
+// language detection in front of it too, after the pause the server asks for.
+func TestFileWaitsForABusyServerByDefault(t *testing.T) {
+	isolate(t)
+	speech := append(append(make([]int16, sampleRate), loud(4)...), make([]int16, sampleRate)...)
+	for _, lang := range []string{"en", "tr,en"} {
+		b := &busyServer{busy: 1, retryAfter: "1"}
+		e := newEngine(t, Options{URL: b.start(t).URL, Model: "m"})
+		start := time.Now()
+		segs, _, err := e.TranscribePCMLang(context.Background(), speech, pipeline.FileConfig{}, lang)
+		if err != nil || len(segs) != 1 {
+			t.Fatalf("%s: %v, %v", lang, segs, err)
+		}
+		if d := time.Since(start); d < 900*time.Millisecond {
+			t.Errorf("%s: Retry-After 1 waited only %s", lang, d)
+		}
+	}
+}
+
+// When the wait is over the error names the pause the server asked for, and no
+// language is guessed for the file.
+func TestBusyErrorCarriesTheServersRetryAfter(t *testing.T) {
+	isolate(t)
+	speech := append(append(make([]int16, sampleRate), loud(4)...), make([]int16, sampleRate)...)
+	for _, tc := range []struct {
+		header string
+		want   int
+	}{{"42", 42}, {"", core.RetryAfter}, {"0", 1}, {time.Now().Add(time.Hour).UTC().Format(http.TimeFormat), 3600}} {
+		for _, lang := range []string{"en", "tr,en"} {
+			b := &busyServer{busy: 1000, retryAfter: tc.header}
+			e := newEngine(t, Options{URL: b.start(t).URL, Model: "m", BusyWait: -1})
+			_, _, err := e.TranscribePCMLang(context.Background(), speech, pipeline.FileConfig{}, lang)
+			var busy *BusyError
+			if !errors.As(err, &busy) || busy.RetryAfter < tc.want-5 || busy.RetryAfter > tc.want {
+				t.Errorf("Retry-After %q, %s: %v (%+v)", tc.header, lang, err, busy)
+			}
+			if n := len(b.calls()); n != 1 {
+				t.Errorf("Retry-After %q, %s: %d requests, want 1", tc.header, lang, n)
+			}
+		}
+	}
+}
+
 func TestBusyWaitHasALimit(t *testing.T) {
 	b := &busyServer{busy: 1000}
 	e := newEngine(t, Options{URL: b.start(t).URL, Model: "m", BusyWait: 1200 * time.Millisecond})
@@ -139,7 +186,7 @@ func TestBusyWaitFromTheEnvironment(t *testing.T) {
 	for _, tc := range []struct {
 		env  string
 		want time.Duration
-	}{{"", 0}, {"0", 0}, {"2m", 2 * time.Minute}, {"soon", 0}} {
+	}{{"", 0}, {"0", -1}, {"0s", -1}, {"2m", 2 * time.Minute}, {"soon", 0}} {
 		t.Setenv(EnvBusyWait, tc.env)
 		if got := Resolve(nil, "", "").BusyWait; got != tc.want {
 			t.Errorf("%s=%q: %s, want %s", EnvBusyWait, tc.env, got, tc.want)

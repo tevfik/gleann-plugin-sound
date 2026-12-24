@@ -40,7 +40,7 @@ func Run() error {
 		case ScreenListen:
 			runCLIMode(h.Config(), "listen")
 		case ScreenServe:
-			runServeToggle(h.Config())
+			runServeToggle()
 		case ScreenDaemonToggle:
 			runDaemonToggle()
 		case ScreenInstall:

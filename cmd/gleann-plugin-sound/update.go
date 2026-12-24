@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"time"
 
@@ -69,6 +70,19 @@ func runUpdate(ctx context.Context, check, force bool) error {
 	if err := selfupdate.Install(ctx, rel, updateRepo, buildinfo.Flavor, dest); err != nil {
 		return fmt.Errorf("update: %w", err)
 	}
+	refreshEntry(ctx, dest)
 	fmt.Printf("updated %s to %s. Restart running servers (plugin-serve, dictate daemon) to use it.\n", dest, rel.Tag)
 	return nil
+}
+
+// refreshEntry has the new program update its entry in plugins.json: gleann
+// sends only the file types listed there, and the new version may read more.
+func refreshEntry(ctx context.Context, program string) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, program, "install", "--refresh")
+	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	if err := cmd.Run(); err != nil {
+		fmt.Fprintf(os.Stderr, "update: the entry in plugins.json was not updated (%v); run: %s install\n", err, program)
+	}
 }

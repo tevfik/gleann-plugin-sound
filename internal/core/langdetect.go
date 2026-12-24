@@ -11,12 +11,15 @@ import "context"
 // request through pipeline.LangFileTranscriber instead.
 type LanguageTranscriber interface {
 	// PerRequestLanguage reports whether the language can be chosen per call.
+	// It must not wait for a running transcription: /convert asks before it
+	// queues, where a caller that left is noticed.
 	PerRequestLanguage() bool
 	// ResolveLanguage returns the canonical code the engine uses for code
 	// (a region form such as "pt-br" gives "pt"), or false when the model
 	// does not know the language.
 	ResolveLanguage(code string) (string, bool)
 	// TranscribeSegmentsLang transcribes 16 kHz mono PCM in lang ("" = detect).
+	// It names the language used with NoteLanguage.
 	TranscribeSegmentsLang(ctx context.Context, pcm []int16, lang string) ([]Segment, error)
 }
 

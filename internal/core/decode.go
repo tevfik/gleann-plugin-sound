@@ -46,7 +46,10 @@ func maxDecodeBytes(ctx context.Context) int64 {
 // DecodeFile decodes any audio or video file to 16 kHz mono PCM through ffmpeg.
 // When ctx carries a cap (WithMaxDecode) the ffmpeg process is killed as soon
 // as its output crosses it, so an over-long stream is never buffered whole.
+// The time it takes goes to the FileReport in ctx.
 func DecodeFile(ctx context.Context, path string) ([]int16, error) {
+	start := time.Now()
+	defer func() { NoteDecode(ctx, time.Since(start)) }()
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	cmd := exec.CommandContext(ctx,

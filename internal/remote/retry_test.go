@@ -62,11 +62,11 @@ func TestFilePieceIsRetriedAfterATransientFailure(t *testing.T) {
 		{"502 twice", 2, status(502), 3, true},
 		{"500 for good", 99, status(500), 3, false},
 		{"400 is final", 99, status(400), 1, false},
-		{"503 follows the busy wait", 99, status(503), 1, false},
+		{"503 with the busy wait switched off", 99, status(503), 1, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			srv, calls := flaky(t, tc.fails, tc.fail)
-			e := newEngine(t, Options{URL: srv.URL, Model: "m"})
+			e := newEngine(t, Options{URL: srv.URL, Model: "m", BusyWait: -1})
 			segs, _, err := e.TranscribePCMLang(context.Background(), speech, pipeline.FileConfig{}, "en")
 			if (err == nil) != tc.ok || (tc.ok && len(segs) != 1) {
 				t.Errorf("segments %v, err %v", segs, err)

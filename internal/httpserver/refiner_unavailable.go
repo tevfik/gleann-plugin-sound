@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/tevfik/gleann-plugin-sound/internal/core"
+	"github.com/tevfik/gleann-plugin-sound/internal/remote"
 )
 
 // S2: the refiner supervises its own sidecar. While that sidecar is being
@@ -29,14 +30,31 @@ func (s *Server) refinerRetryAfter() int {
 // writeRefinerUnavailable answers 503 + Retry-After with code
 // "refiner_unavailable".
 func writeRefinerUnavailable(w http.ResponseWriter, msg string, secs int) {
+	writeUnavailable(w, "refiner_unavailable", msg, secs)
+}
+
+// writeUnavailable answers 503 + Retry-After with a machine-readable code.
+func writeUnavailable(w http.ResponseWriter, code, msg string, secs int) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Retry-After", strconv.Itoa(secs))
 	w.WriteHeader(http.StatusServiceUnavailable)
 	_ = json.NewEncoder(w).Encode(map[string]any{
 		"error":       msg,
-		"code":        "refiner_unavailable",
+		"code":        code,
 		"retry_after": secs,
 	})
+}
+
+// remoteBusy answers a /convert whose remote server stayed busy, with the wait
+// that server asked for, and reports whether err was that. A 500 would blame
+// the plugin; gleann takes a 503 for temporary and passes the wait on.
+func remoteBusy(w http.ResponseWriter, err error) bool {
+	var busy *remote.BusyError
+	if !errors.As(err, &busy) {
+		return false
+	}
+	writeUnavailable(w, "remote_busy", fmt.Sprintf("the transcription server is busy: %v", err), busy.RetryAfter)
+	return true
 }
 
 // refinerRefused answers a /convert that the refiner's supervision turned

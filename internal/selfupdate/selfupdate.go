@@ -4,7 +4,9 @@ package selfupdate
 
 import (
 	"archive/tar"
+	"archive/zip"
 	"bufio"
+	"bytes"
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
@@ -106,14 +108,22 @@ func IsNewer(current, latest string) (newer, ok bool) {
 }
 
 // AssetName is the release asset for a build flavour on this platform, as
-// release.yml names it: gleann-plugin-sound[-<flavor>]-<tag>-<os>-<arch>.tar.gz.
-// The plain whisper build has no flavour infix.
+// release.yml names it: gleann-plugin-sound[-<flavor>]-<tag>-<os>-<arch>.tar.gz,
+// or .zip for Windows. The plain whisper build has no flavour infix.
 func AssetName(binary, flavor, tag string) string {
+	return assetName(binary, flavor, tag, runtime.GOOS, runtime.GOARCH)
+}
+
+func assetName(binary, flavor, tag, goos, goarch string) string {
 	infix := ""
 	if flavor != "" && flavor != "whisper" {
 		infix = "-" + flavor
 	}
-	return fmt.Sprintf("%s%s-%s-%s-%s.tar.gz", binary, infix, tag, runtime.GOOS, runtime.GOARCH)
+	ext := ".tar.gz"
+	if goos == "windows" {
+		ext = ".zip"
+	}
+	return fmt.Sprintf("%s%s-%s-%s-%s%s", binary, infix, tag, goos, goarch, ext)
 }
 
 // pickAsset finds the asset of the same flavour as the running binary. It
@@ -186,7 +196,12 @@ func Install(ctx context.Context, rel *Release, binary, flavor, dest string) err
 
 	tmp := filepath.Join(filepath.Dir(dest), "."+filepath.Base(dest)+".new")
 	defer os.Remove(tmp)
-	if err := extract(data, binary, tmp); err != nil {
+	if strings.HasSuffix(asset.Name, ".zip") {
+		err = extractZip(data, binary, tmp)
+	} else {
+		err = extractTarGz(data, binary, tmp)
+	}
+	if err != nil {
 		return err
 	}
 	old := dest + ".old"
@@ -202,8 +217,8 @@ func Install(ctx context.Context, rel *Release, binary, flavor, dest string) err
 	return nil
 }
 
-func extract(archive []byte, binary, dest string) error {
-	gz, err := gzip.NewReader(strings.NewReader(string(archive)))
+func extractTarGz(archive []byte, binary, dest string) error {
+	gz, err := gzip.NewReader(bytes.NewReader(archive))
 	if err != nil {
 		return err
 	}
@@ -220,14 +235,37 @@ func extract(archive []byte, binary, dest string) error {
 		if h.Typeflag != tar.TypeReg || !strings.HasPrefix(filepath.Base(h.Name), binary) {
 			continue
 		}
-		out, err := os.OpenFile(dest, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o755)
+		return writeExecutable(dest, tr)
+	}
+}
+
+func extractZip(archive []byte, binary, dest string) error {
+	zr, err := zip.NewReader(bytes.NewReader(archive), int64(len(archive)))
+	if err != nil {
+		return err
+	}
+	for _, f := range zr.File {
+		if !f.Mode().IsRegular() || !strings.HasPrefix(filepath.Base(f.Name), binary) {
+			continue
+		}
+		in, err := f.Open()
 		if err != nil {
 			return err
 		}
-		if _, err := io.Copy(out, tr); err != nil {
-			out.Close()
-			return err
-		}
-		return out.Close()
+		defer in.Close()
+		return writeExecutable(dest, in)
 	}
+	return fmt.Errorf("no %s executable in the archive", binary)
+}
+
+func writeExecutable(dest string, r io.Reader) error {
+	out, err := os.OpenFile(dest, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o755)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(out, r); err != nil {
+		out.Close()
+		return err
+	}
+	return out.Close()
 }

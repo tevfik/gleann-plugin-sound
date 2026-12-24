@@ -3,33 +3,17 @@ package tui
 import (
 	"fmt"
 	"os"
-
-	"github.com/tevfik/gleann-plugin-sound/internal/config"
 )
 
 // DefaultServePort is the port gleann's plugins.json entry points at.
 const DefaultServePort = 8767
 
-// ServeArgs are the command-line arguments of the background plugin server,
-// derived from the saved configuration (same flags the TUI passes elsewhere).
-func ServeArgs(cfg *config.Config) []string {
-	args := []string{"plugin-serve", "--port", fmt.Sprint(DefaultServePort)}
-	if cfg == nil {
-		return args
-	}
-	if cfg.DefaultModel != "" {
-		args = append(args, "--model", cfg.DefaultModel)
-	}
-	if cfg.Language != "" {
-		args = append(args, "--language", cfg.Language)
-	}
-	if cfg.Backend != "" && cfg.Backend != "whisper" {
-		args = append(args, "--backend", cfg.Backend)
-	}
-	if cfg.ExecutionProvider != "" && cfg.ExecutionProvider != "auto" {
-		args = append(args, "--provider", cfg.ExecutionProvider)
-	}
-	return args
+// ServeArgs are the command-line arguments of the background plugin server:
+// the port and whatever flags the user gave (explicit). The saved settings are
+// not among them: the server reads sound.json when it starts, and an argument
+// would keep beating the file after the user changed it.
+func ServeArgs(explicit ...string) []string {
+	return append([]string{"plugin-serve", "--port", fmt.Sprint(DefaultServePort)}, explicit...)
 }
 
 // serveMenuItem is the Serve menu entry with its live on/off state.
@@ -41,7 +25,7 @@ func serveMenuItem() menuItem {
 }
 
 // runServeToggle enables or disables the background server, then waits for enter.
-func runServeToggle(cfg *config.Config) {
+func runServeToggle() {
 	fmt.Println()
 	if ServeEnabled() {
 		fmt.Println("⏹  Stopping and disabling the plugin server...")
@@ -52,10 +36,11 @@ func runServeToggle(cfg *config.Config) {
 		}
 	} else {
 		fmt.Println("🔌 Enabling the plugin server in the background...")
-		if err := EnableServe(ServeArgs(cfg)); err != nil {
+		if err := EnableServe(ServeArgs()); err != nil {
 			fmt.Printf("✗ Error: %v\n", err)
 		} else {
 			fmt.Printf("✓ Plugin server running on :%d and will start at login.\n", DefaultServePort)
+			fmt.Println("  It reads sound.json when it starts: disable and enable it here after changing settings.")
 			fmt.Println("  Linux logs: journalctl --user -u gleann-plugin-sound-serve -f")
 		}
 	}

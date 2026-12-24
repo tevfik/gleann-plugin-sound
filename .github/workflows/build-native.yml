@@ -1,0 +1,253 @@
+name: Native builds
+
+# The stub and whisper builds that also exist for macOS and Windows. release.yml
+# calls this twice: without macOS for the release itself, and with macOS for the
+# files that are added when a macOS runner was available.
+on:
+  workflow_call:
+    inputs:
+      macos:
+        description: "Build for macOS only, instead of Linux and Windows"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  GLIBC_FLOOR: "2.35" # keep equal to release.yml
+
+jobs:
+  # ── Stub build (all platforms, no whisper.cpp / no ONNX) ──
+  # Requires CGO for robotgo (keyboard injection) and malgo (audio capture).
+  release-stub:
+    name: Stub (${{ matrix.os-label }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(inputs.macos && '[{"runner":"macos-latest","goos":"darwin","goarch":"arm64","os-label":"darwin-arm64","ext":"","archive":"tar.gz"}]' || '[{"runner":"ubuntu-22.04","goos":"linux","goarch":"amd64","os-label":"linux-amd64","ext":"","archive":"tar.gz"},{"runner":"ubuntu-22.04-arm","goos":"linux","goarch":"arm64","os-label":"linux-arm64","ext":"","archive":"tar.gz"},{"runner":"windows-2022","goos":"windows","goarch":"amd64","os-label":"windows-amd64","ext":".exe","archive":"zip"}]') }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Install system dependencies (Linux)
+        if: matrix.goos == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libx11-dev libxtst-dev libxinerama-dev
+
+      - name: Determine version
+        id: version
+        shell: bash
+        run: echo "version=${GITHUB_REF#refs/tags/}" >> "$GITHUB_OUTPUT"
+
+      - name: Build gleann-plugin-sound (stub)
+        shell: bash
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          CGO_ENABLED: "1"
+        run: |
+          BINARY="gleann-plugin-sound-stub-${{ steps.version.outputs.version }}-${{ matrix.os-label }}${{ matrix.ext }}"
+          LDFLAGS="-s -w -X main.version=${{ steps.version.outputs.version }}"
+          go build -trimpath -ldflags "$LDFLAGS" -o "$BINARY" ./cmd/gleann-plugin-sound/
+
+      - name: Smoke test (and glibc floor on Linux)
+        if: matrix.goos != 'windows'
+        shell: bash
+        run: |
+          BIN="gleann-plugin-sound-stub-${{ steps.version.outputs.version }}-${{ matrix.os-label }}"
+          if [ "$RUNNER_OS" = Linux ]; then scripts/check-glibc-floor.sh "$GLIBC_FLOOR" "$BIN"; fi
+          HOME="$RUNNER_TEMP/smoke-home" "./$BIN" version
+
+      - name: Compress binary (tar.gz)
+        if: matrix.archive == 'tar.gz'
+        shell: bash
+        run: |
+          mkdir -p dist
+          tar czf "dist/gleann-plugin-sound-stub-${{ steps.version.outputs.version }}-${{ matrix.os-label }}.tar.gz" \
+            gleann-plugin-sound-stub-${{ steps.version.outputs.version }}-${{ matrix.os-label }}
+
+      - name: Compress binary (zip)
+        if: matrix.archive == 'zip'
+        shell: bash
+        run: |
+          mkdir -p dist
+          7z a "dist/gleann-plugin-sound-stub-${{ steps.version.outputs.version }}-${{ matrix.os-label }}.zip" \
+            "gleann-plugin-sound-stub-${{ steps.version.outputs.version }}-${{ matrix.os-label }}${{ matrix.ext }}"
+
+      - name: Keep for the release job
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-stub-${{ matrix.os-label }}
+          path: dist/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  # ── Whisper.cpp build (all platforms, CGO required) ──
+  # x86 builds never use GGML_NATIVE: the runners have AVX-512, and a native
+  # build crashes with SIGILL on CPUs without it (e.g. Intel Core 12th-14th
+  # gen). They target AVX2/FMA/F16C, like the asr-helper job below.
+  release-whisper:
+    name: Whisper (${{ matrix.os-label }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(inputs.macos && '[{"runner":"macos-latest","goos":"darwin","goarch":"arm64","os-label":"darwin-arm64","ext":"","archive":"tar.gz","cmake-extra":"-DGGML_METAL=OFF -DGGML_BLAS=OFF"}]' || '[{"runner":"ubuntu-22.04","goos":"linux","goarch":"amd64","os-label":"linux-amd64","ext":"","archive":"tar.gz","cmake-extra":"-DGGML_NATIVE=OFF -DGGML_AVX=ON -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_F16C=ON -DGGML_AVX512=OFF"},{"runner":"ubuntu-22.04-arm","goos":"linux","goarch":"arm64","os-label":"linux-arm64","ext":"","archive":"tar.gz","cmake-extra":"-DGGML_NATIVE=OFF"},{"runner":"windows-2022","goos":"windows","goarch":"amd64","os-label":"windows-amd64","ext":".exe","archive":"zip","cmake-extra":"-DGGML_NATIVE=OFF -DGGML_AVX=ON -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_F16C=ON -DGGML_AVX512=OFF"}]') }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Install system dependencies (Linux)
+        if: matrix.goos == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libx11-dev libxtst-dev libxinerama-dev cmake build-essential
+
+      - name: Install system dependencies (macOS)
+        if: matrix.goos == 'darwin'
+        run: brew install cmake libomp openblas
+
+      - name: Add MinGW to PATH (Windows)
+        if: matrix.goos == 'windows'
+        shell: bash
+        run: echo "C:\msys64\mingw64\bin" >> $GITHUB_PATH
+
+      - name: Build whisper.cpp (CPU-only)
+        shell: bash
+        run: |
+          WHISPER_DIR="$HOME/whisper.cpp"
+          scripts/fetch-whisper-cpp.sh "$WHISPER_DIR"
+          mkdir -p "$WHISPER_DIR/build"
+          cd "$WHISPER_DIR/build"
+
+          # Windows: Use MinGW to match Go's CGo compiler
+          if [ "${{ matrix.goos }}" = "windows" ]; then
+            cmake .. \
+              -G "MinGW Makefiles" \
+              -DCMAKE_C_COMPILER=gcc \
+              -DCMAKE_CXX_COMPILER=g++ \
+              -DCMAKE_BUILD_TYPE=Release \
+              -DCMAKE_INSTALL_PREFIX="$WHISPER_DIR/dist" \
+              -DGGML_CUDA=OFF \
+              -DGGML_VULKAN=OFF \
+              -DGGML_SYCL=OFF \
+              -DWHISPER_BUILD_EXAMPLES=OFF \
+              -DWHISPER_BUILD_TESTS=OFF \
+              -DBUILD_SHARED_LIBS=OFF \
+              ${{ matrix.cmake-extra }}
+            cmake --build . --config Release --parallel 2
+          else
+            EXTRA_ARGS=""
+            if [ "${{ matrix.goos }}" = "darwin" ]; then
+               EXTRA_ARGS="-DOpenMP_ROOT=$(brew --prefix libomp)"
+            fi
+            cmake .. \
+              -DCMAKE_BUILD_TYPE=Release \
+              -DCMAKE_INSTALL_PREFIX="$WHISPER_DIR/dist" \
+              -DGGML_CUDA=OFF \
+              -DGGML_VULKAN=OFF \
+              -DGGML_SYCL=OFF \
+              -DWHISPER_BUILD_EXAMPLES=OFF \
+              -DWHISPER_BUILD_TESTS=OFF \
+              -DBUILD_SHARED_LIBS=OFF \
+              ${{ matrix.cmake-extra }} ${EXTRA_ARGS}
+            cmake --build . --config Release --parallel 2
+          fi
+          cmake --install . --config Release
+
+          # Windows MinGW build might not prefix static libraries with 'lib'
+          if [ "${{ matrix.goos }}" = "windows" ]; then
+            for f in "$WHISPER_DIR/dist/lib"/*.a; do
+              basename=$(basename "$f")
+              if [[ ! "$basename" =~ ^lib ]]; then
+                mv "$f" "$WHISPER_DIR/dist/lib/lib$basename"
+              fi
+            done
+          fi
+
+          ls -R "$WHISPER_DIR/dist/lib"
+
+      - name: Determine version
+        id: version
+        shell: bash
+        run: echo "version=${GITHUB_REF#refs/tags/}" >> "$GITHUB_OUTPUT"
+
+      - name: Build gleann-plugin-sound (whisper)
+        shell: bash
+        run: |
+          WHISPER_DIR="$HOME/whisper.cpp"
+          if [ "${{ matrix.goos }}" = "windows" ]; then
+            WHISPER_DIR=$(cygpath -m "$WHISPER_DIR")
+          fi
+
+          BINARY="gleann-plugin-sound-${{ steps.version.outputs.version }}-${{ matrix.os-label }}${{ matrix.ext }}"
+          LDFLAGS="-s -w -X main.version=${{ steps.version.outputs.version }}"
+
+          # Platform-specific linker flags
+          if [ "${{ matrix.goos }}" = "linux" ]; then
+            EXTRA_LDFLAGS="-lm -lstdc++ -lpthread -lgomp"
+          elif [ "${{ matrix.goos }}" = "darwin" ]; then
+            EXTRA_LDFLAGS="-lm -lc++ -lpthread -framework Accelerate $(brew --prefix libomp)/lib/libomp.a"
+          elif [ "${{ matrix.goos }}" = "windows" ]; then
+            # Static linking to avoid DLL dependencies.
+            # Using -static ensures all MinGW libraries including gomp and stdc++ are statically linked.
+            EXTRA_LDFLAGS="-static -lstdc++ -lpthread -lsetupapi -ladvapi32 -lole32 -lshlwapi -lgomp"
+          fi
+
+          CGO_ENABLED=1 \
+          CGO_CFLAGS="-I$WHISPER_DIR/dist/include" \
+          CGO_LDFLAGS="-L$WHISPER_DIR/dist/lib -lwhisper -lggml -lggml-cpu -lggml-base $EXTRA_LDFLAGS" \
+          go build -trimpath -tags whisper -ldflags "$LDFLAGS" -o "$BINARY" ./cmd/gleann-plugin-sound/
+
+      - name: Check for AVX-512 instructions
+        if: matrix.os-label == 'linux-amd64'
+        run: |
+          # The whisper.cpp / ggml code linked into the binary (see the script).
+          scripts/check-avx512.sh "$HOME"/whisper.cpp/dist/lib/*.a
+
+      - name: Smoke test (and glibc floor on Linux)
+        if: matrix.goos != 'windows'
+        shell: bash
+        run: |
+          BIN="gleann-plugin-sound-${{ steps.version.outputs.version }}-${{ matrix.os-label }}"
+          if [ "$RUNNER_OS" = Linux ]; then scripts/check-glibc-floor.sh "$GLIBC_FLOOR" "$BIN"; fi
+          HOME="$RUNNER_TEMP/smoke-home" "./$BIN" version
+
+      - name: Compress binary (tar.gz)
+        if: matrix.archive == 'tar.gz'
+        shell: bash
+        run: |
+          mkdir -p dist
+          tar czf "dist/gleann-plugin-sound-${{ steps.version.outputs.version }}-${{ matrix.os-label }}.tar.gz" \
+            gleann-plugin-sound-${{ steps.version.outputs.version }}-${{ matrix.os-label }}
+
+      - name: Compress binary (zip)
+        if: matrix.archive == 'zip'
+        shell: bash
+        run: |
+          mkdir -p dist
+          7z a "dist/gleann-plugin-sound-${{ steps.version.outputs.version }}-${{ matrix.os-label }}.zip" \
+            "gleann-plugin-sound-${{ steps.version.outputs.version }}-${{ matrix.os-label }}${{ matrix.ext }}"
+
+      - name: Keep for the release job
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-whisper-${{ matrix.os-label }}
+          path: dist/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7

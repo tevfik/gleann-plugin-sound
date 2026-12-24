@@ -358,3 +358,59 @@ func TestConvertDetectionSkipsLeadingSilence(t *testing.T) {
 		t.Errorf("transcription got %v samples, want the whole %d", eng.segPCM, len(pcm))
 	}
 }
+
+// detectingEngine names the language it heard, like whisper.
+type detectingEngine struct{ perCallEngine }
+
+func (e *detectingEngine) TranscribeFile(ctx context.Context, path string) ([]core.Segment, error) {
+	core.NoteLanguage(ctx, "tr")
+	return e.perCallEngine.TranscribeFile(ctx, path)
+}
+
+func (e *detectingEngine) TranscribeSegmentsLang(ctx context.Context, pcm []int16, lang string) ([]core.Segment, error) {
+	core.NoteLanguage(ctx, "tr")
+	return e.perCallEngine.TranscribeSegmentsLang(ctx, pcm, lang)
+}
+
+// The answer names the language that was used: the one the engine detected, or
+// none when the engine does not tell; never "auto".
+func TestConvertAnswersTheDetectedLanguage(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		eng    core.Transcriber
+		server string
+		field  string
+		want   string
+	}{
+		{"request auto", &detectingEngine{}, "de", "auto", "tr"},
+		{"server auto", &detectingEngine{}, "auto", "", "tr"},
+		{"server unset", &detectingEngine{}, "", "", "tr"},
+		{"engine that does not tell", &fixedEngine{}, "auto", "", ""},
+		{"fixed", &fixedEngine{}, "de", "", "de"},
+	} {
+		ts := serve(t, tc.eng, tc.server)
+		if resp, out := convertWithLanguage(t, ts.URL, tc.field, tc.field != ""); resp.StatusCode != 200 || out["language"] != tc.want {
+			t.Errorf("%s: status %d, language %v, want %q", tc.name, resp.StatusCode, out["language"], tc.want)
+		}
+	}
+}
+
+// elapsed_ms tells decoding from transcribing without a refiner too.
+func TestConvertMeasuresDecoding(t *testing.T) {
+	eng := &perCallEngine{}
+	s := New(func() (core.Transcriber, error) { return eng, nil }, "", 0)
+	s.SetDecoder(func(context.Context, string) ([]int16, error) {
+		time.Sleep(60 * time.Millisecond)
+		return speechPCM(0, 5), nil
+	})
+	ts := httptest.NewServer(s.Handler())
+	defer ts.Close()
+	_, out := convertWithLanguage(t, ts.URL, "tr", true)
+	ms, _ := out["elapsed_ms"].(map[string]any)
+	decode, _ := ms["decode"].(float64)
+	transcribe, _ := ms["transcribe"].(float64)
+	total, _ := ms["total"].(float64)
+	if decode < 60 || decode+transcribe > total+1 {
+		t.Errorf("elapsed_ms = %v, want decode >= 60 and the parts within the total", ms)
+	}
+}

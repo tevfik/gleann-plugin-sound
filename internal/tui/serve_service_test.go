@@ -19,6 +19,34 @@ func TestServeServiceQuoting(t *testing.T) {
 	}
 }
 
+// The service holds the port and what the user gave, nothing from sound.json,
+// and it is told where sound.json is when that is not ~/.gleann.
+func TestServiceDefinitionLeavesSettingsToTheConfigFile(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("GLEANN_CONFIG_DIR", "")
+	if err := config.Save(&config.Config{Language: "tr", Backend: "tc", DefaultModel: "/m.gguf", Completed: true}); err != nil {
+		t.Fatal(err)
+	}
+	unit := serveSvc.systemdUnit("/opt/sound", ServeArgs())
+	if !strings.Contains(unit, "\nExecStart=/opt/sound plugin-serve --port 8767\n") || strings.Contains(unit, "Environment") {
+		t.Errorf("unit:\n%s", unit)
+	}
+	if u := serveSvc.systemdUnit("/opt/sound", ServeArgs("--language", "en")); !strings.Contains(u, "--port 8767 --language en\n") {
+		t.Errorf("given flags are missing:\n%s", u)
+	}
+	if p := serveSvc.launchdPlist("/opt/sound", ServeArgs()); strings.Contains(p, "EnvironmentVariables") {
+		t.Errorf("plist:\n%s", p)
+	}
+
+	t.Setenv("GLEANN_CONFIG_DIR", "/data/my %h&co")
+	if u := serveSvc.systemdUnit("/opt/sound", ServeArgs()); !strings.Contains(u, "\nEnvironment=\"GLEANN_CONFIG_DIR=/data/my %%h&co\"\n") {
+		t.Errorf("unit without the config directory:\n%s", u)
+	}
+	if p := serveSvc.launchdPlist("/opt/sound", ServeArgs()); !strings.Contains(p, "<key>GLEANN_CONFIG_DIR</key>\n\t\t<string>/data/my %h&amp;co</string>") {
+		t.Errorf("plist without the config directory:\n%s", p)
+	}
+}
+
 func TestServeMenuItemIsToggle(t *testing.T) {
 	it := serveMenuItem()
 	if !strings.HasPrefix(it.title, "Serve (") {

@@ -46,9 +46,15 @@ Off loopback (--host 0.0.0.0) a --token is mandatory.
 The model is loaded lazily on the first request to keep startup fast.
 Register this plugin with 'gleann-plugin-sound install' before use.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			modelPath, _ := cmd.Flags().GetString("model")
-			backend, _ := cmd.Flags().GetString("backend")
+			cfg := config.Load()
+			modelPath, backend := serveEngine(cmd, cfg)
 			language, _ := cmd.Flags().GetString("language")
+			if over := overriddenSettings(cmd, cfg); len(over) > 0 {
+				for _, o := range over {
+					log.Printf("[plugin-serve] %s", o)
+				}
+				log.Printf("[plugin-serve] to follow sound.json, start without these flags; if a service or gleann starts this server, run 'gleann-plugin-sound plugin-serve enable' or 'gleann-plugin-sound install' again")
+			}
 
 			// --model is not a file for a remote server.
 			if !isRemoteBackend(backend) {
@@ -61,7 +67,7 @@ Register this plugin with 'gleann-plugin-sound install' before use.`,
 
 			// Read language from config if not specified via flag.
 			if language == "" {
-				if cfg := config.Load(); cfg != nil && cfg.Language != "" {
+				if cfg != nil && cfg.Language != "" {
 					language = cfg.Language
 				}
 			}
@@ -157,7 +163,7 @@ Register this plugin with 'gleann-plugin-sound install' before use.`,
 			if token == "" && pluginToken == "" {
 				log.Printf("[plugin-serve] WARNING: no access token configured (--token, GLEANN_SOUND_TOKEN or GLEANN_PLUGIN_TOKEN); /convert, /info, /settings and /models accept any local caller")
 			}
-			if cfg := config.Load(); cfg != nil {
+			if cfg != nil {
 				srv.SetCorrector(core.NewCorrector(cfg.Corrections))
 			}
 			defer srv.Close()
@@ -202,21 +208,29 @@ Register this plugin with 'gleann-plugin-sound install' before use.`,
 		},
 	}
 
-	cmd.AddCommand(
-		&cobra.Command{
-			Use:   "enable",
-			Short: "Run the plugin server in the background and start it at login",
-			Long: `Registers the server with the OS (systemd user service, launchd agent or
-Windows logon task) using the settings in ~/.gleann/sound.json, and starts it now.
-Run it from the installed copy, not from a build directory.`,
-			RunE: func(cmd *cobra.Command, args []string) error {
-				if err := tui.EnableServe(tui.ServeArgs(config.Load())); err != nil {
-					return err
-				}
-				fmt.Printf("Plugin server enabled on :%d (starts at login).\n", tui.DefaultServePort)
-				return nil
-			},
+	enable := &cobra.Command{
+		Use:   "enable",
+		Short: "Run the plugin server in the background and start it at login",
+		Long: `Registers the server with the OS (systemd user service, launchd agent or
+Windows logon task) and starts it now. Run it from the installed copy, not from a
+build directory.
+
+The server reads language, model and backend from ~/.gleann/sound.json when it starts;
+restart it after changing them. Only settings given to this command
+(--language, --model, --backend, --provider, --remote-url, --remote-model) are fixed in
+the service. A service made by v1.5.0 or older has the settings of that day fixed in it:
+run this command once more to replace it.`,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := tui.EnableServe(tui.ServeArgs(explicitSettings(cmd)...)); err != nil {
+				return err
+			}
+			fmt.Printf("Plugin server enabled on :%d (starts at login).\n", tui.DefaultServePort)
+			return nil
 		},
+	}
+	addLanguageFlag(enable)
+	cmd.AddCommand(
+		enable,
 		&cobra.Command{
 			Use:   "disable",
 			Short: "Stop the background plugin server and remove it from login",

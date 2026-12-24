@@ -3,20 +3,25 @@
 # <dir>/checksums.txt. `gleann-plugin-sound update` and gleann look the archives
 # up by these names.
 #
-# Usage: release-checksums.sh <dir> <tag>
+# Usage: release-checksums.sh core|full <dir> <tag>
+#   core  the files built on Linux and Windows; the release is published with these
+#   full  core plus the macOS files, which are added later
 set -euo pipefail
 export LC_ALL=C
 
-if [ "$#" -ne 2 ]; then
-  echo "usage: $0 <dir> <tag>" >&2
+if [ "$#" -ne 3 ] || { [ "$1" != core ] && [ "$1" != full ]; }; then
+  echo "usage: $0 core|full <dir> <tag>" >&2
   exit 2
 fi
-cd "$1"
-tag=$2
+set_name=$1
+cd "$2"
+tag=$3
 
 expected() {
   local p=gleann-plugin-sound arch
-  for arch in linux-amd64 linux-arm64 darwin-arm64; do
+  local unix="linux-amd64 linux-arm64"
+  if [ "$set_name" = full ]; then unix="$unix darwin-arm64"; fi
+  for arch in $unix; do
     echo "$p-stub-$tag-$arch.tar.gz"
     echo "$p-$tag-$arch.tar.gz"
   done

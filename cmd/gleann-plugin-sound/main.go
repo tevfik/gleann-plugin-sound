@@ -79,25 +79,8 @@ Common tasks:
 		SilenceErrors: true,
 	}
 
-	// Load saved config for defaults (else see config.FallbackModelPath).
-	defaultModel := config.FallbackModelPath()
-	if cfg := config.Load(); cfg != nil && cfg.Completed {
-		if cfg.DefaultModel != "" {
-			defaultModel = cfg.DefaultModel
-		}
-	}
-
-	// Load execution provider preference from config.
-	defaultBackend := "whisper"
-	defaultProvider := "auto"
-	if cfg := config.Load(); cfg != nil && (cfg.Completed || cfg.Backend == "openai") {
-		if cfg.Backend != "" {
-			defaultBackend = cfg.Backend
-		}
-		if cfg.ExecutionProvider != "" {
-			defaultProvider = cfg.ExecutionProvider
-		}
-	}
+	// The defaults come from sound.json.
+	defaultModel, defaultBackend, defaultProvider := savedDefaults(config.Load())
 
 	// Persistent flags shared by all subcommands.
 	root.PersistentFlags().String("model", defaultModel,

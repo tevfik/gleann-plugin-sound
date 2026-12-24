@@ -3,6 +3,7 @@ package httpserver
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -129,6 +130,144 @@ func healthField(t *testing.T, ts *httptest.Server, key string) string {
 	}
 	s, _ := m[key].(string)
 	return s
+}
+
+// healthOf returns the decoded /health answer, asked for with token.
+func healthOf(t *testing.T, ts *httptest.Server, token string) map[string]any {
+	t.Helper()
+	req, _ := http.NewRequest(http.MethodGet, ts.URL+"/health", nil)
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var m map[string]any
+	if err := json.NewDecoder(resp.Body).Decode(&m); err != nil || resp.StatusCode != http.StatusOK || m["status"] != "ok" {
+		t.Fatalf("status %d, %v, %v", resp.StatusCode, m, err)
+	}
+	return m
+}
+
+// An engine that does not load makes the plugin not ready, with the reason,
+// and it becomes ready again without a new /convert: gleann may send none to a
+// plugin that is not ready.
+func TestHealthIsNotReadyWhileTheEngineFails(t *testing.T) {
+	var clock, loads atomic.Int64
+	var works atomic.Bool
+	clock.Store(1000)
+	s := New(func() (core.Transcriber, error) {
+		loads.Add(1)
+		if !works.Load() {
+			return nil, errors.New("cannot read /models/x.bin")
+		}
+		return &fakeEngine{segs: []core.Segment{{End: time.Second, Text: "x"}}}, nil
+	}, "tr", 0)
+	s.now = func() time.Time { return time.Unix(clock.Load(), 0) }
+	s.SetDecoder(func(context.Context, string) ([]int16, error) { return make([]int16, core.SampleRate), nil })
+	s.SetPluginToken("sesame")
+	ts := httptest.NewServer(s.Handler())
+	defer ts.Close()
+
+	if h := healthOf(t, ts, ""); h["ready"] != true {
+		t.Errorf("before the first request: %v", h)
+	}
+	if _, err := s.getEngine(); err == nil { // what a /convert does
+		t.Fatal("the engine loaded")
+	}
+	h := healthOf(t, ts, "sesame")
+	model, _ := h["model"].(map[string]any)
+	if h["ready"] != false || model["loaded"] != false || model["failed_at"] != "1970-01-01T00:16:40Z" ||
+		model["error"] != "cannot read /models/x.bin" {
+		t.Errorf("after a failed load: ready %v, model %v", h["ready"], model)
+	}
+	// /health is open to anyone who can reach the port; the reason is not.
+	model, _ = healthOf(t, ts, "")["model"].(map[string]any)
+	if _, told := model["error"]; told || model["failed_at"] == nil {
+		t.Errorf("without the token: %v", model)
+	}
+	if n := loads.Load(); n != 1 {
+		t.Errorf("%d loads before the retry was due", n)
+	}
+
+	works.Store(true)
+	clock.Add(int64(engineRetryAfter/time.Second) + 1)
+	deadline := time.Now().Add(5 * time.Second)
+	for healthOf(t, ts, "")["ready"] != true {
+		if time.Now().After(deadline) {
+			t.Fatalf("still not ready after the engine works again (%d loads)", loads.Load())
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	model, _ = healthOf(t, ts, "")["model"].(map[string]any)
+	if model["loaded"] != true || model["failed_at"] != nil || loads.Load() != 2 {
+		t.Errorf("after the retry: %v, %d loads", model, loads.Load())
+	}
+}
+
+// With a refiner /convert does not use the engine: only a refiner that has
+// given up makes the plugin not ready. The other states end by themselves or
+// with the next request.
+func TestHealthReadyFollowsTheRefiner(t *testing.T) {
+	for state, want := range map[string]bool{"up": true, "idle": true, "restarting": true, "idle-failed": true, "down": false} {
+		s := New(func() (core.Transcriber, error) { return nil, errors.New("no live model") }, "tr", 0)
+		s.SetRefiner(stubRefiner{status: state})
+		_, _ = s.getEngine()
+		ts := httptest.NewServer(s.Handler())
+		if h := healthOf(t, ts, ""); h["ready"] != want {
+			t.Errorf("refiner %s: ready %v, want %v", state, h["ready"], want)
+		}
+		ts.Close()
+	}
+}
+
+// gleann waits half a second for /health: reading ffmpeg's version again must
+// not hold the answer up.
+func TestHealthDoesNotWaitForTheVersionAgain(t *testing.T) {
+	oldLook, oldVer, oldTTL := lookPath, depVersion, depProbeTTL
+	defer func() { lookPath, depVersion, depProbeTTL = oldLook, oldVer, oldTTL }()
+	lookPath = func(name string) (string, error) { return "/usr/bin/" + name, nil }
+	var probes atomic.Int64
+	release := make(chan struct{})
+	depVersion = func(context.Context, string) (string, error) {
+		if probes.Add(1) > 2 { // after the first answer (ffmpeg and ffprobe)
+			<-release
+			return "2.0", nil
+		}
+		return "1.0", nil
+	}
+	depProbeTTL = 0
+	s := New(nil, "en", 0)
+	ts := httptest.NewServer(s.Handler())
+	defer ts.Close()
+	version := func() any {
+		deps, _ := healthOf(t, ts, "")["deps"].(map[string]any)
+		ffmpeg, _ := deps["ffmpeg"].(map[string]any)
+		return ffmpeg["version"]
+	}
+	if v := version(); v != "1.0" {
+		t.Fatalf("first version %v", v)
+	}
+	answered := make(chan any, 1)
+	go func() { answered <- version() }()
+	select {
+	case v := <-answered:
+		if v != "1.0" {
+			t.Errorf("version %v while the new one is read", v)
+		}
+	case <-time.After(3 * time.Second):
+		t.Error("/health waited for ffmpeg -version")
+	}
+	close(release)
+	deadline := time.Now().Add(5 * time.Second)
+	for version() != "2.0" {
+		if time.Now().After(deadline) {
+			t.Fatal("the new version never showed up")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
 }
 
 // /health must stay fast: the version probes run at most once per depProbeTTL.

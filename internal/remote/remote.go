@@ -43,7 +43,8 @@ const (
 	EnvModel  = "GLEANN_SOUND_REMOTE_MODEL"
 	EnvAPIKey = "GLEANN_SOUND_REMOTE_API_KEY"
 	// EnvBusyWait is how long, in total, a piece is sent again to a busy server
-	// (503, 429), as a Go duration such as "2m"; unset or "0": no retry. A
+	// (503, 429), as a Go duration such as "2m"; "0": never. Unset, the pieces
+	// of a file wait DefaultBusyWait and live utterances do not wait. A
 	// single-slot ASR server shared by several plugin instances, or a proxy
 	// while the model reloads, may answer 503 temporarily.
 	EnvBusyWait = "GLEANN_SOUND_REMOTE_BUSY_WAIT"
@@ -52,6 +53,10 @@ const (
 const (
 	// DefaultTimeout bounds one request (a piece is at most about 25 s of audio).
 	DefaultTimeout = 2 * time.Minute
+	// DefaultBusyWait is how long a piece of a file waits for a busy server
+	// when EnvBusyWait does not say. Without a wait one short 503 would throw
+	// away the hours of audio already transcribed.
+	DefaultBusyWait = 2 * time.Minute
 	// busyRetry is the pause between two attempts when the server sends no
 	// Retry-After; maxRetryAfter caps the pause a Retry-After asks for.
 	busyRetry     = 500 * time.Millisecond
@@ -77,7 +82,7 @@ type Options struct {
 	Language string // a code, a name or a candidate list "tr,en"; empty or "auto" omits the field
 
 	Timeout     time.Duration // per request; default DefaultTimeout
-	BusyWait    time.Duration // total wait for a busy server (503, 429); <= 0: no retry
+	BusyWait    time.Duration // total wait for a busy server (503, 429); 0: DefaultBusyWait for files, none for live; < 0: none
 	MaxResponse int64         // default MaxResponseBytes
 	HTTPClient  *http.Client  // default: a private client with no overall timeout
 }
@@ -103,10 +108,12 @@ func Resolve(cfg *config.Config, flagURL, flagModel string) Options {
 		o.APIKey = v
 	}
 	if v := strings.TrimSpace(os.Getenv(EnvBusyWait)); v != "" {
-		if d, err := time.ParseDuration(v); err == nil {
-			o.BusyWait = d
-		} else if v != "0" {
+		if d, err := time.ParseDuration(v); err != nil {
 			log.Printf("[remote] ignoring %s=%q: %v", EnvBusyWait, v, err)
+		} else if d > 0 {
+			o.BusyWait = d
+		} else {
+			o.BusyWait = -1 // switched off, unlike unset
 		}
 	}
 	if flagURL != "" {
@@ -170,7 +177,7 @@ type Engine struct {
 	model    string
 	apiKey   string
 	timeout  time.Duration
-	busyWait time.Duration // <= 0: no retry
+	busyWait time.Duration // see Options.BusyWait
 	maxResp  int64
 	client   *http.Client
 	lang     string
@@ -271,6 +278,10 @@ func (e *Engine) discoverModel(ctx context.Context, rawURL string) (string, erro
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxModelsBytes))
 	if err != nil {
 		return fail("reading the model list failed: %v", err)
+	}
+	if isBusy(resp.StatusCode) {
+		_, err := fail("GET /v1/models answered %s", resp.Status)
+		return "", &BusyError{RetryAfter: retryAfterSeconds(resp.Header), err: err}
 	}
 	if resp.StatusCode != http.StatusOK {
 		return fail("GET /v1/models answered %s", resp.Status)
@@ -406,8 +417,14 @@ func (e *Engine) TranscribePCMWith(ctx context.Context, pcm []int16, fc pipeline
 // the whole file (see langSession.detectFile), as the whisper backend does.
 func (e *Engine) TranscribePCMLang(ctx context.Context, pcm []int16, fc pipeline.FileConfig, lang string) ([]core.Segment, string, error) {
 	sess := e.newSession(lang)
-	sess.request = e.requestRetry // a live session does not wait: the next utterance is due
-	sess.detectFile(ctx, pcm)
+	// A live session does neither: its next utterance is due.
+	sess.request = e.requestRetry
+	if sess.busyWait == 0 {
+		sess.busyWait = DefaultBusyWait
+	}
+	if err := sess.detectFile(ctx, pcm); err != nil {
+		return nil, "", err
+	}
 	vad, closeVAD := audio.OpenVAD()
 	defer closeVAD()
 	segs, err := pipeline.TranscribeFile(ctx, pcm, vad, sess, fc)
@@ -475,7 +492,7 @@ func (s *liveStream) Close() error { s.pcm = nil; return nil }
 // transcribe performs one request for one piece in the engine's language (the
 // first candidate when it has several).
 func (e *Engine) transcribe(ctx context.Context, pcm []int16) (string, error) {
-	r, err := e.request(ctx, pcm, first(parseLanguages(e.lang)), false)
+	r, err := e.request(ctx, pcm, first(parseLanguages(e.lang)), false, e.busyWait)
 	return r.text, err
 }
 
@@ -486,8 +503,9 @@ type reply struct{ text, language string }
 // request performs one request for one piece of audio. lang "" leaves the
 // language to the server. verbose asks for response_format=verbose_json, which
 // is the only form some servers (OpenAI) report the language in; a server that
-// rejects it gives errVerboseRejected.
-func (e *Engine) request(ctx context.Context, pcm []int16, lang string, verbose bool) (reply, error) {
+// rejects it gives errVerboseRejected. A busy server (503, 429) is asked again
+// for busyWait in total (<= 0: not at all); the error is then a *BusyError.
+func (e *Engine) request(ctx context.Context, pcm []int16, lang string, verbose bool, busyWait time.Duration) (reply, error) {
 	if err := ctx.Err(); err != nil {
 		return reply{}, err
 	}
@@ -513,16 +531,19 @@ func (e *Engine) request(ctx context.Context, pcm []int16, lang string, verbose 
 		return reply{}, fmt.Errorf("openai backend: build request: %w", err)
 	}
 
-	// A busy server (503, 429) is asked again with the same body until it
-	// answers or busyWait has passed; every attempt has its own timeout.
+	// The same body is sent until the server answers or busyWait has passed;
+	// every attempt has its own timeout.
 	var deadline time.Time
-	if e.busyWait > 0 {
-		deadline = time.Now().Add(e.busyWait)
+	if busyWait > 0 {
+		deadline = time.Now().Add(busyWait)
 	}
-	for {
+	for logged := false; ; logged = true {
 		r, retryAfter, err := e.attempt(ctx, body.Bytes(), mw.FormDataContentType(), lang, verbose)
 		if retryAfter < 0 || deadline.IsZero() || time.Now().Add(retryAfter).After(deadline) {
 			return r, err
+		}
+		if !logged {
+			log.Printf("[remote] %v; sending the piece again for up to %s", err, busyWait)
 		}
 		t := time.NewTimer(retryAfter)
 		select {
@@ -533,6 +554,16 @@ func (e *Engine) request(ctx context.Context, pcm []int16, lang string, verbose 
 		}
 	}
 }
+
+// BusyError reports a server that was still busy (503, 429) when the wait for
+// it was over. The audio is fine: the same request may work later.
+type BusyError struct {
+	RetryAfter int // seconds the server asked for, or core.RetryAfter
+	err        error
+}
+
+func (e *BusyError) Error() string { return e.err.Error() }
+func (e *BusyError) Unwrap() error { return e.err }
 
 // transientError marks a failure that may not repeat: a broken connection, a
 // timeout, or a 5xx answer other than the busy 503.
@@ -546,9 +577,9 @@ func (e *transientError) Unwrap() error { return e.error }
 var fileRetryDelays = []time.Duration{time.Second, 4 * time.Second}
 
 // requestRetry is request, repeated after transient failures.
-func (e *Engine) requestRetry(ctx context.Context, pcm []int16, lang string, verbose bool) (reply, error) {
+func (e *Engine) requestRetry(ctx context.Context, pcm []int16, lang string, verbose bool, busyWait time.Duration) (reply, error) {
 	for i := 0; ; i++ {
-		r, err := e.request(ctx, pcm, lang, verbose)
+		r, err := e.request(ctx, pcm, lang, verbose, busyWait)
 		var te *transientError
 		if err == nil || i >= len(fileRetryDelays) || ctx.Err() != nil || !errors.As(err, &te) {
 			return r, err
@@ -562,11 +593,29 @@ func (e *Engine) requestRetry(ctx context.Context, pcm []int16, lang string, ver
 	}
 }
 
+// isBusy reports whether an HTTP status means "try again later".
+func isBusy(status int) bool {
+	return status == http.StatusServiceUnavailable || status == http.StatusTooManyRequests
+}
+
+// retryAfterSeconds is the wait a busy server asks for (Retry-After, in seconds
+// or as a date), core.RetryAfter when it names none.
+func retryAfterSeconds(h http.Header) int {
+	v := strings.TrimSpace(h.Get("Retry-After"))
+	if n, err := strconv.Atoi(v); err == nil && n >= 0 {
+		return max(n, 1)
+	}
+	if t, err := http.ParseTime(v); err == nil {
+		return max(int(time.Until(t).Round(time.Second)/time.Second), 1)
+	}
+	return core.RetryAfter
+}
+
 // busyDelay reports whether resp says the server is busy (503, 429) and how
 // long to wait before the next attempt (Retry-After in seconds, capped; else
 // busyRetry). It returns -1 for any other answer.
 func busyDelay(resp *http.Response) time.Duration {
-	if resp.StatusCode != http.StatusServiceUnavailable && resp.StatusCode != http.StatusTooManyRequests {
+	if !isBusy(resp.StatusCode) {
 		return -1
 	}
 	if v := strings.TrimSpace(resp.Header.Get("Retry-After")); v != "" {
@@ -601,7 +650,11 @@ func (e *Engine) attempt(ctx context.Context, payload []byte, contentType, lang 
 	defer resp.Body.Close()
 	retryAfter = busyDelay(resp)
 	r, err := e.answer(ctx, resp, lang, verbose)
-	if err != nil && resp.StatusCode >= 500 && retryAfter < 0 {
+	switch {
+	case err == nil:
+	case retryAfter >= 0:
+		err = &BusyError{RetryAfter: retryAfterSeconds(resp.Header), err: err}
+	case resp.StatusCode >= 500:
 		err = &transientError{err}
 	}
 	return r, retryAfter, err

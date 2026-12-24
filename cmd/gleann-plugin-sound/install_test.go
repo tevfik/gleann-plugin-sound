@@ -9,6 +9,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/tevfik/gleann-plugin-sound/internal/config"
+	"github.com/tevfik/gleann-plugin-sound/internal/httpserver"
 )
 
 // install rewrites the shared registry; the other plugins' entries must come
@@ -62,9 +63,21 @@ func TestInstallPreservesOtherPlugins(t *testing.T) {
 // --model/--backend flags the root command gives it, using the same defaults.
 func installCmdWithRootFlags() *cobra.Command {
 	cmd := newInstallPluginCmd()
-	cmd.Flags().String("model", config.ModelPath("ggml-base.en.bin"), "")
-	cmd.Flags().String("backend", "whisper", "")
+	model, backend, provider := savedDefaults(config.Load())
+	cmd.Flags().String("model", model, "")
+	cmd.Flags().String("backend", backend, "")
+	cmd.Flags().String("provider", provider, "")
 	return cmd
+}
+
+// flagValue returns the value that follows flag in cmd, or "".
+func flagValue(cmd []string, flag string) string {
+	for i, arg := range cmd {
+		if arg == flag && i+1 < len(cmd) {
+			return cmd[i+1]
+		}
+	}
+	return ""
 }
 
 func registeredSoundCommand(t *testing.T, home string) []string {
@@ -97,29 +110,36 @@ func writeSoundConfig(t *testing.T, home, body string) {
 	}
 }
 
-// A sound.json written by "models download" (completed=false) names the
-// downloaded model; install must register it, not the unset --model default.
-func TestInstallUsesConfigModelWhenFlagNotGiven(t *testing.T) {
+// The entry holds no setting the user did not give: an argument would beat
+// sound.json for good, so changing the language there would do nothing.
+func TestInstallLeavesSettingsToTheConfigFile(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
 	model := filepath.Join(home, "nemotron.gguf")
 	_ = os.WriteFile(model, []byte("x"), 0o644)
-	cfg, _ := json.Marshal(map[string]any{"default_model": model, "backend": "tc", "completed": false})
+	cfg, _ := json.Marshal(map[string]any{"default_model": model, "backend": "tc", "language": "tr",
+		"refine_model": model, "execution_provider": "cpu", "completed": true})
 	writeSoundConfig(t, home, string(cfg))
 
 	if err := installPlugin(installCmdWithRootFlags(), 8767); err != nil {
 		t.Fatal(err)
 	}
 	got := registeredSoundCommand(t, home)
-	if v := flagValue(got, "--model"); v != model {
-		t.Errorf("--model = %q, want %q (command %v)", v, model, got)
+	if len(got) != 4 || strings.Join(got[1:], " ") != "plugin-serve --port 8767" {
+		t.Errorf("command = %v, want only plugin-serve and the port", got)
 	}
-	if v := flagValue(got, "--backend"); v != "tc" {
-		t.Errorf("--backend = %q, want tc (command %v)", v, got)
+
+	// Settings given on the command line are fixed.
+	cmd := installCmdWithRootFlags()
+	if err := cmd.Flags().Set("language", "en"); err != nil {
+		t.Fatal(err)
 	}
-	if strings.Contains(strings.Join(got, " "), "ggml-base.en.bin") {
-		t.Errorf("flag default leaked into the command: %v", got)
+	if err := installPlugin(cmd, 8767); err != nil {
+		t.Fatal(err)
+	}
+	if got := registeredSoundCommand(t, home); strings.Join(got[1:], " ") != "plugin-serve --port 8767 --language en" {
+		t.Errorf("command = %v, want --language en", got)
 	}
 }
 
@@ -155,40 +175,36 @@ func TestInstallExplicitFlagsOverrideConfig(t *testing.T) {
 }
 
 // "models download" lists the model but leaves default_model empty (the state
-// found on a fresh machine). With exactly one usable model on disk, install
-// registers it with its backend; with two it picks none.
-func TestInstallPicksSoleDownloadedModel(t *testing.T) {
+// found on a fresh machine). With exactly one usable model on disk, the server
+// runs it with its backend; with two it picks none.
+func TestServePicksSoleDownloadedModel(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
 	gguf := filepath.Join(home, "nemotron-3.5-asr-streaming-0.6b-Q8_0.gguf")
 	_ = os.WriteFile(gguf, []byte("x"), 0o644)
-	models := []map[string]string{
-		{"name": "nemotron-3.5-asr-q8-gguf", "path": gguf},
-		{"name": "small-q5_1", "path": filepath.Join(home, "missing.bin")}, // not on disk
-	}
-	cfg, _ := json.Marshal(map[string]any{"default_model": "", "models": models, "completed": false})
-	writeSoundConfig(t, home, string(cfg))
-
-	if err := installPlugin(installCmdWithRootFlags(), 8767); err != nil {
-		t.Fatal(err)
-	}
-	got := registeredSoundCommand(t, home)
-	if flagValue(got, "--model") != gguf || flagValue(got, "--backend") != "tc" {
-		t.Fatalf("want --model %s --backend tc, got %v", gguf, got)
-	}
-
-	// A second usable model makes the choice ambiguous.
 	bin := filepath.Join(home, "ggml-small-q5_1.bin")
-	_ = os.WriteFile(bin, []byte("x"), 0o644)
-	models[1]["path"] = bin
-	cfg, _ = json.Marshal(map[string]any{"default_model": "", "models": models})
-	writeSoundConfig(t, home, string(cfg))
-	if err := installPlugin(installCmdWithRootFlags(), 8767); err != nil {
-		t.Fatal(err)
+	cfg := &config.Config{Models: []config.ModelEntry{
+		{Name: "nemotron-3.5-asr-q8-gguf", Path: gguf},
+		{Name: "small-q5_1", Path: bin}, // not on disk
+	}}
+	if m, b := serveEngine(installCmdWithRootFlags(), cfg); m != gguf || b != "tc" {
+		t.Errorf("sole model: %q %q, want %q tc", m, b, gguf)
 	}
-	if got := registeredSoundCommand(t, home); flagValue(got, "--model") != "" {
-		t.Fatalf("ambiguous models must not be picked, got %v", got)
+	flagged := installCmdWithRootFlags()
+	_ = flagged.Flags().Set("model", bin)
+	if m, b := serveEngine(flagged, cfg); m != bin || b != "whisper" {
+		t.Errorf("--model: %q %q, want %q whisper", m, b, bin)
+	}
+	other := installCmdWithRootFlags()
+	_ = other.Flags().Set("backend", "whisper")
+	if m, b := serveEngine(other, cfg); m != config.FallbackModelPath() || b != "whisper" {
+		t.Errorf("--backend whisper: %q %q, want the default model", m, b)
+	}
+	// A second usable model makes the choice ambiguous.
+	_ = os.WriteFile(bin, []byte("x"), 0o644)
+	if m, b := serveEngine(installCmdWithRootFlags(), cfg); m != config.FallbackModelPath() || b != "whisper" {
+		t.Errorf("two models: %q %q, want the default", m, b)
 	}
 }
 
@@ -325,18 +341,6 @@ func TestWriteFileAtomicFailureKeepsOriginal(t *testing.T) {
 	}
 }
 
-func TestDropRefineForRemote(t *testing.T) {
-	in := []string{"gleann-plugin-sound", "plugin-serve", "--backend", "openai", "--refine-model", "/x.gguf", "--language", "tr"}
-	got := dropRefineForRemote(append([]string(nil), in...))
-	if flagValue(got, "--refine-model") != "" || flagValue(got, "--language") != "tr" || len(got) != len(in)-2 {
-		t.Errorf("openai: %v", got)
-	}
-	local := []string{"p", "--backend", "whisper", "--refine-model", "/x.gguf"}
-	if got := dropRefineForRemote(local); flagValue(got, "--refine-model") != "/x.gguf" {
-		t.Errorf("whisper: %v", got)
-	}
-}
-
 // gleann reads plugins.json from GLEANN_CONFIG_DIR when that is set.
 func TestInstallFollowsConfigDir(t *testing.T) {
 	home, dir := t.TempDir(), t.TempDir()
@@ -351,5 +355,47 @@ func TestInstallFollowsConfigDir(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(home, ".gleann", "plugins.json")); err == nil {
 		t.Error("the plugin was registered in ~/.gleann")
+	}
+}
+
+// update runs "install --refresh" with the new program.
+func TestRefreshKeepsWhatTheUserSet(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("GLEANN_CONFIG_DIR", dir)
+	path := filepath.Join(dir, "plugins.json")
+	if err := refreshPlugin(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatal("a registry was created for a plugin that is not registered")
+	}
+	in := `{"x":1,"plugins":[{"name":"other","url":"http://localhost:1"},{"name":"gleann-plugin-sound","url":"http://localhost:9999","command":["/my/wrapper"],"timeout":77,"token":"t","version":"0.0.1","extensions":[".old"]}]}`
+	if err := os.WriteFile(path, []byte(in), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := refreshPlugin(); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		X       int `json:"x"`
+		Plugins []struct {
+			Name, URL, Token, Version string
+			Command, Extensions       []string
+			Timeout                   int
+		} `json:"plugins"`
+	}
+	if err := json.Unmarshal(data, &got); err != nil || len(got.Plugins) != 2 || got.X != 1 {
+		t.Fatalf("%v: %s", err, data)
+	}
+	p := got.Plugins[1]
+	if p.URL != "http://localhost:9999" || p.Token != "t" || p.Timeout != 77 || len(p.Command) != 1 || p.Command[0] != "/my/wrapper" {
+		t.Errorf("a setting of the user changed: %s", data)
+	}
+	if p.Version != httpserver.PluginVersion || len(p.Extensions) != len(httpserver.SupportedExts) {
+		t.Errorf("version or file types are old: %s", data)
 	}
 }

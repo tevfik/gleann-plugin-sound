@@ -2,6 +2,41 @@
 
 ## [Unreleased]
 
+### Added
+
+- `/health` has `ready`: `false` while the model does not load or the refiner has given up. After a failed load `model`
+  holds the time and the reason (the reason only for callers with access), and the load is tried again by itself.
+- `install` and `plugin-serve enable` take `--language`.
+
+### Changed
+
+- `install` and `plugin-serve enable` no longer copy language, model and backend from `sound.json` into the plugin entry
+  and the service, where they kept beating the file after you changed it. Only flags you give are stored. **Existing
+  entries and services are not changed**: run `gleann-plugin-sound install` and, if you use the service,
+  `gleann-plugin-sound plugin-serve enable` once more. `plugin-serve` logs which of its flags differ from the file.
+- `transcribe` and `/convert` wait up to 2 minutes for a busy remote server (503, 429) and follow its `Retry-After`; one
+  such answer used to fail the whole file. `GLEANN_SOUND_REMOTE_BUSY_WAIT` changes the wait, `0` switches it off. If the
+  server stays busy, `/convert` answers 503 with `Retry-After` instead of 500.
+- A release no longer waits for the macOS builds. Their files are added to it when a macOS runner was available.
+
+### Removed
+
+- `test/install.sh` and `test/install.ps1`, which had stopped working. Install with `gleann plugin install sound`.
+
+### Fixed
+
+- `default_model`, `backend` and `execution_provider` in `sound.json` apply without `"completed": true`, for example when
+  they were saved from gleann's web UI.
+- `plugin-serve enable` keeps `GLEANN_CONFIG_DIR` in the systemd unit and the LaunchAgent.
+- `/convert` answers with the language whisper detected instead of an empty one or `auto`, and `elapsed_ms.decode` is
+  measured with every backend. `elapsed_ms.transcribe` no longer includes the decoding.
+- The whisper backend gives back the sample buffer of a long recording (460 MB for two hours) instead of keeping it.
+- A `/convert` whose client left ends while another file is transcribed with whisper; it used to wait for that file.
+- `/health` no longer waits for `ffmpeg -version` once a minute, which could take longer than gleann waits for the answer.
+- `gleann-plugin-sound update` works on Windows; it looked for a `.tar.gz`, but the Windows files are `.zip`.
+- `update` refreshes the version and the file types in the `plugins.json` entry. Address, command and token stay as they
+  are.
+
 ## [1.5.0] — 2026-12-23
 
 ### Security

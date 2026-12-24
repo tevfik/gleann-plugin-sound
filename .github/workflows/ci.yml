@@ -37,7 +37,7 @@ jobs:
       - name: Run golangci-lint
         uses: golangci/golangci-lint-action@v9
         with:
-          version: latest
+          version: v2.16.0
           # Built with the job's Go (go.mod toolchain): a prebuilt binary made
           # with an older Go refuses to lint Go 1.27 code.
           install-mode: goinstall
@@ -129,7 +129,10 @@ jobs:
           sudo apt-get install -y cmake build-essential libopenblas-dev
           GGML_NATIVE=OFF native/asr-helper/build.sh "$PWD/out"
           file out/gleann-asr-helper
-          out/gleann-asr-helper 2>&1 | head -3 || true
+          # Without arguments it prints its usage and exits with 2.
+          rc=0; msg="$(out/gleann-asr-helper 2>&1)" || rc=$?
+          echo "$msg"
+          [ "$rc" -eq 2 ] && grep -q '^usage:' <<<"$msg"
 
   # ── Cross-platform stub build check ──────────────────────────
   build-stub:

@@ -2,11 +2,13 @@ package remote
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/tevfik/gleann-plugin-sound/internal/core"
 )
@@ -130,10 +132,11 @@ func first(c []string) string {
 type langSession struct {
 	e *Engine
 	// request transcribes a piece: Engine.request, or requestRetry for a file.
-	// The detection always gets one attempt, as some servers answer verbose_json
-	// with a 500.
-	request func(ctx context.Context, pcm []int16, lang string, verbose bool) (reply, error)
-	codes   []string // candidates; one entry is a forced language, none is auto
+	// The detection is not repeated after a failure (it only waits for a busy
+	// server), as some servers answer verbose_json with a 500.
+	request  func(ctx context.Context, pcm []int16, lang string, verbose bool, busyWait time.Duration) (reply, error)
+	busyWait time.Duration // how long a request (the detection too) waits for a busy server
+	codes    []string      // candidates; one entry is a forced language, none is auto
 
 	mu     sync.Mutex
 	chosen string // the language in force once known
@@ -142,7 +145,7 @@ type langSession struct {
 }
 
 func (e *Engine) newSession(spec string) *langSession {
-	s := &langSession{e: e, request: e.request, codes: parseLanguages(spec)}
+	s := &langSession{e: e, request: e.request, busyWait: e.busyWait, codes: parseLanguages(spec)}
 	if len(s.codes) == 1 {
 		s.chosen = s.codes[0]
 	}
@@ -174,20 +177,27 @@ func (s *langSession) undecided() bool { return len(s.codes) > 1 && s.chosen == 
 // detectFile decides a candidate list from the start of the whole file before
 // any piece is sent, like the whisper backend: one request on the first 30 s of
 // sound (leading silence skipped). Under core.MinDetectSpeech of sound it does
-// nothing and every piece then uses the first candidate.
-func (s *langSession) detectFile(ctx context.Context, pcm []int16) {
+// nothing and every piece then uses the first candidate. A server that is still
+// busy after the wait is an error: guessing the language would settle it for
+// the whole file.
+func (s *langSession) detectFile(ctx context.Context, pcm []int16) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !s.undecided() {
-		return
+		return nil
 	}
 	start, end, ok := core.SpeechSpan(pcm)
 	if !ok || end-start < core.MinDetectSpeech {
 		log.Printf("[openai] under %ds of sound: no language detection for %v; using %s", core.MinDetectSpeech/core.SampleRate, s.codes, s.codes[0])
 		s.chosen = s.codes[0]
-		return
+		return nil
 	}
-	s.decide(ctx, pcm[start:min(len(pcm), start+detectWindow)])
+	_, _, err := s.decide(ctx, pcm[start:min(len(pcm), start+detectWindow)])
+	var busy *BusyError
+	if errors.As(err, &busy) {
+		return err
+	}
+	return nil
 }
 
 // decide runs the detection request on pcm and fixes s.chosen: the detected
@@ -195,23 +205,23 @@ func (s *langSession) detectFile(ctx context.Context, pcm []int16) {
 // (a failed or refused request included), so one attempt settles the session
 // and a flaky detection cannot mix languages within a file. Only a cancelled
 // context leaves it open. It returns the text of the request when it was made
-// in the chosen language. s.mu is held.
-func (s *langSession) decide(ctx context.Context, pcm []int16) (string, bool) {
-	r, err := s.e.request(ctx, pcm, "", true)
+// in the chosen language, and the request's error. s.mu is held.
+func (s *langSession) decide(ctx context.Context, pcm []int16) (string, bool, error) {
+	r, err := s.e.request(ctx, pcm, "", true, s.busyWait)
 	switch {
 	case ctx.Err() != nil:
-		return "", false
+		return "", false, err
 	case err != nil:
 		s.fallback(err.Error())
 	case slices.Contains(s.codes, r.language):
 		s.chosen = r.language
-		return r.text, true
+		return r.text, true, nil
 	case r.language == "":
 		s.fallback("the server reported no language")
 	default:
 		s.fallback(fmt.Sprintf("detected %q is not in the list", r.language))
 	}
-	return "", false
+	return "", false, err
 }
 
 func (s *langSession) fallback(why string) {
@@ -236,16 +246,16 @@ func (s *langSession) Refine(ctx context.Context, pcm []int16) (string, error) {
 			}
 			// The detection reply already is the transcript when it was made
 			// in the language that won and covered the whole piece.
-			if text, ok := s.decide(ctx, window); ok && len(window) == len(pcm) {
+			if text, ok, _ := s.decide(ctx, window); ok && len(window) == len(pcm) {
 				return text, nil
 			}
 		}
 		if s.undecided() { // too short to decide (or cancelled)
-			r, err := s.request(ctx, pcm, s.codes[0], false)
+			r, err := s.request(ctx, pcm, s.codes[0], false, s.busyWait)
 			return r.text, err
 		}
 	}
-	r, err := s.request(ctx, pcm, s.chosen, false)
+	r, err := s.request(ctx, pcm, s.chosen, false, s.busyWait)
 	if err == nil && s.chosen == "" && r.language != "" && s.seen == "" {
 		s.seen = r.language
 	}
