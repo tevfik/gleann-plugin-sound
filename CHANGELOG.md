@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Security
+
+- The log no longer contains what people say: recognised, filtered and repeated text and the prompt built from it appear as
+  their length ("(23 characters)"), and so does an answer of a remote server or the ASR helper that cannot be read.
+  `GLEANN_SOUND_LOG_TEXT=1` puts the words back for debugging; the log says so at the start.
+
 ## [1.5.1] — 2026-12-25
 
 ### Added

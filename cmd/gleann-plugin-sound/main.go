@@ -31,6 +31,8 @@ import (
 	_ "github.com/tevfik/gleann-plugin-sound/internal/remote"
 	_ "github.com/tevfik/gleann-plugin-sound/internal/tcasr"
 	_ "github.com/tevfik/gleann-plugin-sound/internal/whisper"
+
+	"github.com/tevfik/gleann-plugin-sound/internal/core"
 )
 
 // version is set at build time via -ldflags.
@@ -98,6 +100,7 @@ Common tasks:
 
 	// Apply execution provider before any subcommand runs.
 	root.PersistentPreRun = func(cmd *cobra.Command, args []string) {
+		core.AnnounceLogText()
 		provider, _ := cmd.Flags().GetString("provider")
 		if provider != "" {
 			// Import is already done via init(); set the provider for ONNX engine.

@@ -239,20 +239,11 @@ func (e *Engine) TranscribeStream(ctx context.Context, pcmData []int16) (string,
 
 	// Final safety net: detect repetitive decoder-loop output.
 	if core.IsRepetitive(result) {
-		log.Printf("[whisper] repetitive output detected and discarded: %q", truncate(result, 80))
+		log.Printf("[whisper] repetitive output detected and discarded: %s", core.LogText(result, 80))
 		return "", nil
 	}
 
 	return result, nil
-}
-
-// truncate shortens a string to maxLen runes, appending "…" if truncated.
-func truncate(s string, maxLen int) string {
-	runes := []rune(s)
-	if len(runes) <= maxLen {
-		return s
-	}
-	return string(runes[:maxLen]) + "…"
 }
 
 // TranscribeStreamSegments processes raw PCM and returns timestamped segments.
@@ -408,19 +399,19 @@ func (e *Engine) transcribeSegments(ctx context.Context, pcmData []int16, langOv
 		// Skip segments where whisper itself is not confident there is speech.
 		noSpeechProb := float64(C.whisper_full_get_segment_no_speech_prob(e.ctx, C.int(i)))
 		if noSpeechProb > 0.6 {
-			log.Printf("[whisper] segment %d skipped: no_speech_prob=%.2f text=%q", i, noSpeechProb, text)
+			log.Printf("[whisper] segment %d skipped: no_speech_prob=%.2f text=%s", i, noSpeechProb, core.LogText(text, 0))
 			continue
 		}
 
 		// Skip known whisper hallucination patterns (common on silence/noise).
 		if core.IsHallucination(text) {
-			log.Printf("[whisper] segment %d skipped: hallucination pattern text=%q", i, text)
+			log.Printf("[whisper] segment %d skipped: hallucination pattern text=%s", i, core.LogText(text, 0))
 			continue
 		}
 
 		// Skip repetitive decoder-loop output.
 		if core.IsRepetitive(text) {
-			log.Printf("[whisper] segment %d skipped: repetitive text=%q", i, truncate(text, 60))
+			log.Printf("[whisper] segment %d skipped: repetitive text=%s", i, core.LogText(text, 60))
 			continue
 		}
 
@@ -493,7 +484,7 @@ func (e *Engine) TranscribeWindow(ctx context.Context, pcmData []int16, promptTe
 		cPrompt := C.CString(promptText)
 		defer C.free(unsafe.Pointer(cPrompt))
 		params.initial_prompt = cPrompt
-		log.Printf("[whisper] streaming window with prompt: %q", truncate(promptText, 60))
+		log.Printf("[whisper] streaming window with prompt: %s", core.LogText(promptText, 60))
 	} else {
 		params.no_context = C.bool(true)
 	}

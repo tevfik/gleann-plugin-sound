@@ -746,6 +746,9 @@ answers `413` with a JSON error when it exceeds `--max-duration` (default `2h`, 
 `GLEANN_SOUND_MAX_DURATION`, `0` disables). Containers that declare no duration cannot be checked; that is
 logged and the upload is processed (the 256 MB upload cap and the request timeout still apply).
 
+The log never contains the words people say, only their number of characters. `GLEANN_SOUND_LOG_TEXT=1` writes them, for
+debugging with your own voice; the log then starts with a warning.
+
 The declared duration can be wrong, so decoding is capped too: ffmpeg is stopped as soon as the decoded
 audio exceeds the limit (plus one second) and the request answers `413` ("decoded audio is longer than the
 limit"). The decoded audio is never buffered past the cap.

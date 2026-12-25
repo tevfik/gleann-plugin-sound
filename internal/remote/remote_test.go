@@ -163,11 +163,13 @@ func TestErrorStatusIncludesExcerptNotKey(t *testing.T) {
 }
 
 func TestBadAnswers(t *testing.T) {
-	for _, body := range []string{`not json`, `{}`, `{"text":null}`} {
+	for _, body := range []string{`not json`, `{}`, `{"text":null}`, `{"transcript":"the secret word is marzipan"}`} {
 		srv, _ := capture(t, 200, body)
 		e := newEngine(t, Options{URL: srv.URL, Model: "m"})
 		if _, err := e.Refine(context.Background(), tone(1)); err == nil || !strings.Contains(err.Error(), "unexpected answer") {
 			t.Errorf("body %q: %v", body, err)
+		} else if strings.Contains(err.Error(), "marzipan") {
+			t.Errorf("the error repeats what may have been said: %v", err)
 		}
 	}
 	srv, _ := capture(t, 200, `{"text":""}`)

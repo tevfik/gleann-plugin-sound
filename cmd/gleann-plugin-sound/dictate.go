@@ -500,7 +500,7 @@ func dictateLoopStreaming(
 				if text == "" {
 					return
 				}
-				log.Printf("[dictate] streaming: %q", text)
+				log.Printf("[dictate] streaming: %s", core.LogText(text, 0))
 				// Add trailing space for natural word separation.
 				if err := injector.TypeText(text + " "); err != nil {
 					log.Printf("[dictate] injection error: %v", err)
@@ -573,7 +573,7 @@ func dictateLoopBatch(
 				log.Printf("[dictate] chunk #%d: silence (%.1fs) — skipping", j.seq, dur)
 				continue
 			}
-			log.Printf("[dictate] chunk #%d transcribed in %v: %q", j.seq, elapsed, text)
+			log.Printf("[dictate] chunk #%d transcribed in %v: %s", j.seq, elapsed, core.LogText(text, 0))
 
 			if err := injector.TypeText(text); err != nil {
 				log.Printf("[dictate] injection error: %v", err)

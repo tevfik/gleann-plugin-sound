@@ -694,7 +694,7 @@ func (e *Engine) answer(ctx context.Context, resp *http.Response, lang string, v
 		Language string  `json:"language"`
 	}
 	if err := json.Unmarshal(data, &out); err != nil || out.Text == nil {
-		return reply{}, fmt.Errorf("openai backend: unexpected answer (want {\"text\": ...}): %s", e.excerpt(data))
+		return reply{}, fmt.Errorf("openai backend: unexpected answer (want {\"text\": ...}): %s %s", resp.Header.Get("Content-Type"), core.LogText(e.excerpt(data), 0)) // may hold what was said
 	}
 	return reply{text: strings.TrimSpace(*out.Text), language: normalizeLanguage(out.Language)}, nil
 }

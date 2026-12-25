@@ -345,7 +345,7 @@ func (h *helper) exchange(req []byte, limit time.Duration) (reply, error) {
 	}
 	var r reply
 	if err := json.Unmarshal(line, &r); err != nil {
-		return reply{}, fmt.Errorf("bad helper reply %q: %w", bytes.TrimSpace(line), err)
+		return reply{}, fmt.Errorf("bad helper reply %s: %w", core.LogText(string(bytes.TrimSpace(line)), 0), err)
 	}
 	if r.Error != "" {
 		return r, errors.New(r.Error)

@@ -260,7 +260,7 @@ func (p *StreamingPipeline) Run(ctx context.Context, audioCh <-chan []int16, onR
 
 				// Filter repetitive/hallucinated output at the pipeline level.
 				if result.Text != "" && (core.IsRepetitive(result.Text) || core.IsHallucination(result.Text)) {
-					log.Printf("[pipeline] window #%d: filtered: %q", seq, result.Text)
+					log.Printf("[pipeline] window #%d: filtered: %s", seq, core.LogText(result.Text, 0))
 					result.Text = ""
 				}
 
@@ -283,7 +283,7 @@ func (p *StreamingPipeline) Run(ctx context.Context, audioCh <-chan []int16, onR
 				// Immediate reset — if the decoder repeats itself even once,
 				// the prompt is likely poisoned.
 				if core.IsSameAsLast(prevText, result.Text) {
-					log.Printf("[pipeline] window #%d: same as previous, resetting: %q", seq, result.Text)
+					log.Printf("[pipeline] window #%d: same as previous, resetting: %s", seq, core.LogText(result.Text, 0))
 					p.mu.Lock()
 					p.promptText = ""
 					p.prevText = ""

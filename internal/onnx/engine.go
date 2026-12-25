@@ -482,12 +482,12 @@ func (e *Engine) TranscribeStreamSegments(ctx context.Context, pcmData []int16) 
 
 	if text == "" || core.IsHallucination(text) || core.IsRepetitive(text) {
 		if text != "" {
-			log.Printf("[onnx] filtered hallucination: %q", text)
+			log.Printf("[onnx] filtered hallucination: %s", core.LogText(text, 0))
 		}
 		return nil, nil
 	}
 
-	log.Printf("[onnx] transcribed: %q (%.1fs audio)", text, durSec)
+	log.Printf("[onnx] transcribed: %s (%.1fs audio)", core.LogText(text, 0), durSec)
 
 	return []core.Segment{
 		{
@@ -630,7 +630,7 @@ func (e *Engine) TranscribeWindow(ctx context.Context, pcmData []int16, promptTe
 	// Filter hallucinations and repetitive output.
 	if text == "" || core.IsHallucination(text) || core.IsRepetitive(text) {
 		if text != "" {
-			log.Printf("[onnx] filtered hallucination: %q (%.1fs audio)", text, durSec)
+			log.Printf("[onnx] filtered hallucination: %s (%.1fs audio)", core.LogText(text, 0), durSec)
 		}
 		return core.StreamResult{}, promptText, nil
 	}
@@ -653,7 +653,7 @@ func (e *Engine) TranscribeWindow(ctx context.Context, pcmData []int16, promptTe
 		}
 	}
 
-	log.Printf("[onnx] streaming window: %q (%.1fs audio)", text, durSec)
+	log.Printf("[onnx] streaming window: %s (%.1fs audio)", core.LogText(text, 0), durSec)
 	return result, nextPrompt, nil
 }
 
