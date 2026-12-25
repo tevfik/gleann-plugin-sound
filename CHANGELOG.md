@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [1.5.1] — 2026-12-25
+
 ### Added
 
 - `/health` has `ready`: `false` while the model does not load or the refiner has given up. After a failed load `model`
