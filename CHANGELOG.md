@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [1.5.2] — 2026-12-25
+
 ### Security
 
 - The log no longer contains what people say: recognised, filtered and repeated text and the prompt built from it appear as
