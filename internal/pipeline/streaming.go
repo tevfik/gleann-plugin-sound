@@ -441,18 +441,3 @@ func (p *StreamingPipeline) hasSufficientSpeech(window []int16) bool {
 
 	return speechSamples >= p.minSpeechSamp
 }
-
-// Reset clears all pipeline state for a new session.
-func (p *StreamingPipeline) Reset() {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	p.buf = p.buf[:0]
-	p.overlapBuf = nil
-	p.prevText = ""
-	p.promptText = ""
-	p.windowSeq = 0
-	p.transcriber.ResetStream()
-	if p.vad != nil {
-		p.vad.Reset()
-	}
-}

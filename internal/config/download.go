@@ -53,15 +53,6 @@ func FindModel(name string) *WhisperModel {
 	return nil
 }
 
-// DownloadModel downloads a WhisperModel into ~/.gleann/models with optional text callback.
-func DownloadModel(model WhisperModel, onProgress func(string)) error {
-	return DownloadModelWithProgress(model, func(p DownloadProgress) {
-		if onProgress != nil && p.Message != "" {
-			onProgress(p.Message)
-		}
-	})
-}
-
 // DownloadModelWithProgress downloads a WhisperModel with detailed progress updates.
 func DownloadModelWithProgress(model WhisperModel, cb func(DownloadProgress)) error {
 	return DownloadModelContext(context.Background(), model, cb)
@@ -183,11 +174,6 @@ func DownloadModelContext(ctx context.Context, model WhisperModel, cb func(Downl
 			})
 		}
 	})
-}
-
-// HTTPDownload fetches a URL and writes it to dest atomically via a .tmp file.
-func HTTPDownload(url, dest string) error {
-	return HTTPDownloadWithProgress(url, dest, nil)
 }
 
 // HTTPDownloadWithProgress fetches a URL with progress reporting and writes atomically to dest.

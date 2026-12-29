@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"sort"
 	"strings"
 )
 
@@ -78,22 +77,4 @@ func loadTokenizer(path string) ([]string, error) {
 	}
 
 	return vocab, nil
-}
-
-// dumpVocab is a debug helper that writes vocab to stdout, sorted by ID.
-func dumpVocab(vocab []string) {
-	type entry struct {
-		id    int
-		token string
-	}
-	var entries []entry
-	for i, v := range vocab {
-		if v != "" {
-			entries = append(entries, entry{i, v})
-		}
-	}
-	sort.Slice(entries, func(i, j int) bool { return entries[i].id < entries[j].id })
-	for _, e := range entries {
-		fmt.Printf("%5d  %q\n", e.id, e.token)
-	}
 }

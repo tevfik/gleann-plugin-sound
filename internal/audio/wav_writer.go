@@ -107,27 +107,6 @@ func (w *IncrementalWAVWriter) WritePCM(samples []int16) error {
 	return nil
 }
 
-// Flush updates the on-disk WAV header sizes and syncs the file without closing it.
-func (w *IncrementalWAVWriter) Flush() error {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	if w.closed {
-		return nil
-	}
-	if err := w.patchSizesLocked(); err != nil {
-		return err
-	}
-	w.unflushed = 0
-	return w.f.Sync()
-}
-
-// DataBytes returns the number of PCM payload bytes written so far.
-func (w *IncrementalWAVWriter) DataBytes() int64 {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	return w.dataBytes
-}
-
 // Close patches the final WAV header sizes, syncs, and closes the underlying file.
 func (w *IncrementalWAVWriter) Close() error {
 	w.mu.Lock()

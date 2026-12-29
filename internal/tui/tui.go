@@ -65,22 +65,6 @@ func Run() error {
 	}
 }
 
-// RunSetup runs the setup wizard standalone and returns the config.
-func RunSetup() (*config.Config, error) {
-	cfg := config.Load()
-	m := NewSetupModel(cfg)
-	p := tea.NewProgram(m, tea.WithAltScreen())
-	result, err := p.Run()
-	if err != nil {
-		return nil, fmt.Errorf("setup: %w", err)
-	}
-	sm := result.(SetupModel)
-	if sm.Cancelled() {
-		return nil, nil
-	}
-	return sm.Result(), nil
-}
-
 // ── Internal screen runners ────────────────────────────────────
 
 func runSetup() error {

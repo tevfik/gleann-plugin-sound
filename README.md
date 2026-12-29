@@ -1247,53 +1247,35 @@ echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc
 
 ```
 gleann-plugin-sound/
-├── cmd/gleann-plugin-sound/          # CLI entry point (cobra)
-│   ├── main.go                # Root command, version, global flags, config loading
-│   ├── transcribe.go          # Mode 1: file transcription (--output)
-│   ├── listen.go              # Mode 2: live streaming (--output)
-│   ├── dictate.go             # Mode 3: push-to-talk dictation (async)
-│   ├── test.go                # Mode 5: diagnostic test command
-│   ├── tui.go                 # Mode 6: interactive TUI
-│   ├── plugin_serve.go        # HTTP server for gleann plugin integration
-│   └── install.go             # Register as gleann plugin (~/.gleann/plugins.json)
+├── cmd/
+│   ├── gleann-plugin-sound/   # The program: one file per command (transcribe, listen, dictate, serve, speakers …)
+│   └── speaker-eval/          # Measures speaker recognition on recorded voices
 ├── internal/
-│   ├── config/                # Configuration management
-│   │   └── config.go          # Load/Save, model catalog (full + quantized)
-│   ├── core/                  # Domain interfaces & types
-│   │   └── interfaces.go      # Transcriber, AudioCapturer, KeyboardInjector, Backend Registry
-│   ├── audio/                 # Audio capture & processing
-│   │   ├── capture.go         # MalgoCapturer (PulseAudio + ALSA fallback)
-│   │   ├── vad.go             # Energy-based Voice Activity Detection
-│   │   └── resample.go        # PCM format conversion utilities
-│   ├── hotkey/                # Cross-platform hotkey detection
-│   │   ├── hotkey.go          # Types (Modifier, Key, Hotkey)
-│   │   ├── hotkey_linux.go    # evdev backend (X11 + Wayland)
-│   │   ├── hotkey_darwin.go   # Carbon wrapper
-│   │   └── hotkey_windows.go  # Win32 RegisterHotKey wrapper
-│   ├── whisper/               # whisper.cpp transcription backend
-│   │   ├── engine.go          # CGO whisper.cpp (build tag: whisper)
-│   │   └── stub.go            # No-op stub (default, no CGO needed)
-│   ├── onnx/                  # ONNX Runtime transcription backend
-│   │   ├── engine.go          # ONNX Runtime engine (build tag: onnx)
-│   │   ├── tokenizer.go       # HuggingFace tokenizer.json loader
-│   │   └── stub.go            # No-op stub (default, no ONNX needed)
-│   ├── keyboard/              # Keystroke injection
-│   │   └── inject.go          # RobotGoInjector with X11 display check
-│   ├── tui/                   # Interactive terminal UI
-│   │   ├── tui.go             # Multi-screen orchestrator
-│   │   ├── home.go            # Home menu (Setup/Dictate/Serve/Test/Install…)
-│   │   ├── setup.go           # Setup wizard (models, language, hotkey, backend, output)
-│   │   ├── install.go         # Install/Uninstall + daemon management
-│   │   └── styles.go          # Lipgloss theme & ASCII logo
-│   ├── httpserver/            # HTTP plugin server (gleann build integration)
-│   │   └── server.go          # /health + /convert endpoints
-├── .github/workflows/
-│   ├── ci.yml                 # Test + build on push/PR (stub + whisper + onnx)
-│   └── release.yml            # Tag-triggered release builds
-├── Makefile                   # Build targets
-├── go.mod
-├── LICENSE                    # MIT
-└── README.md
+│   ├── audio/                 # Capture, mixing of two sources, voice activity detection, WAV recording
+│   ├── buildinfo/             # How this binary was built
+│   ├── config/                # Settings, model catalog and downloads
+│   ├── core/                  # Interfaces between the parts, backend registry, language choice
+│   ├── datadir/               # The ~/.gleann directory
+│   ├── evaluate/              # Word and character error rates
+│   ├── fsutil/                # Atomic writes and locks for state files
+│   ├── hotkey/                # Global hotkeys (evdev on Linux, Carbon on macOS, Win32)
+│   ├── httpserver/            # Plugin server: /convert, /live, settings
+│   ├── keyboard/              # Types the dictated text
+│   ├── nemotron/              # Nemotron streaming recognition (build tag: onnx)
+│   ├── onnx/                  # Whisper models over ONNX Runtime (build tag: onnx)
+│   ├── ortrt/                 # Shared ONNX Runtime set-up
+│   ├── pipeline/              # Live and file transcription: windows, context, deduplication
+│   ├── remote/                # Servers with the OpenAI transcription API
+│   ├── selfupdate/            # `update` command
+│   ├── speaker/               # Who is talking: voice profiles and diarization
+│   ├── systools/              # External programs such as ffmpeg
+│   ├── tcasr/                 # transcribe.cpp in a helper process (GGUF models)
+│   ├── tui/                   # Terminal UI: setup, settings, install
+│   └── whisper/               # whisper.cpp (build tag: whisper)
+├── native/                    # The transcribe.cpp helper and the whisper.cpp version
+├── docs/                      # Benchmark guide and experiment reports
+├── scripts/                   # Build and release helpers
+└── test/                      # Benchmarks and sample audio
 ```
 
 ## Build Tags

@@ -536,11 +536,6 @@ func SileroVADPath() string {
 	return ModelPath("silero_vad.onnx")
 }
 
-// IsSileroVADDownloaded checks if the Silero VAD model is available.
-func IsSileroVADDownloaded() bool {
-	return IsModelDownloaded("silero_vad.onnx")
-}
-
 // Defaults of the file diarization settings; speaker's DefaultMerge and
 // DefaultMinClusterSec mirror them (a test keeps them equal).
 const (
