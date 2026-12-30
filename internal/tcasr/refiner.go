@@ -3,6 +3,7 @@ package tcasr
 import (
 	"context"
 	"fmt"
+	"log"
 	"os"
 	"strings"
 	"sync"
@@ -78,7 +79,18 @@ func (r *Refiner) Refine(ctx context.Context, pcm []int16) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	noteCut(rep, pcm)
 	return strings.TrimSpace(rep.Text), nil
+}
+
+// noteCut logs a decode that stopped early (reply.Cut). The piece keeps the
+// text it had until then, so the recording goes on; only the length of the
+// piece is logged, never what was said.
+func noteCut(rep reply, pcm []int16) {
+	if rep.Cut != "" {
+		log.Printf("[tcasr] the model stopped early on a piece of %.1f s (%s): the text up to there is kept",
+			float64(len(pcm))/16000, rep.Cut)
+	}
 }
 
 // RefineLang is Refine in lang for this piece only ("": the model decides, when
@@ -93,6 +105,7 @@ func (r *Refiner) RefineLang(ctx context.Context, pcm []int16, lang string) (tex
 	if err != nil {
 		return "", "", err
 	}
+	noteCut(rep, pcm)
 	return strings.TrimSpace(rep.Text), rep.Language, nil
 }
 

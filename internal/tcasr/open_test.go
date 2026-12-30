@@ -4,11 +4,13 @@ package tcasr
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -21,7 +23,8 @@ import (
 
 // protoHelper installs a stand-in sidecar that speaks the helper's protocol:
 // this test binary, started through a shell script. kind is what its "caps"
-// says ("stream", "offline") or "old" for a helper from before caps and 'U'.
+// says ("stream", "offline") or "old" for a helper from before caps and 'U'; "cut" is an offline model
+// whose every decode stops early.
 // It returns a model file.
 func protoHelper(t *testing.T, kind string) string {
 	t.Helper()
@@ -90,6 +93,10 @@ func TestFakeHelperProcess(t *testing.T) {
 		_ = binary.Read(in, binary.LittleEndian, &n)
 		_, _ = io.CopyN(io.Discard, in, int64(n)*2)
 		// The text says which opcode and language arrived; the piece is "heard" as English.
+		if kind == "cut" { // a decode that began to repeat itself: text up to there, and why it stopped
+			fmt.Printf("{\"text\":\"%c %s %d\",\"language\":\"en\",\"cut\":\"repetition\"}\n", op, lang, n)
+			continue
+		}
 		fmt.Printf("{\"text\":\"%c %s %d\",\"language\":\"en\"}\n", op, lang, n)
 	}
 }
@@ -168,6 +175,31 @@ func TestOldHelperGetsNoPerPieceLanguage(t *testing.T) {
 	text, heard, err := r.RefineLang(context.Background(), make([]int16, 8000), "en")
 	if err != nil || text != "T tr 8000" || heard != "en" {
 		t.Errorf("RefineLang = %q, %q, %v", text, heard, err)
+	}
+}
+
+// A decode that stopped early (the model began to repeat itself) is a result:
+// the piece keeps its text and the recording goes on. It was an error once,
+// and one such piece cost a 15-minute recording after ten minutes of work.
+func TestEarlyStoppedDecodeKeepsItsText(t *testing.T) {
+	model := protoHelper(t, "cut")
+	r, err := NewRefiner(model, "tr")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	var logged bytes.Buffer
+	log.SetOutput(&logged)
+	defer log.SetOutput(os.Stderr)
+	text, heard, err := r.RefineLang(context.Background(), make([]int16, 16000), "tr")
+	if err != nil || text != "U tr 16000" || heard != "en" {
+		t.Fatalf("RefineLang = %q, %q, %v; want the text and no error", text, heard, err)
+	}
+	if plain, err := r.Refine(context.Background(), make([]int16, 16000)); err != nil || plain != "T tr 16000" {
+		t.Fatalf("Refine = %q, %v; want the text and no error", plain, err)
+	}
+	if got := logged.String(); !strings.Contains(got, "repetition") || !strings.Contains(got, "1.0 s") || strings.Contains(got, text) {
+		t.Errorf("log %q: want the reason and the length of the piece, and none of its text", got)
 	}
 }
 

@@ -18,6 +18,14 @@
   it; an offline answer names the language the model heard. The ready line carries `"proto":2`; the plugin sends `'U'`
   only to a helper that says so, so an older helper keeps working with the language it was started with.
 
+### Fixed
+
+- **One repeating piece no longer costs a whole recording.** When an offline model (Qwen3-ASR) began to repeat itself
+  on a piece, transcribe.cpp stopped the decode and kept the text up to there, but `gleann-asr-helper` reported it as
+  an error and the file pass gave up: a 15-minute recording ended as HTTP 500 after ten minutes of work. The helper now
+  returns that text with `"cut":"repetition"` (or `"truncated"`), the plugin logs the length of the piece and goes on.
+  Needs the helper of this version.
+
 ## [1.5.2] — 2026-12-25
 
 ### Security

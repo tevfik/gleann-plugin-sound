@@ -75,6 +75,10 @@ type reply struct {
 	// heard in the piece, when it says.
 	Proto    int    `json:"proto"`
 	Language string `json:"language"`
+	// Cut is set when an offline decode stopped early and Text is what it had
+	// until then: "truncated" (out of room) or "repetition" (the model began
+	// to repeat itself; the repeats are dropped).
+	Cut string `json:"cut"`
 	// Probs answers 'V': the speech probability of every frame that became
 	// complete with the audio just fed.
 	Probs []float32 `json:"probs"`

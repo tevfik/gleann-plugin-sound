@@ -20,6 +20,9 @@
 //   'F'                       stream: finalize+reset  -> {"text":"<final utterance>","committed":"..","tentative":"","ms":N,"final":true}
 //   'R'                       stream: discard utterance and start a new one -> {"ok":true}
 //   'T' u32 n, n x int16 LE   offline: transcribe     -> {"text":"..","language":"<the model's own guess, if it made one>"}
+//                                                        plus "cut":"truncated"|"repetition" when the decode stopped
+//                                                        early (out of room, or repeating itself): the text is what
+//                                                        it had until then
 //   'U' u8 l, l bytes, u32 n, n x int16 LE   offline: transcribe in the language given ("" or "auto": the model decides)
 //   'V' u32 n, n x int16 LE   vad: feed PCM           -> {"probs":[p,..]} one speech probability per finished frame
 //                                                        (512 samples); samples short of a frame wait for the next call
@@ -215,11 +218,15 @@ int main(int argc, char ** argv) {
                 rp.timestamps = TRANSCRIBE_TIMESTAMPS_AUTO;
                 rp.language = lang_or_null(op == 'U' ? call_lang : lang);
                 st = transcribe_run(s, pcm, (int) n, &rp);
-                if (st != TRANSCRIBE_OK) reply_error(transcribe_status_string(st));
+                // A decode that ran out of room or began to repeat itself stops early and keeps what it had (the
+                // repeats dropped): that is a result, not a failure. One such piece must not cost a whole recording.
+                const char * cut = st == TRANSCRIBE_ERR_OUTPUT_TRUNCATED ? "truncated" : st == TRANSCRIBE_ERR_OUTPUT_REPETITION ? "repetition" : NULL;
+                if (st != TRANSCRIBE_OK && !cut) reply_error(transcribe_status_string(st));
                 else {
                     const char * heard = transcribe_detected_language(s);
                     fputs("{\"text\":", stdout); json_str(transcribe_full_text(s));
                     if (heard && *heard) { fputs(",\"language\":", stdout); json_str(heard); }
+                    if (cut) { fputs(",\"cut\":", stdout); json_str(cut); }
                     fputs("}\n", stdout); fflush(stdout);
                 }
             } else reply_error("opcode does not match mode");
