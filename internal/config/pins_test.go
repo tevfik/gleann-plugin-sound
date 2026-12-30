@@ -70,6 +70,10 @@ func TestCatalogIDsAndFileNamesStable(t *testing.T) {
 	for _, slug := range []string{"tiny.en", "tiny", "base.en", "base", "small.en", "small", "medium.en", "medium"} {
 		want["onnx-"+slug] = "whisper-" + slug + "-onnx"
 	}
+	// Added since: Whisper as GGUF for the tc backend.
+	for _, name := range []string{"whisper-base", "whisper-small", "whisper-large-v3-turbo"} {
+		want[name+"-q8-gguf"] = name + "-Q8_0.gguf"
+	}
 	got := map[string]WhisperModel{}
 	for _, m := range AllAvailableModels() {
 		got[m.Name] = m

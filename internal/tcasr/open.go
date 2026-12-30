@@ -1,0 +1,105 @@
+package tcasr
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/tevfik/gleann-plugin-sound/internal/core"
+	"github.com/tevfik/gleann-plugin-sound/internal/remote"
+)
+
+// Caps is what a model can do, as transcribe.cpp reports it.
+type Caps struct {
+	Arch       string   `json:"arch"`         // "whisper", "qwen3_asr", ...
+	Streaming  bool     `json:"streaming"`    // text while the audio arrives
+	Detect     bool     `json:"detect"`       // names the language it hears
+	MaxAudioMS int64    `json:"max_audio_ms"` // longest piece, 0: no limit
+	Languages  []string `json:"languages"`    // empty: the model does not say
+
+	IsCaps bool `json:"caps"`
+}
+
+// probeTimeout bounds the helper's "caps" run, which only maps the model file.
+const probeTimeout = time.Minute
+
+// Probe asks the helper what model can do. known is false for a helper from
+// before the question existed; such a helper only ever ran streaming models.
+func Probe(ctx context.Context, model string) (c Caps, known bool, err error) {
+	bin, err := FindHelper()
+	if err != nil {
+		return Caps{}, false, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
+	defer cancel()
+	var stderr limitedTail
+	cmd := exec.CommandContext(ctx, bin, "caps", model)
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		var ee *exec.ExitError
+		if errors.As(err, &ee) && ee.ExitCode() == 2 {
+			return Caps{}, false, nil // prints its usage: no "caps" yet
+		}
+		return Caps{}, false, fmt.Errorf("asr helper cannot read %s: %w: %s", model, err, stderr.String())
+	}
+	line := bytes.TrimSpace(out)
+	if i := bytes.LastIndexByte(line, '\n'); i >= 0 {
+		line = line[i+1:]
+	}
+	if err := json.Unmarshal(line, &c); err != nil || !c.IsCaps {
+		return Caps{}, false, fmt.Errorf("asr helper gave no capabilities for %s", model)
+	}
+	return c, true, nil
+}
+
+// limitedTail keeps the last bytes of what a process wrote, for an error text.
+type limitedTail struct{ b []byte }
+
+func (l *limitedTail) Write(p []byte) (int, error) {
+	const keep = 400
+	l.b = append(l.b, p...)
+	if len(l.b) > keep {
+		l.b = l.b[len(l.b)-keep:]
+	}
+	return len(p), nil
+}
+
+func (l *limitedTail) String() string { return strings.TrimSpace(string(l.b)) }
+
+// Open loads a GGUF model behind the helper and returns the engine that suits
+// it: the streaming Engine for a model that streams (text while the speaker
+// talks), otherwise an engine that cuts audio into pieces at pauses and has
+// the helper transcribe each piece - Whisper, Qwen3-ASR and every other
+// transcribe.cpp model that takes a whole utterance.
+func Open(model string) (core.Transcriber, error) {
+	if _, err := os.Stat(model); err != nil {
+		return nil, fmt.Errorf("tc backend: model %s: %w", model, err)
+	}
+	caps, known, err := Probe(context.Background(), model)
+	if err != nil {
+		return nil, err
+	}
+	if !known || caps.Streaming {
+		return NewEngine(model)
+	}
+	// The language goes with every piece, so the helper starts without one.
+	ref, err := NewRefiner(model, "auto")
+	if err != nil {
+		return nil, err
+	}
+	piece := func(ctx context.Context, pcm []int16, lang string) (string, string, error) {
+		if lang != "" && len(caps.Languages) > 0 && !slices.Contains(caps.Languages, lang) {
+			return "", "", &remote.UnsupportedLanguageError{Language: lang, Detail: "the model knows " + strings.Join(caps.Languages, ", ")}
+		}
+		return ref.RefineLang(ctx, pcm, lang)
+	}
+	return remote.NewPieces(piece, ref.Close), nil
+}

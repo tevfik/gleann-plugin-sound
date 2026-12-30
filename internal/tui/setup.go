@@ -240,6 +240,8 @@ func NewSetupModel(existingCfg *config.Config) SetupModel {
 	}
 	// Append Nemotron ASR models.
 	available = append(available, config.AvailableNemotronModels()...)
+	// Append the Whisper models the tc backend runs.
+	available = append(available, config.AvailableGGUFModels()...)
 	// Append the refine models (accuracy pass).
 	available = append(available, config.AvailableRefineModels()...)
 	// Append Silero VAD as a downloadable model option.

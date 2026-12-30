@@ -20,6 +20,8 @@ func modelGroup(m WhisperModel) string {
 		return "Refiner (checks each utterance)"
 	case len(m.Name) > 8 && m.Name[:8] == "nemotron":
 		return "Nemotron (live)"
+	case strings.HasPrefix(m.Name, "whisper-") && strings.HasSuffix(m.Name, "-gguf"):
+		return "Whisper (transcribe.cpp helper)"
 	case len(m.Name) > 5 && m.Name[:5] == "onnx-":
 		return "Whisper (ONNX Runtime)"
 	}
@@ -39,6 +41,7 @@ func Catalog() *settings.Catalog {
 			models = append(models, AvailableModels()...)
 			models = append(models, AvailableONNXModels()...)
 			models = append(models, AvailableNemotronModels()...)
+			models = append(models, AvailableGGUFModels()...)
 			models = append(models, AvailableRefineModels()...)
 			models = append(models, SileroVADModel())
 			for _, m := range models {

@@ -70,6 +70,11 @@ type reply struct {
 	Ready     bool   `json:"ready"`
 	OK        bool   `json:"ok"`
 	Error     string `json:"error"`
+	// Proto is the helper's protocol version, on its ready line; 0 is a helper
+	// from before 'U' and caps. Language is the language an offline model
+	// heard in the piece, when it says.
+	Proto    int    `json:"proto"`
+	Language string `json:"language"`
 }
 
 // helper is one running sidecar.
@@ -85,6 +90,9 @@ type helper struct {
 	mu    sync.Mutex
 	dead  error
 	label string
+	// proto is what the ready line said (see reply.Proto); set before the
+	// helper is handed out and never changed.
+	proto int
 	// alive mirrors dead for lock-free readers (/health).
 	alive  atomic.Bool
 	stdout io.Closer
@@ -253,6 +261,7 @@ func startHelperCtx(ctx context.Context, mode, model, lang string, attRight int)
 			}
 			return nil, fmt.Errorf("asr helper (%s) failed to load %s: %w", mode, model, r.err)
 		}
+		h.proto = r.r.Proto
 	case <-time.After(helperLoadTimeout):
 		_ = cmd.Process.Kill()
 		<-h.done
@@ -286,6 +295,18 @@ func helperCallLimit(samples int) time.Duration {
 // answer within helperCallLimit is killed, whatever the callers' contexts say,
 // so a hung one is replaced instead of blocking everybody for good.
 func (h *helper) call(ctx context.Context, op byte, pcm []int16) (reply, error) {
+	return h.callLang(ctx, op, "", pcm)
+}
+
+// maxLangLen bounds the language sent with 'U'; the helper's buffer is larger.
+const maxLangLen = 32
+
+// callLang is call with the language of this piece, which only 'U' carries. A
+// helper from before 'U' gets 'T' and uses the language it was started with.
+func (h *helper) callLang(ctx context.Context, op byte, lang string, pcm []int16) (reply, error) {
+	if op == 'U' && h.proto < 2 {
+		op = 'T'
+	}
 	select {
 	case h.slot <- struct{}{}:
 	case <-ctx.Done():
@@ -297,7 +318,14 @@ func (h *helper) call(ctx context.Context, op byte, pcm []int16) (reply, error) 
 	}
 	var buf bytes.Buffer
 	buf.WriteByte(op)
-	if op == 'A' || op == 'T' {
+	if op == 'U' {
+		if len(lang) > maxLangLen {
+			lang = ""
+		}
+		buf.WriteByte(byte(len(lang)))
+		buf.WriteString(lang)
+	}
+	if op == 'A' || op == 'T' || op == 'U' {
 		_ = binary.Write(&buf, binary.LittleEndian, uint32(len(pcm)))
 		_ = binary.Write(&buf, binary.LittleEndian, pcm)
 	}

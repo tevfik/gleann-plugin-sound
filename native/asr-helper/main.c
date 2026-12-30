@@ -5,14 +5,21 @@
 // That also isolates crashes and lets the model be loaded once and shared.
 //
 //   gleann-asr-helper stream  <model.gguf> <language> [att_right]   cache-aware streaming (Nemotron)
-//   gleann-asr-helper offline <model.gguf> <language>               whole-utterance transcription (Qwen3-ASR)
+//   gleann-asr-helper offline <model.gguf> <language>               whole-utterance transcription (Whisper, Qwen3-ASR, ...)
+//   gleann-asr-helper caps    <model.gguf>                          what the model can do, as one JSON line, then exit:
+//                                                                   {"caps":true,"proto":2,"arch":"..","streaming":bool,
+//                                                                    "detect":bool,"max_audio_ms":N,"languages":["tr",..]}
+//
+// The first line of stream and offline is {"ready":true,"mode":"..","proto":2}. proto 2 added caps, 'U' and the
+// "language" of an offline reply; a caller that sees no proto must not send 'U'.
 //
 // Requests arrive on stdin as 1 opcode byte; replies are one JSON line each on stdout.
 //
 //   'A' u32 n, n x int16 LE   stream: feed PCM        -> {"text":"<utterance so far>","committed":"..","tentative":"..","ms":N}
 //   'F'                       stream: finalize+reset  -> {"text":"<final utterance>","committed":"..","tentative":"","ms":N,"final":true}
 //   'R'                       stream: discard utterance and start a new one -> {"ok":true}
-//   'T' u32 n, n x int16 LE   offline: transcribe     -> {"text":".."}
+//   'T' u32 n, n x int16 LE   offline: transcribe     -> {"text":"..","language":"<the model's own guess, if it made one>"}
+//   'U' u8 l, l bytes, u32 n, n x int16 LE   offline: transcribe in the language given ("" or "auto": the model decides)
 //   'Q'                       quit
 //
 // PCM is 16 kHz mono. Errors are reported as {"error":".."}; the process keeps running.
@@ -75,13 +82,35 @@ static void reply_stream(struct transcribe_session * s, long long ms, int final_
     fflush(stdout);
 }
 
+// A language the library should be told: not empty, not "auto", not "none".
+static const char * lang_or_null(const char * lang) {
+    return (lang && *lang && strcmp(lang, "auto") != 0 && strcmp(lang, "none") != 0) ? lang : NULL;
+}
+
+// caps prints what the model can do. The plugin asks before it decides how to drive a model.
+static int print_caps(const char * path) {
+    struct transcribe_model * m = NULL;
+    transcribe_status st = transcribe_model_load_file(path, NULL, &m);
+    if (st != TRANSCRIBE_OK) { fprintf(stderr, "open %s: %s\n", path, transcribe_status_string(st)); return 1; }
+    struct transcribe_capabilities c;
+    transcribe_capabilities_init(&c);
+    st = transcribe_model_get_capabilities(m, &c);
+    if (st != TRANSCRIBE_OK) { fprintf(stderr, "capabilities: %s\n", transcribe_status_string(st)); transcribe_model_free(m); return 1; }
+    fputs("{\"caps\":true,\"proto\":2,\"arch\":", stdout); json_str(transcribe_model_arch_string(m));
+    printf(",\"streaming\":%s,\"detect\":%s,\"max_audio_ms\":%lld,\"languages\":[",
+           c.supports_streaming ? "true" : "false", c.supports_language_detect ? "true" : "false", (long long) c.max_audio_ms);
+    for (int i = 0; i < c.n_languages; ++i) { if (i) putchar(','); json_str(c.languages[i]); }
+    fputs("]}\n", stdout);
+    fflush(stdout);
+    transcribe_model_free(m);
+    return 0;
+}
+
 static int begin_stream(struct transcribe_session * s, const char * lang, int att_right) {
     struct transcribe_run_params rp;
     transcribe_run_params_init(&rp);
     rp.timestamps = TRANSCRIBE_TIMESTAMPS_AUTO;
-    if (lang && *lang && strcmp(lang, "auto") != 0 && strcmp(lang, "none") != 0) {
-        rp.language = lang;
-    }
+    rp.language = lang_or_null(lang);
     struct transcribe_stream_params sp;
     transcribe_stream_params_init(&sp);
     struct transcribe_parakeet_stream_ext ext;
@@ -91,7 +120,8 @@ static int begin_stream(struct transcribe_session * s, const char * lang, int at
 }
 
 int main(int argc, char ** argv) {
-    if (argc < 4) { fprintf(stderr, "usage: %s stream|offline model.gguf language [att_right]\n", argv[0]); return 2; }
+    if (argc == 3 && strcmp(argv[1], "caps") == 0) return print_caps(argv[2]);
+    if (argc < 4) { fprintf(stderr, "usage: %s stream|offline model.gguf language [att_right]\n       %s caps model.gguf\n", argv[0], argv[0]); return 2; }
     const int stream_mode = strcmp(argv[1], "stream") == 0;
     const char * lang = argv[3];
     const int att_right = argc > 4 ? atoi(argv[4]) : -1;
@@ -110,13 +140,17 @@ int main(int argc, char ** argv) {
         }
     }
 #endif
-    printf("{\"ready\":true,\"mode\":\"%s\"}\n", stream_mode ? "stream" : "offline");
+    printf("{\"ready\":true,\"mode\":\"%s\",\"proto\":2}\n", stream_mode ? "stream" : "offline");
     fflush(stdout);
 
     long long fed_ms = 0;
     int op;
     while ((op = getchar()) != EOF && op != 'Q') {
-        if (op == 'A' || op == 'T') {
+        if (op == 'A' || op == 'T' || op == 'U') {
+            char    call_lang[64] = "";
+            uint8_t l = 0;
+            if (op == 'U' && (!read_exact(&l, 1) || l >= sizeof call_lang || !read_exact(call_lang, l))) break;
+            call_lang[l] = 0;
             uint32_t n = 0;
             if (!read_exact(&n, 4)) break;
             float * pcm = read_pcm(n);
@@ -127,16 +161,19 @@ int main(int argc, char ** argv) {
                 st = transcribe_stream_feed(s, pcm, (int) n, &upd);
                 if (st != TRANSCRIBE_OK) reply_error(transcribe_status_string(st));
                 else { fed_ms += (long long) n * 1000 / 16000; reply_stream(s, fed_ms, 0); }
-            } else if (op == 'T' && !stream_mode) {
+            } else if (op != 'A' && !stream_mode) {
                 struct transcribe_run_params rp;
                 transcribe_run_params_init(&rp);
                 rp.timestamps = TRANSCRIBE_TIMESTAMPS_AUTO;
-                if (lang && *lang && strcmp(lang, "auto") != 0 && strcmp(lang, "none") != 0) {
-                    rp.language = lang;
-                }
+                rp.language = lang_or_null(op == 'U' ? call_lang : lang);
                 st = transcribe_run(s, pcm, (int) n, &rp);
                 if (st != TRANSCRIBE_OK) reply_error(transcribe_status_string(st));
-                else { fputs("{\"text\":", stdout); json_str(transcribe_full_text(s)); fputs("}\n", stdout); fflush(stdout); }
+                else {
+                    const char * heard = transcribe_detected_language(s);
+                    fputs("{\"text\":", stdout); json_str(transcribe_full_text(s));
+                    if (heard && *heard) { fputs(",\"language\":", stdout); json_str(heard); }
+                    fputs("}\n", stdout); fflush(stdout);
+                }
             } else reply_error("opcode does not match mode");
             free(pcm);
         } else if (op == 'F' && stream_mode) {

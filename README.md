@@ -293,6 +293,20 @@ gleann-plugin-sound listen --backend tc --model ~/.gleann/models/nemotron-3.5-as
     --refine-model ~/.gleann/models/Qwen3-ASR-1.7B-Q8_0.gguf --language tr
 ```
 
+**Any transcribe.cpp model.** The `tc` backend asks the helper what a GGUF model can do and drives it accordingly. A
+model that streams (Nemotron) gives text while the speaker talks. Every other model (Whisper, Qwen3-ASR, the rest of
+[transcribe.cpp's list](https://github.com/handy-computer/transcribe.cpp#readme)) gets the audio in pieces cut at
+pauses, exactly as the `openai` backend sends them to a server: files with speaker names and corrections, live text
+after each pause, and the language per request. The catalog has Whisper base, small and large-v3-turbo as GGUF:
+
+```bash
+gleann-plugin-sound models download whisper-base-q8-gguf
+gleann-plugin-sound transcribe -f meeting.mp3 --backend tc --model ~/.gleann/models/whisper-base-Q8_0.gguf --language tr
+```
+
+The pieces are found by the Silero VAD (`models download silero-vad`, in builds with ONNX Runtime); without it a plain
+energy detector is used, which misses quiet recordings.
+
 `refine_model` (and `backend`/`default_model`) can live in `~/.gleann/sound.json`
 instead of flags; `--refine-model=off` switches refinement off for one run. (`/live`'s
 `lang` query parameter sets the live model's language per session; the refiner uses the
@@ -628,8 +642,9 @@ Requires **ffmpeg** on `$PATH` for audio decoding. `/convert` hands the file to 
 pick the wrong language for short clips (Turkish heard as Hungarian), so set it when you know the language.
 
 - The **whisper** and **openai** (remote server, see its section) backends honour the field (they take the language per
-  call). The tc, nemotron and ONNX backends and `--refine-model` fix the language when they start: they ignore the field
-  and use the server's language.
+  call), and so does **tc** with a model that does not stream (Whisper, Qwen3-ASR). tc with a streaming model, the
+  nemotron and ONNX backends and `--refine-model` fix the language when they start: they ignore the field and use the
+  server's language.
   The answer's `language` is the language actually used, with `auto` the one whisper detected. It is empty when it was
   left to a model that does not tell (tc, nemotron, ONNX, the refiner).
 - Whisper checks the code against its language list (unknown: HTTP 400); a region form such as `pt-br` is read as `pt`.

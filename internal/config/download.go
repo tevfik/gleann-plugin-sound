@@ -35,6 +35,7 @@ func AllAvailableModels() []WhisperModel {
 	all = append(all, AvailableModels()...)
 	all = append(all, AvailableONNXModels()...)
 	all = append(all, AvailableNemotronModels()...)
+	all = append(all, AvailableGGUFModels()...)
 	all = append(all, AvailableRefineModels()...)
 	return all
 }

@@ -17,6 +17,14 @@ const (
 	qwen3ASRQ8SHA256   = "9a0d81792dfea2d5f278b8a63deb3ea6e02139ce42c2301f32ea19c4f77526b7"
 )
 
+// whisperGGUF pins the Whisper models transcribe.cpp runs (the tc backend):
+// repository handy-computer/<name>-gguf at rev, file <name>-Q8_0.gguf.
+var whisperGGUF = []struct{ name, size, rev, sha256 string }{
+	{"whisper-base", "85 MB", "42fcd2077de47c36d779309e0e91b76ec620f56d", "81c069428bc8a24551a8169cf31cf09bcfd9d4cf50389ae281323c9aa9648c81"},
+	{"whisper-small", "270 MB", "4afdc7942ecf1997f359deae48a63506b062eac4", "9b9c8811bbcc82a7766f0fb0925614bdacb0923b2cc630daeac17108b655b860"},
+	{"whisper-large-v3-turbo", "886 MB", "18ada752005f5fddef499256f9a458d0b37a203a", "257aa7ec9121c22c167d5e2c49e3e76b4ba0e6e27ebc13074eba0a80f8190220"},
+}
+
 // ggmlSHA256 maps a whisper.cpp file name to its sha256 at whisperCppRev.
 var ggmlSHA256 = map[string]string{
 	"ggml-base.bin":                "60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe",

@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+### Added
+
+- **`tc` runs any transcribe.cpp model.** The backend asks `gleann-asr-helper` what a GGUF model can do: one that
+  streams (Nemotron) works as before, every other one (Whisper, Qwen3-ASR, ...) gets the audio in pieces cut at pauses,
+  the way the `openai` backend sends them to a server: files with speaker names and corrections, live text after each
+  pause, the language per request, a candidate list decided once. Whisper base, small and large-v3-turbo are in the
+  catalog as GGUF (`whisper-base-q8-gguf`, ...). This is the first step towards two backends, the local helper and
+  the `openai` endpoint.
+- `gleann-asr-helper`: `caps <model>` reports what a model can do; `'U'` transcribes a piece in a language given with
+  it; an offline answer names the language the model heard. The ready line carries `"proto":2`; the plugin sends `'U'`
+  only to a helper that says so, so an older helper keeps working with the language it was started with.
+
 ## [1.5.2] — 2026-12-25
 
 ### Security

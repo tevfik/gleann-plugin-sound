@@ -181,6 +181,24 @@ type Engine struct {
 	maxResp  int64
 	client   *http.Client
 	lang     string
+
+	// piece, when set, takes the place of the server (see NewPieces); closer
+	// then ends whatever piece talks to.
+	piece  PieceFunc
+	closer func() error
+}
+
+// PieceFunc transcribes one piece of 16 kHz mono audio in lang ("": the model
+// decides) and names the language it heard, when it knows.
+type PieceFunc func(ctx context.Context, pcm []int16, lang string) (text, language string, err error)
+
+// NewPieces returns an Engine that does everything the openai backend does on
+// this machine - the VAD cuts recordings and live audio into pieces, a list of
+// candidate languages is decided once, speakers are named - and hands every
+// piece to piece where the openai backend asks a server. It is how a model
+// that cannot stream runs behind the local helper. Close calls closer.
+func NewPieces(piece PieceFunc, closer func() error) *Engine {
+	return &Engine{piece: piece, closer: closer}
 }
 
 var (
@@ -337,6 +355,12 @@ func (e *Engine) SetLanguage(lang string) {
 
 // Close is a no-op; the engine owns no process or model.
 func (e *Engine) Close() error {
+	if e.piece != nil {
+		if e.closer != nil {
+			return e.closer()
+		}
+		return nil
+	}
 	e.client.CloseIdleConnections()
 	return nil
 }
@@ -508,6 +532,10 @@ type reply struct{ text, language string }
 func (e *Engine) request(ctx context.Context, pcm []int16, lang string, verbose bool, busyWait time.Duration) (reply, error) {
 	if err := ctx.Err(); err != nil {
 		return reply{}, err
+	}
+	if e.piece != nil {
+		text, heard, err := e.piece(ctx, pcm, lang)
+		return reply{text: text, language: normalizeLanguage(heard)}, err
 	}
 	var body bytes.Buffer
 	mw := multipart.NewWriter(&body)

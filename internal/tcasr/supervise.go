@@ -795,7 +795,13 @@ func (s *supervisor) awaitHelper(ctx context.Context, ready chan struct{}, win t
 // It is the policy for calls that can afford to wait out a restart (an
 // utterance refinement at the end of a dictation).
 func (s *supervisor) call(ctx context.Context, op byte, pcm []int16) (reply, error) {
-	return s.run(ctx, waitIfPromising, op, pcm)
+	return s.run(ctx, waitIfPromising, op, "", pcm)
+}
+
+// callLang is call for one offline piece in lang ("": the model decides). A
+// helper from before 'U' uses the language it was started with.
+func (s *supervisor) callLang(ctx context.Context, lang string, pcm []int16) (reply, error) {
+	return s.run(ctx, waitIfPromising, 'U', lang, pcm)
 }
 
 // callNow is call without waiting for a restart. The batch pass of a
@@ -803,10 +809,10 @@ func (s *supervisor) call(ctx context.Context, op byte, pcm []int16) (reply, err
 // the middle of itself, so it hands the whole pass back to the caller with
 // the sentinel and lets the next one run on the replacement.
 func (s *supervisor) callNow(ctx context.Context, op byte, pcm []int16) (reply, error) {
-	return s.run(ctx, noWait, op, pcm)
+	return s.run(ctx, noWait, op, "", pcm)
 }
 
-func (s *supervisor) run(ctx context.Context, policy int, op byte, pcm []int16) (reply, error) {
+func (s *supervisor) run(ctx context.Context, policy int, op byte, lang string, pcm []int16) (reply, error) {
 	if err := ctx.Err(); err != nil {
 		return reply{}, err
 	}
@@ -814,7 +820,7 @@ func (s *supervisor) run(ctx context.Context, policy int, op byte, pcm []int16) 
 	if err != nil {
 		return reply{}, err
 	}
-	rep, err := hp.call(ctx, op, pcm)
+	rep, err := hp.callLang(ctx, op, lang, pcm)
 	if err == nil {
 		s.endCall(hp, false)
 		s.markProven(hp)
@@ -854,7 +860,7 @@ func (s *supervisor) run(ctx context.Context, policy int, op byte, pcm []int16) 
 		s.endCall(hp2, false)
 		return rep, err // no replacement: report the original failure
 	}
-	rep2, err2 := hp2.call(ctx, op, pcm)
+	rep2, err2 := hp2.callLang(ctx, op, lang, pcm)
 	s.endCall(hp2, err2 != nil && hp2.deadErr() != nil)
 	if err2 == nil {
 		s.markProven(hp2)

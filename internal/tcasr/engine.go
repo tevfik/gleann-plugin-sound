@@ -13,7 +13,7 @@ import (
 )
 
 func init() {
-	core.RegisterBackend("tc", func(model string) (core.Transcriber, error) { return NewEngine(model) })
+	core.RegisterBackend("tc", func(model string) (core.Transcriber, error) { return Open(model) })
 }
 
 // Locale maps a short code ("tr") to the locale tag Nemotron expects.
@@ -36,7 +36,8 @@ func Locale(lang string) string {
 	return lang
 }
 
-// Engine is the "tc" backend: a Nemotron GGUF model behind the sidecar.
+// Engine is the "tc" backend for a model that streams (Nemotron): text while
+// the speaker talks. Open picks it, or the piece engine for the other models.
 type Engine struct {
 	model    string
 	attRight int // lookahead menu entry {0,3,6,13} = 0/240/480/1040 ms

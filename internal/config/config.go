@@ -108,20 +108,33 @@ type Config struct {
 // ModelEntry describes a downloaded Whisper model.
 // BackendForModel returns the backend that loads model e: whisper takes GGML
 // files, onnx the "onnx-" bundles, nemotron the int4 ONNX bundle and tc
-// (transcribe.cpp) the Nemotron GGUF. It returns "" for other GGUF files.
+// (transcribe.cpp) every GGUF that is not a refine model. A refine model gives
+// "": it is chosen as refine_model, and is the primary model only when a user
+// names it with --backend tc.
 func BackendForModel(e ModelEntry) string {
 	gguf := strings.HasSuffix(e.Path, ".gguf")
 	switch {
 	case strings.HasPrefix(e.Name, "onnx-"):
 		return "onnx"
-	case strings.HasPrefix(e.Name, "nemotron-") && gguf:
+	case gguf && isRefineModel(e):
+		return ""
+	case gguf:
 		return "tc"
 	case strings.HasPrefix(e.Name, "nemotron-"):
 		return "nemotron"
-	case gguf:
-		return ""
 	}
 	return "whisper"
+}
+
+// isRefineModel reports whether e is one of the catalog's refine models, by
+// its catalog name or its file.
+func isRefineModel(e ModelEntry) bool {
+	for _, m := range AvailableRefineModels() {
+		if e.Name == m.Name || filepath.Base(e.Path) == m.FileName {
+			return true
+		}
+	}
+	return false
 }
 
 type ModelEntry struct {
@@ -299,6 +312,26 @@ func AvailableNemotronModels() []WhisperModel {
 			SHA256:       nemotronGGUFSHA256,
 		},
 	}
+}
+
+// AvailableGGUFModels returns the Whisper models as GGUF, which the tc backend
+// runs in the gleann-asr-helper sidecar (transcribe.cpp): the plugin cuts the
+// audio at pauses and the helper transcribes each piece.
+func AvailableGGUFModels() []WhisperModel {
+	var out []WhisperModel
+	for _, w := range whisperGGUF {
+		file := w.name + "-Q8_0.gguf"
+		out = append(out, WhisperModel{
+			Name:         w.name + "-q8-gguf",
+			DisplayName:  "[Whisper GGUF] " + strings.TrimPrefix(w.name, "whisper-") + " Q8 (tc backend) — " + w.size,
+			FileName:     file,
+			Size:         w.size,
+			Multilingual: true,
+			URL:          "https://huggingface.co/handy-computer/" + w.name + "-gguf/resolve/" + w.rev + "/" + file,
+			SHA256:       w.sha256,
+		})
+	}
+	return out
 }
 
 // AvailableRefineModels returns the GGUF models that re-transcribe each

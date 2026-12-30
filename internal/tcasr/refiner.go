@@ -81,6 +81,21 @@ func (r *Refiner) Refine(ctx context.Context, pcm []int16) (string, error) {
 	return strings.TrimSpace(rep.Text), nil
 }
 
+// RefineLang is Refine in lang for this piece only ("": the model decides, when
+// it can). heard is the language the model named for the piece, "" when it
+// named none. A helper from before per-piece languages uses the language it
+// was started with.
+func (r *Refiner) RefineLang(ctx context.Context, pcm []int16, lang string) (text, heard string, err error) {
+	if err := ctx.Err(); err != nil {
+		return "", "", err
+	}
+	rep, err := r.sup.callLang(ctx, lang, pcm)
+	if err != nil {
+		return "", "", err
+	}
+	return strings.TrimSpace(rep.Text), rep.Language, nil
+}
+
 // SetIdleExit stops the helper after d without a Refine call and starts it
 // again on the next one, which then waits for the model to load (0, the
 // default: the helper stays up). Stopping it gives back everything it holds:

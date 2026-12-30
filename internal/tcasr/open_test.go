@@ -1,0 +1,168 @@
+//go:build !windows
+
+package tcasr
+
+import (
+	"bufio"
+	"context"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/tevfik/gleann-plugin-sound/internal/core"
+	"github.com/tevfik/gleann-plugin-sound/internal/remote"
+)
+
+// protoHelper installs a stand-in sidecar that speaks the helper's protocol:
+// this test binary, started through a shell script. kind is what its "caps"
+// says ("stream", "offline") or "old" for a helper from before caps and 'U'.
+// It returns a model file.
+func protoHelper(t *testing.T, kind string) string {
+	t.Helper()
+	dir := t.TempDir()
+	p := filepath.Join(dir, "gleann-asr-helper")
+	script := fmt.Sprintf("#!/bin/sh\nTC_FAKE_HELPER=%s exec %q -test.run=TestFakeHelperProcess -- \"$@\"\n", kind, os.Args[0])
+	if err := os.WriteFile(p, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(HelperEnv, p)
+	model := filepath.Join(dir, "m.gguf")
+	if err := os.WriteFile(model, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return model
+}
+
+// TestFakeHelperProcess is the stand-in sidecar, not a test.
+func TestFakeHelperProcess(t *testing.T) {
+	kind := os.Getenv("TC_FAKE_HELPER")
+	if kind == "" {
+		return
+	}
+	args := os.Args
+	for i, a := range args {
+		if a == "--" {
+			args = args[i+1:]
+			break
+		}
+	}
+	old := kind == "old"
+	if len(args) == 2 && args[0] == "caps" && !old {
+		fmt.Printf("{\"caps\":true,\"proto\":2,\"arch\":\"fake\",\"streaming\":%v,\"detect\":true,\"max_audio_ms\":0,\"languages\":[\"tr\",\"en\"]}\n", kind == "stream")
+		os.Exit(0)
+	}
+	if len(args) < 3 {
+		fmt.Fprintln(os.Stderr, "usage: helper stream|offline model.gguf language")
+		os.Exit(2)
+	}
+	if old {
+		fmt.Printf("{\"ready\":true,\"mode\":%q}\n", args[0])
+	} else {
+		fmt.Printf("{\"ready\":true,\"mode\":%q,\"proto\":2}\n", args[0])
+	}
+	in := bufio.NewReader(os.Stdin)
+	for {
+		op, err := in.ReadByte()
+		if err != nil || op == 'Q' {
+			os.Exit(0)
+		}
+		lang := args[2] // the language the helper was started with
+		if op == 'U' {
+			if old {
+				fmt.Println(`{"error":"unknown opcode"}`)
+				continue
+			}
+			l, _ := in.ReadByte()
+			b := make([]byte, l)
+			_, _ = io.ReadFull(in, b)
+			lang = string(b)
+		}
+		var n uint32
+		_ = binary.Read(in, binary.LittleEndian, &n)
+		_, _ = io.CopyN(io.Discard, in, int64(n)*2)
+		// The text says which opcode and language arrived; the piece is "heard" as English.
+		fmt.Printf("{\"text\":\"%c %s %d\",\"language\":\"en\"}\n", op, lang, n)
+	}
+}
+
+func TestProbe(t *testing.T) {
+	model := protoHelper(t, "offline")
+	c, known, err := Probe(context.Background(), model)
+	if err != nil || !known {
+		t.Fatalf("Probe: known=%v err=%v", known, err)
+	}
+	if c.Streaming || !c.Detect || c.Arch != "fake" || strings.Join(c.Languages, ",") != "tr,en" {
+		t.Errorf("caps = %+v", c)
+	}
+	model = protoHelper(t, "old")
+	if _, known, err := Probe(context.Background(), model); err != nil || known {
+		t.Errorf("a helper without caps: known=%v err=%v, want unknown and no error", known, err)
+	}
+}
+
+// The model decides the engine: one that streams gets the streaming engine,
+// any other the piece engine; a helper that cannot say only ever ran
+// streaming models.
+func TestOpenPicksTheEngineTheModelNeeds(t *testing.T) {
+	for kind, wantPieces := range map[string]bool{"stream": false, "offline": true, "old": false} {
+		eng, err := Open(protoHelper(t, kind))
+		if err != nil {
+			t.Fatalf("%s: %v", kind, err)
+		}
+		_, pieces := eng.(*remote.Engine)
+		if pieces != wantPieces {
+			t.Errorf("%s: engine %T, piece engine wanted: %v", kind, eng, wantPieces)
+		}
+		if err := eng.Close(); err != nil {
+			t.Errorf("%s: close: %v", kind, err)
+		}
+	}
+	if _, err := Open(filepath.Join(t.TempDir(), "missing.gguf")); err == nil {
+		t.Error("a missing model wants an error")
+	}
+}
+
+func TestPieceEngineSendsTheLanguageWithEveryPiece(t *testing.T) {
+	eng, err := Open(protoHelper(t, "offline"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer eng.Close()
+	pcm := make([]int16, core.SampleRate)
+	ref := eng.(core.Refiner)
+	eng.(interface{ SetLanguage(string) }).SetLanguage("tr")
+	if text, err := ref.Refine(context.Background(), pcm); err != nil || text != "U tr 16000" {
+		t.Errorf("tr: %q, %v", text, err)
+	}
+	// "auto" leaves the language to the model: the piece goes without one.
+	eng.(interface{ SetLanguage(string) }).SetLanguage("auto")
+	if text, err := ref.Refine(context.Background(), pcm); err != nil || text != "U  16000" {
+		t.Errorf("auto: %q, %v", text, err)
+	}
+	// A language the model does not list is refused before the helper runs.
+	eng.(interface{ SetLanguage(string) }).SetLanguage("de")
+	var ule *remote.UnsupportedLanguageError
+	if _, err := ref.Refine(context.Background(), pcm); !errors.As(err, &ule) || ule.Language != "de" {
+		t.Errorf("de: %v, want an UnsupportedLanguageError", err)
+	}
+}
+
+// A helper from before 'U' must never see it: the bytes that follow would be
+// read as opcodes. It gets 'T' and uses the language it was started with.
+func TestOldHelperGetsNoPerPieceLanguage(t *testing.T) {
+	model := protoHelper(t, "old")
+	r, err := NewRefiner(model, "tr")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	text, heard, err := r.RefineLang(context.Background(), make([]int16, 8000), "en")
+	if err != nil || text != "T tr 8000" || heard != "en" {
+		t.Errorf("RefineLang = %q, %q, %v", text, heard, err)
+	}
+}
