@@ -58,14 +58,26 @@ This writes an entry to ~/.gleann/plugins.json with the current binary path and
 the supported file extensions. If an existing entry for gleann-plugin-sound
 exists, it is replaced.
 
+A release build also fetches the gleann-asr-helper of its release when that is
+missing or belongs to another release (see 'gleann-plugin-sound helper').
+
 The server reads language, model and backend from ~/.gleann/sound.json when it
 starts. Only settings given to this command (--language, --model, --backend,
 --remote-url, --remote-model) are fixed in the entry.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			var err error
 			if refresh {
-				return refreshPlugin()
+				err = refreshPlugin()
+			} else {
+				err = installPlugin(cmd, port)
 			}
-			return installPlugin(cmd, port)
+			if err == nil {
+				// Local models run in the helper; a release build fetches the
+				// one that belongs to it (also after 'update', which runs
+				// 'install --refresh' with the new binary).
+				ensureHelperQuietly(cmd.Context())
+			}
+			return err
 		},
 	}
 

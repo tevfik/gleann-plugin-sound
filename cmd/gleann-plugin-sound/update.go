@@ -31,8 +31,11 @@ flavour (plain, or onnx: with speaker names), verified against the release's
 checksums.txt; a release without a checksum for the archive is not installed. A flavour with no published build is never swapped for another one:
 rebuild it instead (make build-onnx).
 
-Models, ~/.gleann/sound.json, enrolled voices and the gleann-asr-helper sidecar are
-not touched. Restart running servers afterwards.`,
+The gleann-asr-helper sidecar follows: the new binary fetches the helper of
+its release when the installed one belongs to another release or is missing
+(Linux); a helper built from the source tree is left alone. Models,
+~/.gleann/sound.json and enrolled voices are not touched. Restart running
+servers afterwards.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx, cancel := context.WithTimeout(cmd.Context(), 10*time.Minute)

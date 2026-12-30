@@ -180,3 +180,45 @@ func TestExtractZip(t *testing.T) {
 		t.Error("an archive without the program was accepted")
 	}
 }
+
+// A program that is not installed yet (the helper on a first run) is created,
+// with its directory.
+func TestInstallCreatesAMissingDestination(t *testing.T) {
+	release(t, "", "NEW", "")
+	dest := filepath.Join(t.TempDir(), "bin", bin)
+	rel, err := Latest(context.Background(), "tevfik", bin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !HasAsset(rel, bin, "") || HasAsset(rel, bin, "onnx") {
+		t.Errorf("HasAsset: plain %v, onnx %v", HasAsset(rel, bin, ""), HasAsset(rel, bin, "onnx"))
+	}
+	if err := Install(context.Background(), rel, bin, "", dest); err != nil {
+		t.Fatalf("install: %v", err)
+	}
+	st, err := os.Stat(dest)
+	if err != nil || st.Mode().Perm()&0o100 == 0 {
+		t.Fatalf("dest: %v %v", st, err)
+	}
+	if left, _ := filepath.Glob(filepath.Join(filepath.Dir(dest), "*")); len(left) != 1 {
+		t.Errorf("left behind: %v", left)
+	}
+}
+
+func TestByTagAsksForThatRelease(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/repos/tevfik/"+bin+"/releases/tags/v1.2.3" {
+			http.NotFound(w, r)
+			return
+		}
+		fmt.Fprint(w, `{"tag_name":"v1.2.3","assets":[]}`)
+	}))
+	defer srv.Close()
+	t.Setenv("GLEANN_GITHUB_API", srv.URL)
+	if rel, err := ByTag(context.Background(), "tevfik", bin, "v1.2.3"); err != nil || rel.Tag != "v1.2.3" {
+		t.Fatalf("%v %v", rel, err)
+	}
+	if _, err := ByTag(context.Background(), "tevfik", bin, "v9.9.9"); err == nil {
+		t.Error("a release that does not exist was returned")
+	}
+}

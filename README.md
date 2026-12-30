@@ -115,8 +115,8 @@ The TUI wizard guides you through:
    `corrections`, are kept)
 
 The *Recommended* preset selects Nemotron 3.5 streaming Q8 (`tc` backend), Qwen3-ASR-1.7B Q8 as the
-refiner and the system language: about 3 GB of downloads plus the `gleann-asr-helper` sidecar (from the
-release, or `make asr-helper`). Measured on conversational Turkish it makes 17 % word errors against 39 %
+refiner and the system language: about 3 GB of downloads plus the `gleann-asr-helper` sidecar
+(`gleann-plugin-sound helper install`, or `make asr-helper`). Measured on conversational Turkish it makes 17 % word errors against 39 %
 for live words alone. Dictation then types the checked text after each pause instead of word by word.
 An existing setup can switch it on from **Setup → Refine Model**, or with
 `gleann-plugin-sound models download qwen3-asr-1.7b-q8-gguf` and `refine_model` in `sound.json`.
@@ -181,7 +181,7 @@ What the target machine needs:
 |---|---|
 | Microphone capture | ALSA or PulseAudio runtime (`libasound2`, `libpulse0`) |
 | Typing into other apps (dictation) | X11 only: `libx11-6 libxtst6 libxinerama1` (Wayland: transcription and the HTTP server work, key injection does not) |
-| Local models (`tc` backend) | `gleann-asr-helper-<tag>-linux-<arch>.tar.gz` from the release, next to the plugin or in `~/.local/bin` (OpenBLAS is linked in, nothing else to install) |
+| Local models (`tc` backend) | `gleann-asr-helper`: fetched by `install`, `update` and `models download --default`, or with `gleann-plugin-sound helper install` (OpenBLAS is linked in, nothing else to install) |
 | Speaker names (onnx build) | nothing: ONNX Runtime is downloaded on first use |
 | File decoding | `ffmpeg` |
 
@@ -975,8 +975,11 @@ substitutes another one, so a `make build-onnx` binary keeps speaker names. When
 has no asset for your flavour the command stops and says so: rebuild with `make build-onnx`.
 Binaries of 1.5 and earlier (flavours `stub`, `whisper`, `whisper-onnx`) still find their asset: the plain
 build is published under the `stub` name too, and the onnx build under `whisper-onnx`.
-Models, `~/.gleann/sound.json`, enrolled voices and the `gleann-asr-helper` sidecar
-(`make asr-helper`) are not touched; restart `plugin-serve` and the dictate daemon afterwards.
+The `gleann-asr-helper` sidecar follows the binary: a helper of another release, or a missing one, is
+replaced by the helper of the new release (Linux; checked against `checksums.txt` like the binary). A helper
+built from the source tree (`make asr-helper`) answers `dev` to `gleann-asr-helper version` and is left alone,
+as is one named by `GLEANN_ASR_HELPER`. Models, `~/.gleann/sound.json` and enrolled voices are not touched;
+restart `plugin-serve` and the dictate daemon afterwards.
 `gleann plugin update` chooses an asset by its own rule (it prefers any `-onnx-` build) and
 does not know about build flavours, and it does not fetch the sidecar.
 
@@ -1131,8 +1134,8 @@ on ONNX Runtime (`whisper-*-onnx` directories, backend `onnx`) and Nemotron on O
   there: `models download small` fetches the same file.
 - `models list` names the old files that are left; they only take space now and may be deleted.
 - `--provider` and `execution_provider` (the ONNX execution provider) are accepted and ignored.
-- The sidecar is needed for every local model: `make asr-helper`, or `gleann-asr-helper-<tag>-linux-<arch>.tar.gz`
-  from the release, next to the plugin or in `~/.local/bin`.
+- The sidecar is needed for every local model. `update` to this version brings it along; otherwise
+  `gleann-plugin-sound helper install` (Linux x86_64 and arm64, into `~/.gleann/bin`) or `make asr-helper`.
 
 ### Pinned and verified downloads
 

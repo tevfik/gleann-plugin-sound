@@ -17,6 +17,14 @@
   it; an offline answer names the language the model heard. The ready line carries `"proto":2`; the plugin sends `'U'`
   only to a helper that says so, so an older helper keeps working with the language it was started with.
 
+- **The helper installs itself.** `gleann-plugin-sound helper install` downloads the `gleann-asr-helper` of this
+  release into `~/.gleann/bin`, checked against the release's `checksums.txt`; `install`, `update` (through
+  `install --refresh`, so also when a 1.5 binary updates) and `models download --default` do the same when the helper
+  is missing or belongs to another release. The helper answers `gleann-asr-helper version`: a release build names its
+  release, a build from the source tree says `dev` and is never replaced, nor is one named by `GLEANN_ASR_HELPER`.
+  `gleann-plugin-sound helper` shows which helper is used. Linux x86_64 and arm64; a build from the source tree
+  fetches nothing by itself.
+
 ### Removed
 
 - **Three engines: whisper.cpp (`whisper`), Whisper on ONNX Runtime (`onnx`) and Nemotron on ONNX Runtime
@@ -24,8 +32,8 @@
   `openai`, a server you run. The same models are there as GGUF; on 60 FLEURS Turkish clips Whisper base made 32.7 %
   word errors through the helper against 35.2 % through whisper.cpp, at the same speed. What this means for an
   installation of 1.5 or earlier:
-  - **Local transcription needs `gleann-asr-helper`** (`make asr-helper`, or the archive of the release; Linux x86_64
-    and arm64). On macOS and Windows there is no helper yet: only the `openai` backend works there.
+  - **Local transcription needs `gleann-asr-helper`.** `update` brings it along, `gleann-plugin-sound helper install`
+    fetches it, `make asr-helper` builds it (Linux x86_64 and arm64). On macOS and Windows there is no helper yet: only the `openai` backend works there.
   - Nothing is deleted or rewritten. Settings that name an old model or backend are mapped when they are read
     (`ggml-small-q5_1.bin` and `whisper-small-onnx` mean `whisper-small-q8-gguf`, an English-only model its
     multilingual size, a large model `whisper-large-v3-turbo-q8-gguf`, the int4 Nemotron `nemotron-3.5-asr-q8-gguf`;

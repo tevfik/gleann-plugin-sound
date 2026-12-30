@@ -88,15 +88,17 @@ func newModelsDownloadCmd() *cobra.Command {
 		Long: `Download speech recognition or VAD models into ~/.gleann/models.
 
 Examples:
-  gleann-plugin-sound models download --default             # Whisper base + Silero VAD
+  gleann-plugin-sound models download --default             # Whisper base + Silero VAD (+ gleann-asr-helper, release builds)
   gleann-plugin-sound models download whisper-small-q8-gguf
   gleann-plugin-sound models download nemotron-3.5-asr-q8-gguf qwen3-asr-1.7b-q8-gguf`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			var targets []config.WhisperModel
+			withHelper := false
 
 			if flagAll {
 				targets = config.AllAvailableModels()
 			} else if flagDefault || (len(args) == 0 && !flagVAD) {
+				withHelper = true // the default set is what a first use needs
 				// Default profile: base (multilingual) + Silero VAD
 				if m := config.FindModel(config.DefaultModelName); m != nil {
 					targets = append(targets, *m)
@@ -146,6 +148,9 @@ Examples:
 			}
 
 			fmt.Println("\n✓ All requested models downloaded successfully.")
+			if withHelper {
+				ensureHelperQuietly(cmd.Context())
+			}
 			return nil
 		},
 	}

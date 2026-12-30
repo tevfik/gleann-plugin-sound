@@ -169,10 +169,18 @@ static int begin_stream(struct transcribe_session * s, const char * lang, int at
     return transcribe_stream_begin(s, &rp, &sp);
 }
 
+// The release this helper was built for; "dev" for a build from the source tree.
+// gleann-plugin-sound replaces a release build that is not its own version and
+// leaves a "dev" build alone.
+#ifndef HELPER_VERSION
+#define HELPER_VERSION "dev"
+#endif
+
 int main(int argc, char ** argv) {
+    if (argc == 2 && strcmp(argv[1], "version") == 0) { puts(HELPER_VERSION); return 0; }
     if (argc == 3 && strcmp(argv[1], "caps") == 0) return print_caps(argv[2]);
     if (argc >= 3 && strcmp(argv[1], "vad") == 0) return run_vad(argv[2]);
-    if (argc < 4) { fprintf(stderr, "usage: %s stream|offline model.gguf language [att_right]\n       %s caps|vad model.gguf\n", argv[0], argv[0]); return 2; }
+    if (argc < 4) { fprintf(stderr, "usage: %s stream|offline model.gguf language [att_right]\n       %s caps|vad model.gguf\n       %s version\n", argv[0], argv[0], argv[0]); return 2; }
     const int stream_mode = strcmp(argv[1], "stream") == 0;
     const char * lang = argv[3];
     const int att_right = argc > 4 ? atoi(argv[4]) : -1;

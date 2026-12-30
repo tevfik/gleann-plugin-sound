@@ -63,7 +63,16 @@ func get(ctx context.Context, url string) (*http.Response, error) {
 
 // Latest returns the latest published release of owner/repo.
 func Latest(ctx context.Context, owner, repo string) (*Release, error) {
-	resp, err := get(ctx, fmt.Sprintf("%s/repos/%s/%s/releases/latest", APIBase(), owner, repo))
+	return fetchRelease(ctx, fmt.Sprintf("%s/repos/%s/%s/releases/latest", APIBase(), owner, repo), owner, repo)
+}
+
+// ByTag returns the release of owner/repo that carries tag.
+func ByTag(ctx context.Context, owner, repo, tag string) (*Release, error) {
+	return fetchRelease(ctx, fmt.Sprintf("%s/repos/%s/%s/releases/tags/%s", APIBase(), owner, repo, tag), owner, repo)
+}
+
+func fetchRelease(ctx context.Context, url, owner, repo string) (*Release, error) {
+	resp, err := get(ctx, url)
 	if err != nil {
 		return nil, err
 	}
@@ -140,6 +149,13 @@ func pickAsset(rel *Release, binary, flavor string) (Asset, error) {
 		rel.Tag, flavor, runtime.GOOS, runtime.GOARCH, want)
 }
 
+// HasAsset reports whether rel publishes binary in this flavour for this
+// platform.
+func HasAsset(rel *Release, binary, flavor string) bool {
+	_, err := pickAsset(rel, binary, flavor)
+	return err == nil
+}
+
 // expectedSum returns the published sha256 of asset. A release without a
 // checksums file, or one that does not list the asset, is an error: the release
 // is incomplete (still being published) or was tampered with.
@@ -169,8 +185,9 @@ func expectedSum(ctx context.Context, rel *Release, asset string) (string, error
 }
 
 // Install downloads the release asset of this flavour and platform, verifies it against
-// the published checksums and replaces dest with it. Without a matching
-// checksum nothing is installed. The old file is restored on failure.
+// the published checksums and replaces dest with it, or creates dest when
+// there is none yet. Without a matching checksum nothing is installed. The old
+// file is restored on failure.
 func Install(ctx context.Context, rel *Release, binary, flavor, dest string) error {
 	asset, err := pickAsset(rel, binary, flavor)
 	if err != nil {
@@ -194,6 +211,9 @@ func Install(ctx context.Context, rel *Release, binary, flavor, dest string) err
 		return fmt.Errorf("checksum mismatch for %s: got %s, want %s", asset.Name, got, want)
 	}
 
+	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
+		return err
+	}
 	tmp := filepath.Join(filepath.Dir(dest), "."+filepath.Base(dest)+".new")
 	defer os.Remove(tmp)
 	if strings.HasSuffix(asset.Name, ".zip") {
@@ -204,16 +224,26 @@ func Install(ctx context.Context, rel *Release, binary, flavor, dest string) err
 	if err != nil {
 		return err
 	}
+	// A running program cannot be overwritten on every system, so the old
+	// file is moved aside first.
 	old := dest + ".old"
 	_ = os.Remove(old)
+	existed := true
 	if err := os.Rename(dest, old); err != nil {
-		return fmt.Errorf("move old binary aside: %w", err)
+		if !os.IsNotExist(err) {
+			return fmt.Errorf("move old binary aside: %w", err)
+		}
+		existed = false
 	}
 	if err := os.Rename(tmp, dest); err != nil {
-		_ = os.Rename(old, dest)
+		if existed {
+			_ = os.Rename(old, dest)
+		}
 		return fmt.Errorf("install new binary: %w", err)
 	}
-	_ = os.Remove(old)
+	if existed {
+		_ = os.Remove(old)
+	}
 	return nil
 }
 

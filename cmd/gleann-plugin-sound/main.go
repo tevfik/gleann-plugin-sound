@@ -136,6 +136,7 @@ Common tasks:
 		newModelsCmd(),
 		newVersionCmd(),
 		newUpdateCmd(),
+		newHelperCmd(),
 	)
 
 	if err := root.Execute(); err != nil {

@@ -8,7 +8,9 @@
 # cloning the large git history. Needs cmake, a C/C++ compiler and libopenblas-dev.
 # Works on x86_64 and aarch64 Linux. Set GGML_NATIVE=OFF for a build that runs on
 # other CPUs than the one it was built on (what the release workflow does);
-# CMAKE_EXTRA adds further cmake flags.
+# CMAKE_EXTRA adds further cmake flags. HELPER_VERSION is what "gleann-asr-helper
+# version" answers: the release workflow sets it to the release (1.2.3); without
+# it the helper says "dev", which tells gleann-plugin-sound to leave it alone.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 dest="${1:-$HOME/.local/bin}"
@@ -45,7 +47,7 @@ cmake --build "$src/build" -j"$(nproc)" --target transcribe >/dev/null
 echo "==> linking gleann-asr-helper"
 mkdir -p "$dest"
 b="$src/build"
-gcc -O2 -Wall -I"$src/include" "$here/main.c" -o "$dest/gleann-asr-helper" \
+gcc -O2 -Wall -DHELPER_VERSION="\"${HELPER_VERSION:-dev}\"" -I"$src/include" "$here/main.c" -o "$dest/gleann-asr-helper" \
   "$b/src/libtranscribe.a" "$b/ggml/src/libggml.a" "$b/ggml/src/libggml-cpu.a" "$b/ggml/src/libggml-base.a" \
   -Wl,-Bstatic -lopenblas -Wl,-Bdynamic -lstdc++ -lm -lpthread -fopenmp -ldl
 echo "==> installed $dest/gleann-asr-helper"

@@ -162,8 +162,11 @@ jobs:
           CMAKE_EXTRA: ${{ matrix.cmake-extra }}
         run: |
           mkdir -p out
-          native/asr-helper/build.sh "$PWD/out"
+          # The plugin asks the helper for its version and replaces one that is
+          # not its own, so the helper carries the release without the "v".
+          HELPER_VERSION="${TAG#v}" native/asr-helper/build.sh "$PWD/out"
           file out/gleann-asr-helper
+          [ "$(out/gleann-asr-helper version)" = "${TAG#v}" ] || { echo "::error::gleann-asr-helper does not report ${TAG#v}"; exit 1; }
           # The helper must run where libopenblas is not installed.
           if readelf -d out/gleann-asr-helper | grep NEEDED | grep -qi blas; then
             readelf -d out/gleann-asr-helper | grep NEEDED

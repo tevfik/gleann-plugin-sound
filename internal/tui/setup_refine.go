@@ -318,7 +318,7 @@ func helperWarning() string {
 		return ""
 	}
 	return "\n" + lipgloss.NewStyle().Foreground(ColorAccent).Width(90).Render(
-		"  ⚠ gleann-asr-helper was not found. The tc backend and the refiner run in it. Install it from the "+
-			"release (gleann-asr-helper-<version>-<os>-<arch>.tar.gz, into ~/.local/bin) or build it from the "+
-			"source tree with 'make asr-helper' (needs cmake and libopenblas-dev).") + "\n"
+		"  ⚠ gleann-asr-helper was not found. Local models and the refiner run in it. Get it with "+
+			"'gleann-plugin-sound helper install' (Linux), or build it from the source tree with "+
+			"'make asr-helper' (needs cmake and libopenblas-dev).") + "\n"
 }

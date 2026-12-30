@@ -5,7 +5,9 @@
 - The default build needs no build tags: `go build ./cmd/gleann-plugin-sound`. It is not cgo-free: audio capture and
   keyboard input (malgo, robotgo) need cgo, so keep `CGO_ENABLED=1` and a C toolchain (on Linux the X11 headers; see
   `.github/workflows/ci.yml`). No speech engine is linked in: a local model runs in the `gleann-asr-helper` sidecar
-  (`native/asr-helper`, C on transcribe.cpp; `make asr-helper`), the `openai` backend asks a server.
+  (`native/asr-helper`, C on transcribe.cpp; `make asr-helper`), the `openai` backend asks a server. A release
+  build fetches the helper of its own release (`cmd/gleann-plugin-sound/helper.go`); a build from the source tree
+  (`gleann-asr-helper version` says `dev`) fetches nothing, so tests and development never reach the network for it.
   - `-tags onnx` adds ONNX Runtime for speaker embeddings and the ONNX Silero VAD (the files without it are the
     stubs); needs cgo at build time and the ONNX Runtime library at run time (`ORT_LIB_PATH` points to it).
   - Other `//go:build` lines are platform guards (`linux`, `darwin`, `windows`, `unix`).

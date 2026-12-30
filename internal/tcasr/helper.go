@@ -21,6 +21,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -31,6 +32,13 @@ import (
 
 // HelperEnv overrides the helper location.
 const HelperEnv = "GLEANN_ASR_HELPER"
+
+// HelperName is the file name of the sidecar.
+const HelperName = "gleann-asr-helper"
+
+// ManagedHelperPath is where gleann-plugin-sound puts a helper it downloads
+// itself ('helper install'): ~/.gleann/bin.
+func ManagedHelperPath() string { return datadir.Path("bin", HelperName) }
 
 // FindHelper locates gleann-asr-helper: $GLEANN_ASR_HELPER, next to this
 // executable, ~/.gleann/bin, ~/.local/bin, then $PATH.
@@ -43,22 +51,39 @@ func FindHelper() (string, error) {
 	}
 	var cands []string
 	if exe, err := os.Executable(); err == nil {
-		cands = append(cands, filepath.Join(filepath.Dir(exe), "gleann-asr-helper"))
+		cands = append(cands, filepath.Join(filepath.Dir(exe), HelperName))
 	}
+	cands = append(cands, ManagedHelperPath())
 	if home, err := os.UserHomeDir(); err == nil {
-		cands = append(cands,
-			datadir.Path("bin", "gleann-asr-helper"),
-			filepath.Join(home, ".local", "bin", "gleann-asr-helper"))
+		cands = append(cands, filepath.Join(home, ".local", "bin", HelperName))
 	}
 	for _, c := range cands {
 		if st, err := os.Stat(c); err == nil && !st.IsDir() {
 			return c, nil
 		}
 	}
-	if p, err := exec.LookPath("gleann-asr-helper"); err == nil {
+	if p, err := exec.LookPath(HelperName); err == nil {
 		return p, nil
 	}
-	return "", errors.New("gleann-asr-helper not found: build it with 'make asr-helper' (see README) or set " + HelperEnv)
+	return "", errors.New(HelperName + " not found: local models run in it. Get it with 'gleann-plugin-sound helper install' (Linux), " +
+		"build it from the source tree with 'make asr-helper', or set " + HelperEnv)
+}
+
+// HelperVersion asks the helper at path which release it was built for:
+// "1.2.3" for a release build, "dev" for one built from the source tree, ""
+// for a helper that predates the question or does not run.
+func HelperVersion(ctx context.Context, path string) string {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, path, "version").Output()
+	if err != nil {
+		return ""
+	}
+	v := strings.TrimSpace(string(out))
+	if v == "" || len(v) > 64 || strings.ContainsAny(v, "\r\n") {
+		return ""
+	}
+	return v
 }
 
 type reply struct {
