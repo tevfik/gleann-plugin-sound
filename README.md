@@ -1212,8 +1212,9 @@ gleann-plugin-sound/
 │   ├── gleann-plugin-sound/   # The program: one file per command (transcribe, listen, dictate, serve, speakers …)
 │   └── speaker-eval/          # Measures speaker recognition on recorded voices
 ├── internal/
-│   ├── audio/                 # Capture, mixing of two sources, voice activity detection, WAV recording
+│   ├── audio/                 # Voice activity detection (Silero, energy)
 │   ├── buildinfo/             # How this binary was built
+│   ├── capture/               # Microphone and loopback capture, mixing of two sources, WAV recording
 │   ├── config/                # Settings, model catalog and downloads
 │   ├── core/                  # Interfaces between the parts, backend registry, language choice
 │   ├── datadir/               # The ~/.gleann directory

@@ -4,7 +4,7 @@ import (
 	"fmt"
 
 	"github.com/spf13/cobra"
-	"github.com/tevfik/gleann-plugin-sound/internal/audio"
+	"github.com/tevfik/gleann-plugin-sound/internal/capture"
 )
 
 // newDevicesCmd creates the "devices" subcommand for listing audio devices.
@@ -19,7 +19,7 @@ On Linux with PulseAudio/PipeWire, monitor sources (loopback) appear
 as capture devices with "Monitor" in the name.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			fmt.Println("=== Capture (Input) Devices ===")
-			captureDevs, err := audio.ListCaptureDevices()
+			captureDevs, err := capture.ListCaptureDevices()
 			if err != nil {
 				fmt.Printf("  Error: %v\n", err)
 			} else if len(captureDevs) == 0 {
@@ -40,7 +40,7 @@ as capture devices with "Monitor" in the name.`,
 
 			fmt.Println()
 			fmt.Println("=== Playback (Output) Devices ===")
-			playbackDevs, err := audio.ListPlaybackDevices()
+			playbackDevs, err := capture.ListPlaybackDevices()
 			if err != nil {
 				fmt.Printf("  Error: %v\n", err)
 			} else if len(playbackDevs) == 0 {

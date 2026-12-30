@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
-	"github.com/tevfik/gleann-plugin-sound/internal/audio"
+	"github.com/tevfik/gleann-plugin-sound/internal/capture"
 	"github.com/tevfik/gleann-plugin-sound/internal/config"
 	"github.com/tevfik/gleann-plugin-sound/internal/evaluate"
 )
@@ -90,7 +90,7 @@ The tool transcribes your speech and calculates the Word Error Rate (WER) and Ch
 
 				fmt.Println("🔴 Recording... (Press [ENTER] to stop)")
 
-				capturer := audio.NewMalgoCapturer()
+				capturer := capture.NewMalgoCapturer()
 				ctx, cancel := context.WithCancel(context.Background())
 
 				var mu sync.Mutex
@@ -118,7 +118,7 @@ The tool transcribes your speech and calculates the Word Error Rate (WER) and Ch
 				copy(pcmCopy, allPCM)
 				mu.Unlock()
 
-				duration := float64(samples) / float64(audio.WhisperSampleRate)
+				duration := float64(samples) / float64(capture.WhisperSampleRate)
 				fmt.Printf("⏹️  Stopped recording. Captured %.2fs (%d samples)\n", duration, samples)
 
 				if samples == 0 {

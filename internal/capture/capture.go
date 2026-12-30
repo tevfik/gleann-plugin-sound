@@ -1,9 +1,9 @@
-// Package audio provides OS-level audio capture, voice activity detection,
-// and sample-rate conversion utilities for gleann-plugin-sound.
-//
-// All output is normalised to 16 kHz, 16-bit, Mono PCM — the only format
-// accepted by Whisper.
-package audio
+// Package capture records sound from the machine it runs on: microphone,
+// loopback or both, mixed to 16 kHz 16-bit mono PCM, and written to a WAV
+// file while it is recorded. It is the only package that needs a sound
+// system and cgo (malgo); the server build of gleann-plugin-sound leaves it
+// out.
+package capture
 
 import (
 	"context"

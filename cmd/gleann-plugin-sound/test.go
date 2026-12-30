@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
-	"github.com/tevfik/gleann-plugin-sound/internal/audio"
+	"github.com/tevfik/gleann-plugin-sound/internal/capture"
 	"github.com/tevfik/gleann-plugin-sound/internal/config"
 	"github.com/tevfik/gleann-plugin-sound/internal/core"
 	"github.com/tevfik/gleann-plugin-sound/internal/hotkey"
@@ -112,7 +112,7 @@ Uses the config from ~/.gleann/sound.json or CLI flags.`,
 func testMicrophone() (bool, []int16) {
 	fmt.Println("  Recording 3 seconds from default microphone...")
 
-	capturer := audio.NewMalgoCapturer()
+	capturer := capture.NewMalgoCapturer()
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 
@@ -161,7 +161,7 @@ func testMicrophone() (bool, []int16) {
 		return false, nil
 	}
 
-	duration := float64(samples) / float64(audio.WhisperSampleRate)
+	duration := float64(samples) / float64(capture.WhisperSampleRate)
 	dbFS := 20 * math.Log10(float64(peak)/32768.0)
 	level := levelBar(peak)
 

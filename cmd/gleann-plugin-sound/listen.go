@@ -14,6 +14,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/tevfik/gleann-plugin-sound/internal/audio"
+	"github.com/tevfik/gleann-plugin-sound/internal/capture"
 	"github.com/tevfik/gleann-plugin-sound/internal/config"
 	"github.com/tevfik/gleann-plugin-sound/internal/core"
 	"github.com/tevfik/gleann-plugin-sound/internal/pipeline"
@@ -96,13 +97,13 @@ Press Ctrl+C to stop.`,
 					src = "mic"
 				}
 			}
-			audioSource, err := audio.ParseAudioSource(src)
+			audioSource, err := capture.ParseAudioSource(src)
 			if err != nil {
 				return err
 			}
 			log.Printf("[listen] audio source: %s", audioSource)
 
-			capturer := audio.NewMalgoCapturerWithSource(audioSource)
+			capturer := capture.NewMalgoCapturerWithSource(audioSource)
 			vad, closeVAD := audio.OpenVAD()
 			defer closeVAD()
 
@@ -174,9 +175,9 @@ Press Ctrl+C to stop.`,
 			}
 
 			// ── Optional crash-safe incremental WAV recording ──────
-			var rec *audio.Recorder
+			var rec *capture.Recorder
 			if saveAudioPath != "" {
-				if rec, err = audio.NewRecorder(expandOutputPath(saveAudioPath)); err != nil {
+				if rec, err = capture.NewRecorder(expandOutputPath(saveAudioPath)); err != nil {
 					return err
 				}
 				log.Printf("[listen] saving crash-safe WAV audio to: %s", rec.Path())

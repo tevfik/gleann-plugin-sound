@@ -15,6 +15,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/tevfik/gleann-plugin-sound/internal/audio"
+	"github.com/tevfik/gleann-plugin-sound/internal/capture"
 	"github.com/tevfik/gleann-plugin-sound/internal/config"
 	"github.com/tevfik/gleann-plugin-sound/internal/core"
 	"github.com/tevfik/gleann-plugin-sound/internal/datadir"
@@ -147,7 +148,7 @@ Press Ctrl+C to exit.`,
 			}
 
 			// ── Initialise audio capturer ──────────────────────────
-			capturer := audio.NewMalgoCapturer()
+			capturer := capture.NewMalgoCapturer()
 			log.Println("[dictate] audio capturer initialised")
 
 			// ── Initialise keyboard injector ───────────────────────
@@ -223,7 +224,7 @@ func dictateHotkey(cmd *cobra.Command, cfg *config.Config) string {
 func dictateLoop(
 	ctx context.Context,
 	hk *hotkey.Hotkey,
-	capturer *audio.MalgoCapturer,
+	capturer *capture.MalgoCapturer,
 	engine core.Transcriber,
 	injector *keyboard.RobotGoInjector,
 	backend string,
@@ -246,7 +247,7 @@ func dictateLoop(
 func dictateLoopLive(
 	ctx context.Context,
 	hk *hotkey.Hotkey,
-	capturer *audio.MalgoCapturer,
+	capturer *capture.MalgoCapturer,
 	engine core.LiveTranscriber,
 	injector *keyboard.RobotGoInjector,
 	refiner *tcasr.Refiner,

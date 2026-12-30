@@ -1,3 +1,6 @@
+// Package audio tells speech from silence: Silero VAD through the helper or
+// ONNX Runtime, with an energy detector as the fallback. It needs no sound
+// device; recording lives in internal/capture.
 package audio
 
 import (

@@ -191,7 +191,7 @@ func (v *SileroVAD) inferChunk(pcm []int16) float32 {
 	}
 	defer inputTensor.Destroy()
 
-	srData := []int64{int64(WhisperSampleRate)}
+	srData := []int64{int64(core.SampleRate)}
 	srTensor, err := ort.NewTensor(ort.NewShape(1), srData)
 	if err != nil {
 		log.Printf("[silero-vad] sr tensor error: %v", err)
@@ -282,7 +282,7 @@ func (v *SileroVAD) inferChunkV5(pcm []int16) float32 {
 		return 0
 	}
 	defer stateTensor.Destroy()
-	srTensor, err := ort.NewScalar(int64(WhisperSampleRate))
+	srTensor, err := ort.NewScalar(int64(core.SampleRate))
 	if err != nil {
 		log.Printf("[silero-vad] sr tensor error: %v", err)
 		return 0

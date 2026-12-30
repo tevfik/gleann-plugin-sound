@@ -10,7 +10,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/tevfik/gleann-plugin-sound/internal/audio"
+	"github.com/tevfik/gleann-plugin-sound/internal/capture"
 	"github.com/tevfik/gleann-plugin-sound/internal/config"
 	"github.com/tevfik/gleann-plugin-sound/internal/speaker"
 )
@@ -113,7 +113,7 @@ func recordMic(ctx context.Context, d time.Duration) ([]int16, error) {
 		pcm  []int16
 		last []int16
 	)
-	capturer := audio.NewMalgoCapturer()
+	capturer := capture.NewMalgoCapturer()
 	err := capturer.Start(ctx, func(chunk []int16) {
 		mu.Lock()
 		pcm = append(pcm, chunk...)
