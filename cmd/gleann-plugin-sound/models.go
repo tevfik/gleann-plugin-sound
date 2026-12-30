@@ -88,7 +88,7 @@ func newModelsDownloadCmd() *cobra.Command {
 		Long: `Download speech recognition or VAD models into ~/.gleann/models.
 
 Examples:
-  gleann-plugin-sound models download --default             # Whisper base + Silero VAD (+ gleann-asr-helper, release builds)
+  gleann-plugin-sound models download --default             # TinyASR for your language and English, Silero VAD (+ gleann-asr-helper, release builds)
   gleann-plugin-sound models download whisper-small-q8-gguf
   gleann-plugin-sound models download nemotron-3.5-asr-q8-gguf qwen3-asr-1.7b-q8-gguf`,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -99,11 +99,7 @@ Examples:
 				targets = config.AllAvailableModels()
 			} else if flagDefault || (len(args) == 0 && !flagVAD) {
 				withHelper = true // the default set is what a first use needs
-				// Default profile: base (multilingual) + Silero VAD
-				if m := config.FindModel(config.DefaultModelName); m != nil {
-					targets = append(targets, *m)
-				}
-				targets = append(targets, config.SileroVADModel(), config.SileroVADGGUFModel())
+				targets = config.DefaultModels(config.SpokenLanguages())
 			} else {
 				if flagVAD {
 					targets = append(targets, config.SileroVADModel(), config.SileroVADGGUFModel())
@@ -155,7 +151,7 @@ Examples:
 		},
 	}
 
-	cmd.Flags().BoolVar(&flagDefault, "default", false, "Download default recommended models (base + silero-vad)")
+	cmd.Flags().BoolVar(&flagDefault, "default", false, "Download the recommended models: the TinyASR language packs of your language (language in sound.json, else audio_language of gleann, else the system's) and English, and Silero VAD")
 	cmd.Flags().BoolVar(&flagVAD, "vad", false, "Download only Silero VAD model")
 	cmd.Flags().BoolVar(&flagAll, "all", false, "Download all available models")
 

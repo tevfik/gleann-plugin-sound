@@ -21,7 +21,7 @@ import (
 //
 // Usage:
 //
-//	gleann-plugin-sound transcribe --file recording.mp3 --model ~/.gleann/models/whisper-base-Q8_0.gguf
+//	gleann-plugin-sound transcribe --file recording.mp3
 //
 // Reads an audio file, converts it to 16 kHz PCM (via ffmpeg), runs the recogniser,
 // and outputs timestamped JSONL to stdout.

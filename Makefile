@@ -4,7 +4,7 @@ BINARY     := gleann-plugin-sound
 CMD_DIR    := ./cmd/gleann-plugin-sound
 BUILD_DIR  := ./build
 # The model the run-* helpers use: a GGUF file (see 'gleann-plugin-sound models list').
-MODEL ?= $(HOME)/.gleann/models/whisper-base-Q8_0.gguf
+MODEL ?= $(HOME)/.gleann/models/tinyasr
 
 # Go toolchain
 GO      := go

@@ -30,7 +30,11 @@
   (`models download tinyasr-tr-az`, gleann's web UI, the Setup screen for your language). The installed packs are one
   model, the directory `~/.gleann/models/tinyasr`: the language of a recording, given or heard, picks the pack. On
   Turkish it made 9.5 % word errors on a 14 minute recording in 38 s on a laptop CPU, with speaker names; Whisper base
-  made 31.9 % in 115 s. The default model is still Whisper base.
+  made 31.9 % in 115 s.
+- **A recording in a language without a pack is not made up.** Without a given language TinyASR chose the closest of the
+  installed ones, so a Spanish talk came out as English that nobody said. Such a file now ends with an error that names
+  the language and the pack to download (`models download tinyasr-en-es-it-pt`), and gleann sends it again with a later
+  sync. Pieces of a live session are transcribed as before.
 - **`tc` runs any transcribe.cpp model.** The backend asks `gleann-asr-helper` what a GGUF model can do: one that
   streams (Nemotron) works as before, every other one (Whisper, Qwen3-ASR, ...) gets the audio in pieces cut at pauses,
   the way the `openai` backend sends them to a server: files with speaker names and corrections, live text after each
@@ -88,9 +92,14 @@
 
 ### Changed
 
-- The default model is Whisper base as GGUF (`whisper-base-q8-gguf`, 85 MB); it was `ggml-base.bin` (142 MB).
-- The setup wizard asks for a backend only when a server is set up in Settings; its Lightweight preset is Whisper
-  small as GGUF.
+- **TinyASR is the default.** On 18 minutes of read Turkish it made 10.6 % word errors against 33.9 % for Whisper base and
+  10.7 % for Whisper large-v3-turbo, and it is the fastest of all. `models download --default`, which gleann runs when it
+  installs the plugin, fetches the packs of your language and of English (30-40 MB each) and Silero VAD; Whisper base
+  (`whisper-base-q8-gguf`, 85 MB, before `ggml-base.bin`) for a language without a pack. With no model configured, the
+  installed packs are used. A configured model stays, and an installation that has only Whisper base keeps using it.
+- The presets of the setup wizard: *Recommended* is TinyASR for the language you choose, without a refiner; *Words while
+  you speak* is what was recommended before, Nemotron with Qwen3-ASR; *Lightweight* is gone. The wizard asks for a
+  backend only when a server is set up in Settings.
 - `models list` names files of the removed engines that are still in the models directory.
 - The menu has the same order as in the other gleann plugins: Serve, Models (new: checks the downloaded files), Setup,
   Settings, Update, Install, Uninstall; dictation comes first in the desktop build. Settings have the same names in every

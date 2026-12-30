@@ -41,7 +41,7 @@ const (
 	phaseOutput                         // output directory for transcriptions
 	phaseAudioSource                    // audio source selection (mic / speaker / both)
 	phaseSummary                        // summary & confirm
-	phasePreset                         // recommended / lightweight / custom (fresh setup)
+	phasePreset                         // recommended / words while you speak / custom (fresh setup)
 	phaseRefine                         // refine model (accuracy), local backend only
 )
 
@@ -166,6 +166,8 @@ type SetupModel struct {
 
 	// Preset (fresh setup).
 	presetCursor int
+	byLanguage   bool            // the recommended preset: the language decides the speech model
+	picked       map[string]bool // what it selected
 
 	// Refine model ("" = off).
 	refinePath   string
@@ -282,11 +284,11 @@ func NewSetupModel(existingCfg *config.Config) SetupModel {
 // prefillFromBase sets language, backend and models to those of the existing
 // configuration, or to nothing chosen yet.
 func (m *SetupModel) prefillFromBase() {
-	base := config.Config{Language: systemLanguage()}
+	base := config.Config{Language: config.SystemLanguage()}
 	if m.base != nil {
 		base = *m.base
 		if !base.Completed && base.Language == "" {
-			base.Language = systemLanguage()
+			base.Language = config.SystemLanguage()
 		}
 	}
 	m.setLanguage(base.Language)
@@ -295,6 +297,7 @@ func (m *SetupModel) prefillFromBase() {
 	m.defaultPath = base.DefaultModel
 	m.refinePath = config.ExpandPath(base.RefineModel)
 	m.available, m.selected = nil, nil
+	m.byLanguage, m.picked = false, nil
 	m.offerModels()
 	m.prefillRefineCursor()
 }
@@ -315,8 +318,8 @@ func (m *SetupModel) prefillHotkey(key string) {
 }
 
 // offerModels lists the models to download, for the chosen language: the
-// streaming model first, then the TinyASR packs of the languages in use
-// ("models list" and the model catalog have all 38), Whisper, the refine
+// TinyASR packs of the languages in use first ("models list" and the model
+// catalog have all 38), then the streaming model, Whisper, the refine
 // models and voice activity detection. What was selected stays selected, and
 // downloaded models always are.
 func (m *SetupModel) offerModels() {
@@ -324,12 +327,8 @@ func (m *SetupModel) offerModels() {
 	for i, a := range m.available {
 		kept[a.Name] = m.selected[i]
 	}
-	lang := m.language()
-	if lang == "" {
-		lang = systemLanguage()
-	}
-	m.available = config.AvailableNemotronModels()
-	m.available = append(m.available, config.TinyASRModelsFor(lang)...)
+	m.available = config.TinyASRModelsFor(m.spokenLanguage())
+	m.available = append(m.available, config.AvailableNemotronModels()...)
 	m.available = append(m.available, config.AvailableGGUFModels()...)
 	m.available = append(m.available, config.AvailableRefineModels()...)
 	if onnxBuild {
@@ -347,6 +346,15 @@ func (m *SetupModel) offerModels() {
 
 // language is the chosen language setting ("" = auto-detect).
 func (m SetupModel) language() string { return m.languages[m.langCursor].code }
+
+// spokenLanguage is the language to have models for: the chosen one, or that of
+// the system when the models are to detect it.
+func (m SetupModel) spokenLanguage() string {
+	if l := m.language(); l != "" {
+		return l
+	}
+	return config.SystemLanguage()
+}
 
 // backend is the chosen backend.
 func (m SetupModel) backend() string { return m.backendOptions[m.backendCursor] }
@@ -815,6 +823,9 @@ func (m SetupModel) updateLanguage(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 	case "enter":
 		m.offerModels()
+		if m.byLanguage {
+			m.selectForLanguage()
+		}
 		m.finishPhase()
 	}
 	return m, nil

@@ -23,45 +23,26 @@ type setupPreset struct {
 }
 
 func setupPresets() []setupPreset {
-	use, live := "live dictation & meetings", "types as you speak"
+	use, live := "live dictation", "types as you speak"
 	if !desktopBuild { // it only transcribes for other programs
-		use, live = "live text & recordings", "gives live text"
+		use, live = "live text", "gives live text"
 	}
 	return []setupPreset{
 		{
-			title: "Recommended — " + use + " (Turkish / English)",
-			desc: "Nemotron streaming (tc backend) " + live + "; Qwen3-ASR-1.7B checks each utterance. " +
-				"Measured on conversational Turkish: 17 % word errors vs 39 % live only. ~3 GB download, needs gleann-asr-helper.",
+			title: "Recommended — TinyASR language packs (30-40 MB each)",
+			desc: "The packs of your language and English. As accurate as Whisper turbo on long Turkish recordings " +
+				"(11 % word errors) and many times faster than real time. Live text appears after each pause. Needs gleann-asr-helper.",
 		},
 		{
-			title: "Lightweight — Whisper Small Q8 (270 MB)",
-			desc:  "Small download. Text appears phrase by phrase, after each pause; less accurate on Turkish. Needs gleann-asr-helper.",
+			title: "Words while you speak — " + use + " with Nemotron",
+			desc: "Nemotron streaming " + live + "; Qwen3-ASR-1.7B checks each utterance. " +
+				"~3 GB download, slower on recordings. Needs gleann-asr-helper.",
 		},
 		{
 			title: "Custom — choose every setting yourself",
 			desc:  "No model is preselected.",
 		},
 	}
-}
-
-// systemLanguage returns the language code of the locale environment ("tr" for
-// tr_TR.UTF-8), "" when it names none.
-func systemLanguage() string {
-	for _, k := range []string{"LC_ALL", "LC_MESSAGES", "LANG"} {
-		v := strings.ToLower(os.Getenv(k))
-		if v == "" {
-			continue
-		}
-		if i := strings.IndexAny(v, "_.@"); i >= 0 {
-			v = v[:i]
-		}
-		l, err := config.CheckLanguage(v)
-		if err != nil { // C, POSIX
-			return ""
-		}
-		return l
-	}
-	return ""
 }
 
 func (m *SetupModel) selectAvailable(name string) {
@@ -107,6 +88,10 @@ func (m *SetupModel) applyPreset(i int) {
 	m.setBackend("tc")
 	switch i {
 	case 0:
+		m.byLanguage = true
+		m.refinePath = ""
+		m.selectForLanguage()
+	case 1:
 		m.selectAvailable("nemotron-3.5-asr-q8-gguf")
 		m.selectAvailable(config.RecommendedRefineModel)
 		m.defaultPath = config.ModelPath("nemotron-3.5-asr-streaming-0.6b-Q8_0.gguf")
@@ -115,10 +100,32 @@ func (m *SetupModel) applyPreset(i int) {
 				m.refinePath = config.ModelPath(r.FileName)
 			}
 		}
-	case 1:
-		m.selectAvailable("whisper-small-q8-gguf")
-		m.defaultPath = config.ModelPath("whisper-small-Q8_0.gguf")
-		m.refinePath = ""
+	}
+}
+
+// selectForLanguage selects the speech model of the recommended preset, in
+// place of the one it selected for another language: the TinyASR packs of the
+// chosen language and of English, or Whisper small for a language without one.
+func (m *SetupModel) selectForLanguage() {
+	for i, a := range m.available {
+		if m.picked[a.Name] && !config.IsModelDownloaded(a.FileName) {
+			delete(m.selected, i)
+		}
+	}
+	m.picked = map[string]bool{}
+	pick := func(w config.WhisperModel) {
+		m.selectAvailable(w.Name)
+		m.picked[w.Name] = true
+		m.defaultPath = config.Entry(w).Path
+	}
+	for _, w := range config.DefaultModels(m.spokenLanguage()) {
+		switch {
+		case config.IsVADModel(w.Name):
+		case w.Name == config.WhisperFallbackName: // small is far more accurate, and there is someone to wait for it
+			pick(*config.FindModel("whisper-small-q8-gguf"))
+		default:
+			pick(w)
+		}
 	}
 }
 
@@ -152,7 +159,7 @@ func (m SetupModel) viewPreset() screen {
 	for i, title := range m.list(titles, m.presetCursor) {
 		scr.rows = append(scr.rows, title+"\n"+wrap(DescStyle, setupPresets()[i].desc, m.width))
 	}
-	if m.presetCursor == 0 {
+	if m.presetCursor < 2 {
 		scr.foot = m.helperWarning() + scr.foot
 	}
 	return scr
@@ -171,17 +178,24 @@ type refineOption struct {
 
 func (m SetupModel) refineOptions() []refineOption {
 	var opts []refineOption
+	advice := " — recommended"
+	if config.IsTinyASR(m.defaultPath) {
+		advice = ""
+	}
 	for _, r := range config.AvailableRefineModels() {
 		r := r
 		path := config.ModelPath(r.FileName)
 		if config.IsModelDownloaded(r.FileName) {
-			opts = append(opts, refineOption{label: "Qwen3-ASR-1.7B Q8 — recommended ✓ downloaded", path: path})
+			opts = append(opts, refineOption{label: "Qwen3-ASR-1.7B Q8" + advice + " ✓ downloaded", path: path})
 		} else {
-			opts = append(opts, refineOption{label: "Download Qwen3-ASR-1.7B Q8 (" + r.Size + ") and use it — recommended", path: path, download: &r})
+			opts = append(opts, refineOption{label: "Download Qwen3-ASR-1.7B Q8 (" + r.Size + ") and use it" + advice, path: path, download: &r})
 		}
 	}
 	off := "Off — faster, far less accurate"
-	if desktopBuild {
+	switch {
+	case config.IsTinyASR(m.defaultPath):
+		off = "Off — recommended: TinyASR alone was more accurate on Turkish"
+	case desktopBuild:
 		off = "Off — type live words immediately (faster, far less accurate)"
 	}
 	return append(opts, refineOption{label: "Use my own GGUF file…", custom: true}, refineOption{label: off, off: true})
@@ -274,7 +288,7 @@ func (m SetupModel) viewRefine() screen {
 	scr := screen{
 		head: m.head("Accuracy — refine model:",
 			"A second, more accurate model re-transcribes each utterance after a pause. "+typing+
-				"Measured on conversational Turkish: live words 39 % word errors, refined 17 %."),
+				"Measured on conversational Turkish: the live words of Nemotron 39 % word errors, refined 17 %."),
 		rows:   m.list(labels, m.refineCursor),
 		active: m.refineCursor,
 	}

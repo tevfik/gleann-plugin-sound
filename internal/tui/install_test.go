@@ -37,13 +37,13 @@ func TestRemoveModelsLeavesOtherPluginsAlone(t *testing.T) {
 		return p
 	}
 	var ours []string
-	for _, id := range []string{config.DefaultModelName, "silero-vad-gguf", config.RecommendedRefineModel, "tinyasr-tr-az"} {
+	for _, id := range []string{config.WhisperFallbackName, "silero-vad-gguf", config.RecommendedRefineModel, "tinyasr-tr-az"} {
 		ours = append(ours, put(config.FindModel(id).FileName))
 	}
 	ours = append(ours, put("tinyasr/shared.bin"))
 	others := []string{put("docparser/ppocrv5_mobile_det.onnx"), put("granite-docling/tokenizer.bin"), put("indra/rec.onnx"), put("my-own.gguf")}
 	if err := config.Save(&config.Config{Completed: true, Language: "tr", Models: []config.ModelEntry{
-		{Name: config.DefaultModelName, Path: ours[0]}, {Name: "mine", Path: others[3]}}}); err != nil {
+		{Name: config.WhisperFallbackName, Path: ours[0]}, {Name: "mine", Path: others[3]}}}); err != nil {
 		t.Fatal(err)
 	}
 

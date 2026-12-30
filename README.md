@@ -113,7 +113,7 @@ make build
 make asr-helper
 
 # Download a model (GGUF; see `models list`)
-./build/gleann-plugin-sound models download --default             # Whisper base (85 MB) + Silero VAD
+./build/gleann-plugin-sound models download --default             # TinyASR for your language and English (30-40 MB each) + Silero VAD
 ./build/gleann-plugin-sound models download nemotron-3.5-asr-q8-gguf   # live words, 716 MB
 ```
 
@@ -130,11 +130,11 @@ and Windows the plugin runs with the `openai` backend (a server you run) until t
 ```
 
 The TUI wizard guides you through:
-1. **Preset** — *Recommended* (the most accurate setup measured, see
-   [Meeting pipeline](#meeting-pipeline-live-refined-with-names)), *Lightweight* or *Custom*.
+1. **Preset** — *Recommended* ([TinyASR](#tinyasr-language-packs)), *Words while you speak* (Nemotron with a refiner, see
+   [Meeting pipeline](#meeting-pipeline-live-refined-with-names)) or *Custom*.
    A preset only pre-fills the next steps; each one can still be changed.
 2. **Language** — defaults to the system language; auto-detect is available. It decides which language packs are offered next
-3. **Models** — choose and download models (Nemotron, TinyASR language packs, Whisper, the Qwen3-ASR refiner, Silero VAD);
+3. **Models** — choose and download models (TinyASR language packs, Nemotron, Whisper, the Qwen3-ASR refiner, Silero VAD);
    `esc` stops a download
 4. **Backend** — only when a server (`openai`) is set up in Settings; otherwise the local backend is used. A server needs
    no model on this machine, so the next two steps are left out
@@ -144,10 +144,14 @@ The TUI wizard guides you through:
 8. **Save** — written to `~/.gleann/sound.json`. Opened again, Setup shows the current values and saves only what you
    change in it
 
-The *Recommended* preset selects Nemotron 3.5 streaming Q8 (`tc` backend), Qwen3-ASR-1.7B Q8 as the
-refiner and the system language: about 3 GB of downloads plus the `gleann-asr-helper` sidecar
-(`gleann-plugin-sound helper install`, or `make asr-helper`). Measured on conversational Turkish it makes 17 % word errors against 39 %
-for live words alone. Dictation then types the checked text after each pause instead of word by word.
+The *Recommended* preset selects the TinyASR language packs of the language you choose and of English, 30–40 MB each, and
+no refiner; for a language TinyASR has no pack for it selects Whisper small. Live text appears after each pause.
+
+The *Words while you speak* preset selects Nemotron 3.5 streaming Q8 and Qwen3-ASR-1.7B Q8 as the refiner: about 3 GB of
+downloads. Measured on conversational Turkish it makes 17 % word errors against 39 % for the live words alone. Dictation
+then types the checked text after each pause instead of word by word.
+
+Both run in the `gleann-asr-helper` sidecar (`gleann-plugin-sound helper install`, or `make asr-helper`).
 An existing setup can switch it on from **Setup → Refine model**, or with
 `gleann-plugin-sound models download qwen3-asr-1.7b-q8-gguf` and `refine_model` in `sound.json`.
 
@@ -290,8 +294,9 @@ Each `/live` session starts its own sidecar (about 0.8 GB of RAM); at most `--ma
 
 ## Meeting pipeline: live, refined, with names
 
-The recommended setup for Turkish (measured on 40 FLEURS Turkish clips, CPU only,
-i9-13900H; WER = word error rate):
+The setup for words while somebody speaks, checked after each utterance (measured on 40 FLEURS Turkish clips, CPU only,
+i9-13900H; WER = word error rate). For recordings, and where text after each pause is enough,
+[TinyASR](#tinyasr-language-packs) is faster and was more accurate:
 
 | Stage | Model | WER | Speed |
 |-------|-------|-----|-------|
@@ -815,7 +820,7 @@ flags change the cuts, for recognizers that do better on longer pieces:
 Transcribe any audio/video file to timestamped JSONL (requires ffmpeg):
 
 ```bash
-gleann-plugin-sound transcribe --file recording.mp3 --model ~/.gleann/models/whisper-base-Q8_0.gguf
+gleann-plugin-sound transcribe --file recording.mp3
 ```
 
 Output is written to both stdout and a file (default: `<input>.jsonl`):
@@ -947,7 +952,7 @@ Supported trigger keys: `space`, `a-z`, `0-9`, `f1-f12`
 Run a quick check of all components:
 
 ```bash
-gleann-plugin-sound test --key "ctrl+shift+space" --model ~/.gleann/models/whisper-base-Q8_0.gguf
+gleann-plugin-sound test --key "ctrl+shift+space"
 ```
 
 Tests:
@@ -1168,9 +1173,9 @@ Every transcription model is run by the `gleann-asr-helper` sidecar: one GGUF fi
 
 | Model (`models download …`) | Size | Notes |
 |-------|------|-------|
-| `tinyasr-tr-az`, `tinyasr-en-ru-uk`, … (38 packs) | 30–40 MB each | [TinyASR](#tinyasr-language-packs): a pack per group of languages; the fastest, and the most accurate on Turkish |
+| `tinyasr-tr-az`, `tinyasr-en-ru-uk`, … (38 packs) | 30–40 MB each | [TinyASR](#tinyasr-language-packs): the default. A pack per group of languages; the fastest, and as accurate as Whisper turbo on Turkish |
 | `whisper-tiny-q8-gguf` | 46 MB | Fastest, lowest accuracy |
-| `whisper-base-q8-gguf` | 85 MB | Default; fast, weak on Turkish |
+| `whisper-base-q8-gguf` | 85 MB | Fast, weak on Turkish; the default for a language TinyASR has no pack for |
 | `whisper-small-q8-gguf` | 270 MB | Good balance |
 | `whisper-medium-q8-gguf` | 832 MB | High quality |
 | `whisper-large-v3-turbo-q8-gguf` | 886 MB | Most accurate Whisper; offline use (slower than real time on a laptop CPU) |
@@ -1196,6 +1201,14 @@ gleann-plugin-sound transcribe -f meeting.mp3 --model ~/.gleann/models/tinyasr -
 - Nobody chooses a pack: the language of a recording picks the pack that has it, and with `--language auto` the
   language is heard first, among those of the installed packs. A language without an installed pack is an error that
   names the pack to download. A pack downloaded while the plugin runs is found by the next request.
+- A recording without a given language that is in none of the installed languages ends with an error that names the pack
+  to download; otherwise a French talk would come out as fluent nonsense in Turkish or English. The first 30 seconds of
+  sound decide. In a very noisy recording the language may not be sure enough for that, and it is transcribed in the
+  closest installed language: give `--language` when you know it.
+- **It is the default.** `models download --default` fetches the packs of your language and of English. Your language is
+  `language` in `sound.json`, else `audio_language` in gleann's configuration, else that of the system; for a language
+  without a pack it fetches Whisper base. When no model is configured, the installed packs are used; an installation
+  that has only Whisper base goes on using that.
 - The first pack also brings the two small files all packs need (`silero_vad.onnx.gz`, `tinylid.bin.gz`).
 - The Setup screen offers the packs of your language and English; `models list` and the model catalog in gleann's web
   UI have all of them.

@@ -197,7 +197,7 @@ func AvailableRefineModels() []WhisperModel {
 	return []WhisperModel{
 		{
 			Name:         RecommendedRefineModel,
-			DisplayName:  "[Refiner] Qwen3-ASR-1.7B Q8 GGUF — most accurate, checks each utterance — ~2.2 GB",
+			DisplayName:  "[Refiner] Qwen3-ASR-1.7B Q8 GGUF — checks each utterance — ~2.2 GB",
 			FileName:     "Qwen3-ASR-1.7B-Q8_0.gguf",
 			Size:         "2.2 GB",
 			Multilingual: true,
@@ -386,20 +386,6 @@ func ExpandPath(p string) string {
 // ModelPath returns the full path to a model file in the models directory.
 func ModelPath(filename string) string {
 	return filepath.Join(ModelsDir(), filename)
-}
-
-// DefaultModelName is the speech model a new installation downloads. It is
-// multilingual: an English-only model turns other languages into invented
-// English text instead of failing.
-const DefaultModelName = "whisper-base-q8-gguf"
-
-// DefaultBackend runs a local GGUF model in the gleann-asr-helper sidecar.
-const DefaultBackend = "tc"
-
-// FallbackModelPath is the model used when nothing names one: the default
-// model.
-func FallbackModelPath() string {
-	return ModelPath("whisper-base-Q8_0.gguf")
 }
 
 // IsModelDownloaded checks if a model file exists in the models directory, with

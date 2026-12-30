@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -112,13 +113,18 @@ func TestServerNeedsNoModel(t *testing.T) {
 // Going back and choosing another preset leaves nothing of the first one.
 func TestPresetsDoNotAddUp(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
+	t.Setenv("LANG", "")
 	m := pressSetup(NewSetupModel(nil), keyEnter)
-	if s := selectedNames(m); !strings.Contains(s, "nemotron") || m.refinePath == "" {
+	if s := selectedNames(m); !strings.HasPrefix(s, "tinyasr-en-ru-uk,silero") || m.refinePath != "" {
 		t.Fatalf("recommended: %s", s)
 	}
-	light := pressSetup(m, keyEsc, keyDown, keyEnter)
-	if s := selectedNames(light); s != "whisper-small-q8-gguf,silero-vad-gguf" && s != "whisper-small-q8-gguf,silero-vad,silero-vad-gguf" {
-		t.Errorf("lightweight after recommended selects %s", s)
+	live := pressSetup(m, keyEsc, keyDown, keyEnter)
+	if s := selectedNames(live); strings.Contains(s, "tinyasr") || !strings.Contains(s, "nemotron") {
+		t.Errorf("live after recommended selects %s", s)
+	}
+	live = pressSetup(live, keyEnter) // the language decides nothing here
+	if s := selectedNames(live); strings.Contains(s, "tinyasr") {
+		t.Errorf("live after its language step selects %s", s)
 	}
 	custom := pressSetup(m, keyEsc, keyDown, keyDown, keyEnter)
 	if s := selectedNames(custom); s != "" || custom.refinePath != "" || custom.defaultPath != "" {
@@ -151,12 +157,12 @@ func TestLanguageComesBeforeTheModels(t *testing.T) {
 	if m.phase != phaseModelSelect || !offers(m, "tr") || offers(m, "fi") {
 		t.Errorf("after choosing Turkish: phase %d, packs tr %v fi %v", m.phase, offers(m, "tr"), offers(m, "fi"))
 	}
-	if !strings.Contains(selectedNames(m), "nemotron") {
+	if s := selectedNames(m); !strings.Contains(s, "tinyasr-tr-az") || !strings.Contains(s, "silero") {
 		t.Error("the preset's selection was lost")
 	}
 	for lang, want := range map[string]string{"C.UTF-8": "", "POSIX": "", "de_AT@euro": "de", "pt_BR.UTF-8": "pt"} {
 		t.Setenv("LANG", lang)
-		if got := systemLanguage(); got != want {
+		if got := config.SystemLanguage(); got != want {
 			t.Errorf("LANG=%s: language %q, want %q", lang, got, want)
 		}
 	}
@@ -246,9 +252,12 @@ func TestModelListSaysWhatItDoes(t *testing.T) {
 		t.Errorf("enter with nothing selected: phase %d\n%s", m.phase, v)
 	}
 
-	path := downloaded(t, m.available[0].Name)
-	m = pressSetup(pastPreset(t, NewSetupModel(nil)), keySpace)
-	if !m.selected[0] || !strings.Contains(m.View(), "Already downloaded: "+path) {
+	whisper := slices.IndexFunc(m.available, func(a config.WhisperModel) bool { return a.Name == "whisper-tiny-q8-gguf" })
+	path := downloaded(t, m.available[whisper].Name)
+	m = pastPreset(t, NewSetupModel(nil))
+	m.modelCursor = whisper
+	m = pressSetup(m, keySpace)
+	if !m.selected[whisper] || !strings.Contains(m.View(), "Already downloaded: "+path) {
 		t.Errorf("space on a downloaded model:\n%s", m.View())
 	}
 	// Enter goes on with it.
