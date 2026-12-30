@@ -5,14 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"math"
 	"os"
 	"os/signal"
 	"path/filepath"
 	"runtime"
 	"strings"
-	"sync"
-	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -219,15 +216,10 @@ func dictateHotkey(cmd *cobra.Command, cfg *config.Config) string {
 	return hotkeyStr
 }
 
-// dictateLoop implements the core push-to-talk cycle with streaming transcription.
-//
-// Pipeline (streaming mode):
-//  1. Wait for hotkey press   → start recording + streaming pipeline
-//  2. While held, pipeline transcribes 3s windows every 2s → inject text incrementally
-//  3. Wait for hotkey release → flush remaining audio → inject final text
-//  4. Immediately ready for next press
-//
-// Falls back to batch mode if the engine doesn't support StreamingTranscriber.
+// dictateLoop runs push-to-talk: while the key is held the model hears the
+// microphone, and what it finalises is typed. With a streaming model that is
+// word by word; with a refiner, or a model that hears an utterance at once,
+// each utterance is typed when it is finished.
 func dictateLoop(
 	ctx context.Context,
 	hk *hotkey.Hotkey,
@@ -237,26 +229,14 @@ func dictateLoop(
 	backend string,
 	refiner *tcasr.Refiner,
 ) error {
-	// Native streaming (Nemotron): words are typed as they are spoken, or, with
-	// a refiner, each utterance is typed once it has been checked.
-	if live, ok := engine.(core.LiveTranscriber); ok {
-		if refiner == nil {
-			log.Println("[dictate] using native streaming (words typed as you speak)")
-			return dictateLoopLive(ctx, hk, capturer, live, injector, nil)
-		}
-		return dictateLoopLive(ctx, hk, capturer, live, injector, refiner)
+	live, ok := engine.(core.LiveTranscriber)
+	if !ok {
+		return fmt.Errorf("backend %q has no live transcription", backend)
 	}
-
-	// Check if engine supports streaming.
-	streamEngine, isStreaming := engine.(core.StreamingTranscriber)
-
-	if isStreaming {
-		log.Println("[dictate] using streaming pipeline (incremental injection)")
-		return dictateLoopStreaming(ctx, hk, capturer, streamEngine, injector, backend)
+	if refiner == nil {
+		log.Println("[dictate] words are typed as you speak")
 	}
-
-	log.Println("[dictate] using batch mode (engine doesn't support streaming)")
-	return dictateLoopBatch(ctx, hk, capturer, engine, injector)
+	return dictateLoopLive(ctx, hk, capturer, live, injector, refiner)
 }
 
 // dictateLoopLive implements push-to-talk on top of a native LiveStream. The
@@ -437,225 +417,6 @@ func recoverStream(engine core.LiveTranscriber, stream core.LiveStream, runErr e
 	return fresh
 }
 
-// dictateLoopStreaming implements push-to-talk with real-time streaming.
-// Text appears incrementally while the user is still holding the hotkey.
-func dictateLoopStreaming(
-	ctx context.Context,
-	hk *hotkey.Hotkey,
-	capturer *audio.MalgoCapturer,
-	engine core.StreamingTranscriber,
-	injector *keyboard.RobotGoInjector,
-	backend string,
-) error {
-	vad, closeVAD := audio.OpenVAD()
-	defer closeVAD()
-
-	for {
-		// ── Wait for Keydown ───────────────────────────────────
-		log.Println("[dictate] waiting for hotkey press...")
-		if !waitForEvent(ctx, hk.Keydown()) {
-			break
-		}
-		log.Println("[dictate] hotkey pressed — streaming transcription...")
-
-		// Reset stream context for fresh session.
-		engine.ResetStream()
-		vad.Reset()
-
-		// ── Start capture into channel ─────────────────────────
-		audioCh := make(chan []int16, 128)
-		captureCtx, captureCancel := context.WithCancel(ctx)
-
-		err := capturer.Start(captureCtx, func(pcmData []int16) {
-			chunk := make([]int16, len(pcmData))
-			copy(chunk, pcmData)
-			select {
-			case audioCh <- chunk:
-			default:
-				// Drop if backed up — should not happen.
-			}
-		})
-		if err != nil {
-			captureCancel()
-			log.Printf("[dictate] capture error: %v", err)
-			continue
-		}
-
-		// ── Run streaming pipeline in background ───────────────
-		pipe := pipeline.NewStreamingPipeline(engine, vad, pipeline.DefaultConfig())
-
-		// Pipeline uses parent ctx — NOT captureCtx — so it can still
-		// flush remaining audio after capture is stopped.
-		pipeCtx, pipeCancel := context.WithCancel(ctx)
-		var pipeWg sync.WaitGroup
-		pipeWg.Add(1)
-		go func() {
-			defer pipeWg.Done()
-			_ = pipe.Run(pipeCtx, audioCh, func(result core.StreamResult) {
-				text := strings.TrimSpace(result.Text)
-				if text == "" {
-					return
-				}
-				log.Printf("[dictate] streaming: %s", core.LogText(text, 0))
-				// Add trailing space for natural word separation.
-				if err := injector.TypeText(text + " "); err != nil {
-					log.Printf("[dictate] injection error: %v", err)
-				}
-			})
-		}()
-
-		// ── Wait for Keyup ─────────────────────────────────────
-		if !waitForEvent(ctx, hk.Keyup()) {
-			// Ctrl+C / shutdown — cancel everything and exit.
-			captureCancel()
-			_ = capturer.Stop()
-			close(audioCh)
-			pipeCancel()
-			pipeWg.Wait()
-			break
-		}
-		log.Println("[dictate] hotkey released — flushing...")
-
-		// ── Stop capture, close channel, let pipeline flush ────
-		captureCancel()
-		_ = capturer.Stop()
-		close(audioCh)
-		// Pipeline sees closed channel → flushes remaining audio.
-		// Wait for flush to complete BEFORE cancelling pipeline context.
-		pipeWg.Wait()
-		pipeCancel()
-
-		// Force GC to free audio buffers.
-		runtime.GC()
-	}
-
-	return nil
-}
-
-// dictateLoopBatch is the legacy batch transcription mode for engines that
-// don't support StreamingTranscriber. Kept as fallback.
-func dictateLoopBatch(
-	ctx context.Context,
-	hk *hotkey.Hotkey,
-	capturer *audio.MalgoCapturer,
-	engine core.Transcriber,
-	injector *keyboard.RobotGoInjector,
-) error {
-	type txJob struct {
-		pcm []int16
-		seq int
-	}
-	jobCh := make(chan txJob, 8)
-
-	var pipeWg sync.WaitGroup
-	pipeWg.Add(1)
-	go func() {
-		defer pipeWg.Done()
-		for j := range jobCh {
-			dur := float64(len(j.pcm)) / float64(audio.WhisperSampleRate)
-			log.Printf("[dictate] transcribing %.2fs chunk #%d …", dur, j.seq)
-
-			start := time.Now()
-			// Ctrl+C still lets what was already dictated be typed.
-			text, err := engine.TranscribeStream(context.WithoutCancel(ctx), j.pcm)
-			j.pcm = nil
-			elapsed := time.Since(start)
-			if err != nil {
-				log.Printf("[dictate] transcription error: %v", err)
-				continue
-			}
-			text = strings.TrimSpace(text)
-			if text == "" || text == "[BLANK_AUDIO]" {
-				log.Printf("[dictate] chunk #%d: silence (%.1fs) — skipping", j.seq, dur)
-				continue
-			}
-			log.Printf("[dictate] chunk #%d transcribed in %v: %s", j.seq, elapsed, core.LogText(text, 0))
-
-			if err := injector.TypeText(text); err != nil {
-				log.Printf("[dictate] injection error: %v", err)
-			}
-			runtime.GC()
-		}
-	}()
-
-	const chunkSamples = 30 * audio.WhisperSampleRate
-	var seq atomic.Int32
-
-	for {
-		log.Println("[dictate] waiting for hotkey press...")
-		if !waitForEvent(ctx, hk.Keydown()) {
-			break
-		}
-		log.Println("[dictate] hotkey pressed — recording...")
-
-		var (
-			bufMu sync.Mutex
-			buf   []int16
-		)
-		captureCtx, captureCancel := context.WithCancel(ctx)
-
-		err := capturer.Start(captureCtx, func(pcmData []int16) {
-			bufMu.Lock()
-			buf = append(buf, pcmData...)
-			if len(buf) >= chunkSamples {
-				chunk := make([]int16, len(buf))
-				copy(chunk, buf)
-				buf = buf[:0]
-				bufMu.Unlock()
-				s := seq.Add(1)
-				select {
-				case jobCh <- txJob{pcm: chunk, seq: int(s)}:
-				default:
-					log.Println("[dictate] pipeline busy — dropping chunk")
-				}
-				return
-			}
-			bufMu.Unlock()
-		})
-		if err != nil {
-			captureCancel()
-			log.Printf("[dictate] capture error: %v", err)
-			continue
-		}
-
-		if !waitForEvent(ctx, hk.Keyup()) {
-			captureCancel()
-			_ = capturer.Stop()
-			break
-		}
-		log.Println("[dictate] hotkey released — stopped recording")
-
-		captureCancel()
-		_ = capturer.Stop()
-
-		bufMu.Lock()
-		remaining := make([]int16, len(buf))
-		copy(remaining, buf)
-		buf = nil
-		bufMu.Unlock()
-
-		if len(remaining) > 0 {
-			durSec := float64(len(remaining)) / float64(audio.WhisperSampleRate)
-			if durSec < 0.3 {
-				log.Println("[dictate] final chunk too short (<0.3s) — skipping")
-			} else if !hasSpeech(remaining) {
-				log.Printf("[dictate] final chunk %.2fs is silence — skipping", durSec)
-			} else {
-				s := seq.Add(1)
-				select {
-				case jobCh <- txJob{pcm: remaining, seq: int(s)}:
-				default:
-					log.Println("[dictate] pipeline busy — dropping final chunk")
-				}
-			}
-		}
-	}
-
-	close(jobCh)
-	pipeWg.Wait()
-	return nil
-}
-
 // waitForEvent waits for either the context to cancel or a signal on ch.
 // Returns true if ch fired, false if context cancelled.
 func waitForEvent(ctx context.Context, ch <-chan struct{}) bool {
@@ -803,42 +564,4 @@ func parseHotkey(s string) ([]hotkey.Modifier, hotkey.Key, error) {
 	}
 
 	return mods, key, nil
-}
-
-// hasSpeech performs a quick energy-based check on a PCM buffer to determine
-// if it likely contains speech. This avoids sending pure silence/noise to
-// whisper, which is both slow and produces hallucinations.
-func hasSpeech(pcm []int16) bool {
-	if len(pcm) == 0 {
-		return false
-	}
-
-	// Compute RMS energy over the entire buffer.
-	var sumSq float64
-	for _, s := range pcm {
-		v := float64(s)
-		sumSq += v * v
-	}
-	rms := math.Sqrt(sumSq / float64(len(pcm)))
-
-	// Also check how many frames (20ms windows) have energy above a floor.
-	const frameSamples = audio.WhisperSampleRate / 50 // 20ms = 320 samples
-	speechFrames := 0
-	totalFrames := 0
-	for i := 0; i+frameSamples <= len(pcm); i += frameSamples {
-		var fSumSq float64
-		for j := i; j < i+frameSamples; j++ {
-			v := float64(pcm[j])
-			fSumSq += v * v
-		}
-		fRMS := math.Sqrt(fSumSq / float64(frameSamples))
-		totalFrames++
-		if fRMS > 200.0 { // absolute floor for 16-bit PCM
-			speechFrames++
-		}
-	}
-
-	// Need overall RMS > 150 AND at least 10% of frames contain energy.
-	speechRatio := float64(speechFrames) / float64(max(totalFrames, 1))
-	return rms > 150.0 && speechRatio > 0.10
 }

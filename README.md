@@ -1088,7 +1088,7 @@ export LD_LIBRARY_PATH=/path/to/onnxruntime/lib:$LD_LIBRARY_PATH
 
 The library discovery order is:
 1. `ORT_LIB_PATH` / `ORT_SHARED_LIBRARY_PATH` environment variables
-2. `~/.gleann/lib/` (auto-downloaded or pip-installed)
+2. `~/.gleann/lib/` (downloaded by the wizard; a library an earlier version installed there with pip is still found)
 3. System library paths (`/usr/lib/`, `/usr/local/lib/`)
 4. `LD_LIBRARY_PATH` entries
 5. Python site-packages
@@ -1220,7 +1220,7 @@ gleann-plugin-sound/
 │   ├── httpserver/            # Plugin server: /convert, /live, settings
 │   ├── keyboard/              # Types the dictated text
 │   ├── ortrt/                 # ONNX Runtime set-up (speaker names, ONNX Silero VAD)
-│   ├── pipeline/              # Live and file transcription: windows, context, deduplication
+│   ├── pipeline/              # Live and file transcription: utterances, pieces, speakers
 │   ├── remote/                # Servers with the OpenAI transcription API
 │   ├── selfupdate/            # `update` command
 │   ├── speaker/               # Who is talking: voice profiles and diarization

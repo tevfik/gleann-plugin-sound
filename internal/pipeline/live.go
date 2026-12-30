@@ -100,6 +100,9 @@ type LiveEvent struct {
 // handler delays recognition.
 type OnLive func(LiveEvent)
 
+// SampleRate is the sample rate of all audio in the pipeline.
+const SampleRate = 16000
+
 // sampleTime is the length of n samples. n*time.Second alone would overflow
 // after a week of listening.
 func sampleTime(n int) time.Duration {
@@ -109,9 +112,8 @@ func sampleTime(n int) time.Duration {
 // RunLive drives a LiveStream from captured audio. Audio is fed to the model
 // continuously while someone is speaking; while it is quiet nothing is
 // processed at all, which keeps idle CPU use at the cost of one VAD check per
-// buffer. Unlike the sliding-window StreamingPipeline there is no re-decoding
-// of overlapping audio and no deduplication: words are released once, a
-// fraction of a second after they are spoken.
+// buffer. Nothing is decoded twice: words are released once, a fraction of a
+// second after they are spoken.
 //
 // RunLive returns when ctx is cancelled or audioCh is closed; an utterance in
 // progress is flushed first, so the last words are never lost.

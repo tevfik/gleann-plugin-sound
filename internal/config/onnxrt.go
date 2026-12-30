@@ -10,7 +10,6 @@ import (
 	"log"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -287,18 +286,8 @@ func writeEntry(zf *zip.File, dest string, maxEntry, remaining int64) (int64, er
 	return n, os.Rename(tmp.Name(), dest)
 }
 
-// PipPackageForGPU returns the pip package name that provides GPU-accelerated
-// ONNX Runtime for the current platform. Returns "" if no separate GPU package
-// exists (e.g. macOS where CoreML is included in the base package).
-func PipPackageForGPU() string {
-	switch runtime.GOOS {
-	case "linux", "windows":
-		return "onnxruntime-gpu"
-	}
-	return "" // macOS: base onnxruntime includes CoreML
-}
-
-// PipInstallDir returns the target directory for pip-installed ONNX Runtime.
+// PipInstallDir is where earlier versions installed ONNX Runtime with pip. The
+// plugin no longer does that, but a library found there is still used.
 func PipInstallDir() string {
 	return filepath.Join(LibDir(), "onnxrt-pip")
 }
@@ -326,59 +315,4 @@ func FindPipInstalledONNXRuntime() string {
 		return matches[0]
 	}
 	return ""
-}
-
-// HasPipInstalledCUDAProvider checks if the pip-installed ONNX Runtime includes
-// the CUDA execution provider.
-func HasPipInstalledCUDAProvider() bool {
-	capiDir := filepath.Join(PipInstallDir(), "onnxruntime", "capi")
-	_, err := os.Stat(filepath.Join(capiDir, "libonnxruntime_providers_cuda.so"))
-	return err == nil
-}
-
-// FindPip returns the path to pip3 or pip, whichever is available.
-// Returns "" if neither is found.
-func FindPip() string {
-	for _, name := range []string{"pip3", "pip"} {
-		if p, err := exec.LookPath(name); err == nil {
-			return p
-		}
-	}
-	return ""
-}
-
-// InstallONNXRuntimeGPUViaPip installs the GPU-accelerated ONNX Runtime via pip
-// into ~/.gleann/lib/onnxrt-pip/. Returns the library path on success.
-func InstallONNXRuntimeGPUViaPip() (string, error) {
-	pkg := PipPackageForGPU()
-	if pkg == "" {
-		return "", fmt.Errorf("no GPU pip package for %s (CoreML is included in base onnxruntime)", runtime.GOOS)
-	}
-
-	pipBin := FindPip()
-	if pipBin == "" {
-		return "", fmt.Errorf("pip not found: install Python 3 and pip, then retry")
-	}
-
-	targetDir := PipInstallDir()
-	if err := os.MkdirAll(targetDir, 0o755); err != nil {
-		return "", fmt.Errorf("create pip target dir: %w", err)
-	}
-
-	log.Printf("[onnx] installing %s via pip to %s...", pkg, targetDir)
-
-	cmd := exec.Command(pipBin, "install", "--target", targetDir, "--upgrade", pkg)
-	cmd.Stdout = os.Stderr // show pip output in logs
-	cmd.Stderr = os.Stderr
-	if err := cmd.Run(); err != nil {
-		return "", fmt.Errorf("pip install %s failed: %w", pkg, err)
-	}
-
-	libPath := FindPipInstalledONNXRuntime()
-	if libPath == "" {
-		return "", fmt.Errorf("pip install succeeded but library not found in %s", targetDir)
-	}
-
-	log.Printf("[onnx] GPU ONNX Runtime installed: %s", libPath)
-	return libPath, nil
 }

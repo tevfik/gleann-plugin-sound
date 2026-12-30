@@ -824,10 +824,11 @@ func (s *Server) handleConvert(w http.ResponseWriter, r *http.Request) {
 
 	// Optional per-request language: a form field "language" (a code such as
 	// "tr", a candidate list such as "tr,en", or "auto") overrides the
-	// server's language for this request. Only engines that take the language
-	// per call honour it (a Whisper model, and the remote openai backend); the others,
-	// and the refiner path, fix the language when they start and ignore the
-	// field. The answer names the language actually used.
+	// server's language for this request. An engine that gets the file in
+	// pieces honours it (any model that hears an utterance at once, and a
+	// server); a streaming model and the refiner path fix the language when
+	// they start and ignore the field. The answer names the language
+	// actually used.
 	reqLang, langErr := requestLanguage(up.value("language"))
 	if langErr != nil {
 		writeError(w, http.StatusBadRequest, langErr.Error())
@@ -912,14 +913,6 @@ func (s *Server) handleConvert(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusInternalServerError, fmt.Sprintf("load model: %v", err))
 			return
 		}
-		lt, perRequest := engine.(core.LanguageTranscriber)
-		perRequest = perRequest && lt.PerRequestLanguage()
-		if perRequest && reqLang.set {
-			if msg := resolveRequestLanguage(lt, &reqLang); msg != "" {
-				writeError(w, http.StatusBadRequest, msg)
-				return
-			}
-		}
 		// One file at a time: an engine is not safe for concurrent use.
 		if !acquire(r.Context(), w, s.inferSlot) {
 			return
@@ -931,12 +924,9 @@ func (s *Server) handleConvert(w http.ResponseWriter, r *http.Request) {
 			_, pipelined = engine.(pipeline.PCMFileTranscriber)
 			convertStart = time.Now()
 			ctx, report := core.WithFileReport(ctx)
-			segments, usedLang, err = s.transcribe(ctx, engine, lt, perRequest, tmpPath, reqLang, method)
+			segments, usedLang, err = s.transcribe(ctx, engine, tmpPath, reqLang, method)
 			decodeMs = report.Decode().Milliseconds()
 			transcribeMs = (time.Since(convertStart) - report.Decode()).Milliseconds()
-			if l := report.Language(); l != "" {
-				usedLang = l
-			}
 			if err == nil && ctx.Err() != nil {
 				// Some engines answer a stopped run with what they had: half
 				// a transcript is not a success.
@@ -1058,113 +1048,42 @@ func convertProgress() func(done, total time.Duration) {
 	}
 }
 
-// resolveRequestLanguage maps the requested codes to the ones the engine
-// uses (a region form such as pt-br gives pt) and returns a message for the
-// 400 answer when the engine does not know one of them.
-func resolveRequestLanguage(lt core.LanguageTranscriber, rl *reqLanguage) string {
-	resolve := func(c string) (string, string) {
-		r, ok := lt.ResolveLanguage(c)
-		if !ok {
-			return "", fmt.Sprintf("unknown language %q (use a language code such as tr or en)", c)
-		}
-		return r, ""
-	}
-	if rl.code != "" {
-		r, msg := resolve(rl.code)
-		if msg != "" {
-			return msg
-		}
-		rl.code = r
-	}
-	var out []string
-	seen := map[string]bool{}
-	for _, c := range rl.codes {
-		r, msg := resolve(c)
-		if msg != "" {
-			return msg
-		}
-		if !seen[r] {
-			seen[r] = true
-			out = append(out, r)
-		}
-	}
-	if rl.codes != nil {
-		rl.codes = out
-		if len(out) == 1 {
-			rl.code, rl.codes = out[0], nil
-		}
-	}
-	return ""
-}
-
-// decodeFile decodes an upload to 16 kHz mono PCM for the engines that take
-// the language per call. A variable so tests need no ffmpeg.
+// decodeFile decodes an upload to 16 kHz mono PCM. A variable so tests need
+// no ffmpeg.
 var decodeFile = core.DecodeFile
 
 // transcribe transcribes path and returns the segments and the language used.
-// The caller holds inferSlot. An engine that does not take the language per call
-// transcribes in its own (the server's) language, whatever the request said,
-// and the answer reports s.language. An engine that names the language it used
-// (core.NoteLanguage) beats what is returned here.
-func (s *Server) transcribe(ctx context.Context, engine core.Transcriber, lt core.LanguageTranscriber, perRequest bool, path string, rl reqLanguage, method string) ([]core.Segment, string, error) {
-	if ft, ok := engine.(pipeline.PCMFileTranscriber); ok {
-		// A remote server: the speaker labels, the split at speaker changes
-		// and the corrections happen here, exactly as on the refiner path.
-		pcm, err := s.decodeUpload(ctx, path)
-		if err != nil {
-			return nil, "", fmt.Errorf("decode: %w", err)
-		}
-		fc := s.fileConfig(method)
-		fc.Progress = convertProgress()
-		if lt, ok := ft.(pipeline.LangFileTranscriber); ok {
-			// The request's language (or, without one, the server's) goes to
-			// the server per call; a list is decided once for the file.
-			spec := s.language
-			if rl.set {
-				spec = rl.spec()
-			}
-			segs, used, err := lt.TranscribePCMLang(ctx, pcm, fc, spec)
-			return segs, used, err // "" when it was left to the server and it named none
-		}
-		segs, err := ft.TranscribePCMWith(ctx, pcm, fc)
-		return segs, s.language, err
-	}
-	if !perRequest || !rl.set {
+// The caller holds inferSlot. An engine that gets a file in pieces (any model
+// that hears an utterance at once, and a server) takes the language per
+// request. A streaming model fixes its language when its helper starts: it
+// transcribes in the server's language whatever the request said, and the
+// answer reports s.language.
+func (s *Server) transcribe(ctx context.Context, engine core.Transcriber, path string, rl reqLanguage, method string) ([]core.Segment, string, error) {
+	ft, ok := engine.(pipeline.PCMFileTranscriber)
+	if !ok {
 		segs, err := engine.TranscribeFile(ctx, path)
 		return segs, s.language, err
 	}
+	// The speaker labels, the split at speaker changes and the corrections
+	// happen here, exactly as on the refiner path.
 	pcm, err := s.decodeUpload(ctx, path)
 	if err != nil {
-		return nil, "", fmt.Errorf("whisper: %w", err)
+		return nil, "", fmt.Errorf("decode: %w", err)
 	}
-	lang := rl.code
-	if len(rl.codes) > 1 {
-		lang = rl.codes[0]
-		if det, ok := engine.(core.LanguageDetector); ok {
-			// Detect once on the first 30 s of speech (leading silence is
-			// skipped), keep the most probable candidate; for a clip with
-			// under MinDetectSpeech of speech, no clear candidate, or a
-			// failed detection, the first listed one is used. The
-			// transcription below still gets the whole PCM.
-			start, end, found := core.SpeechSpan(pcm)
-			switch {
-			case !found || end-start < core.MinDetectSpeech:
-				log.Printf("[plugin-serve] under %ds of sound: no language detection for %v; using %s", core.MinDetectSpeech/core.SampleRate, rl.codes, lang)
-			default:
-				picked, derr := det.DetectLanguage(ctx, pcm[start:], rl.codes)
-				switch {
-				case derr != nil:
-					log.Printf("[plugin-serve] language detection failed: %v; using %s", derr, lang)
-				case picked == "":
-					log.Printf("[plugin-serve] no language of %v passed the detection guards (floor %.2f, %.0f%% of the top language); using %s", rl.codes, core.MinCandidateProb, core.RelativeCandidateProb*100, lang)
-				default:
-					lang = picked
-				}
-			}
+	fc := s.fileConfig(method)
+	fc.Progress = convertProgress()
+	if lt, ok := ft.(pipeline.LangFileTranscriber); ok {
+		// The request's language (or, without one, the server's) goes along
+		// per call; a list is decided once for the file.
+		spec := s.language
+		if rl.set {
+			spec = rl.spec()
 		}
+		segs, used, err := lt.TranscribePCMLang(ctx, pcm, fc, spec)
+		return segs, used, err // "" when it was left to the engine and it named none
 	}
-	segs, err := lt.TranscribeSegmentsLang(ctx, pcm, lang)
-	return segs, lang, err
+	segs, err := ft.TranscribePCMWith(ctx, pcm, fc)
+	return segs, s.language, err
 }
 
 // reqLanguage is a validated per-request language. set is false when the

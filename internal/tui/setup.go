@@ -450,8 +450,6 @@ func (m SetupModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if p.FileName != "" {
 			m.currentFile = p.FileName
 		}
-		if p.FileIndex > 0 {
-		}
 		m.bytesRead = p.BytesRead
 		m.totalBytes = p.TotalBytes
 		m.percent = p.Percent

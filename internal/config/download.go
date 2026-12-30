@@ -17,8 +17,6 @@ import (
 type DownloadProgress struct {
 	ModelName  string
 	FileName   string
-	FileIndex  int   // 1-based, e.g. 2 for 2nd file of 8
-	TotalFiles int   // Total files in bundle (1 for single file)
 	BytesRead  int64 // Current bytes downloaded for this file
 	TotalBytes int64 // Total expected bytes for this file (-1 if unknown)
 	Percent    float64
@@ -73,12 +71,10 @@ func DownloadModelContext(ctx context.Context, model WhisperModel, cb func(Downl
 	if _, err := os.Stat(dest); err == nil {
 		if cb != nil {
 			cb(DownloadProgress{
-				ModelName:  model.DisplayName,
-				FileName:   model.FileName,
-				FileIndex:  1,
-				TotalFiles: 1,
-				Done:       true,
-				Message:    fmt.Sprintf("%s already exists, skipping", model.FileName),
+				ModelName: model.DisplayName,
+				FileName:  model.FileName,
+				Done:      true,
+				Message:   fmt.Sprintf("%s already exists, skipping", model.FileName),
 			})
 		}
 		return nil
@@ -86,11 +82,9 @@ func DownloadModelContext(ctx context.Context, model WhisperModel, cb func(Downl
 
 	if cb != nil {
 		cb(DownloadProgress{
-			ModelName:  model.DisplayName,
-			FileName:   model.FileName,
-			FileIndex:  1,
-			TotalFiles: 1,
-			Message:    fmt.Sprintf("Downloading %s (%s)...", model.DisplayName, model.Size),
+			ModelName: model.DisplayName,
+			FileName:  model.FileName,
+			Message:   fmt.Sprintf("Downloading %s (%s)...", model.DisplayName, model.Size),
 		})
 	}
 
@@ -103,8 +97,6 @@ func DownloadModelContext(ctx context.Context, model WhisperModel, cb func(Downl
 			cb(DownloadProgress{
 				ModelName:  model.DisplayName,
 				FileName:   model.FileName,
-				FileIndex:  1,
-				TotalFiles: 1,
 				BytesRead:  read,
 				TotalBytes: total,
 				Percent:    pct,

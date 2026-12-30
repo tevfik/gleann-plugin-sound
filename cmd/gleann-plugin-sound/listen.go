@@ -82,12 +82,9 @@ Press Ctrl+C to stop.`,
 				engine.SetLanguage(lang)
 			}
 
-			// Native streaming (Nemotron) is preferred; other backends fall
-			// back to the sliding-window pipeline.
-			liveEngine, isLive := engine.(core.LiveTranscriber)
-			streamEngine, isWindowed := engine.(core.StreamingTranscriber)
-			if !isLive && !isWindowed {
-				return fmt.Errorf("backend %q does not support streaming transcription", backend)
+			liveEngine, ok := engine.(core.LiveTranscriber)
+			if !ok {
+				return fmt.Errorf("backend %q has no live transcription", backend)
 			}
 
 			// ── Audio source selection ─────────────────────────────
@@ -226,78 +223,70 @@ Press Ctrl+C to stop.`,
 				}
 			}()
 
-			log.Println("[listen] streaming pipeline active — listening… (Ctrl+C to stop)")
+			log.Println("[listen] listening… (Ctrl+C to stop)")
 
-			// ── Run the streaming pipeline ─────────────────────────
-			if isLive {
-				stream, serr := liveEngine.NewLiveStream()
-				if serr != nil {
-					return fmt.Errorf("failed to open live stream: %w", serr)
-				}
-				defer stream.Close()
-				liveCfg := pipeline.DefaultLiveConfig()
-				var refiner *tcasr.Refiner
-				if cfg := config.Load(); cfg != nil {
-					liveCfg.Corrector = core.NewCorrector(cfg.Corrections)
-				}
-				refineModel = resolveRefineModelFor(backendName(cmd), refineModel)
-				if refineModel != "" {
-					var rerr error
-					if refiner, rerr = tcasr.NewRefiner(config.ExpandPath(refineModel), lang); rerr != nil {
-						return fmt.Errorf("refiner: %w", rerr)
-					}
-				}
-				if sp, _ := cmd.Flags().GetBool("speakers"); sp || !cmd.Flags().Changed("speakers") {
-					labeler, closeSp, lerr := newSpeakerLabeler(sp)
-					if lerr != nil {
-						return fmt.Errorf("speakers: %w", lerr)
-					}
-					defer closeSp()
-					liveCfg.Speakers = labeler
-				}
-				log.Println("[listen] native streaming: words appear ~1 s after they are spoken")
-				if refiner != nil {
-					defer refiner.Close()
-					liveCfg.Refiner = refiner
-					log.Println("[listen] refinement on: finished utterances are re-transcribed in the background")
-				}
-				err = pipeline.RunLive(ctx, stream, vad, audioCh, liveCfg, func(ev pipeline.LiveEvent) {
-					if ev.Err != "" {
-						log.Printf("[listen] utterance %d not transcribed: %s", ev.Seq+1, ev.Err)
-						return
-					}
-					if ev.Refined {
-						rj := jsonSegment{
-							StartMs: ev.Start.Milliseconds(), EndMs: ev.End.Milliseconds(),
-							Text: ev.Text, Refined: true, Seq: ev.Seq + 1, Part: ev.Part, Parts: ev.Parts,
-						}
-						rj.withSpeaker(ev.Speaker, ev.Score, ev.Best, showScore)
-						_ = stdoutEnc.Encode(rj)
-						if outFile != nil && !outIsTxt {
-							_ = json.NewEncoder(outFile).Encode(rj)
-						}
-						return
-					}
-					if !ev.Final {
-						if partials && (ev.Pending != "" || ev.Delta != "") {
-							_ = stdoutEnc.Encode(jsonSegment{
-								StartMs: ev.Start.Milliseconds(), EndMs: ev.End.Milliseconds(),
-								Text: strings.TrimSpace(ev.Text + " " + ev.Pending), Partial: true,
-							})
-						}
-						return
-					}
-					if ev.Text == "" { // live model heard nothing; only the refined line follows
-						return
-					}
-					writeResult(core.StreamResult{Text: ev.Text, Start: ev.Start, End: ev.End, IsFinal: true, WindowSeq: ev.Seq + 1}, ev.Speaker, ev.Score, ev.Best)
-				})
-			} else {
-				pipe := pipeline.NewStreamingPipeline(streamEngine, vad, pipeline.DefaultConfig())
-				err = pipe.Run(ctx, audioCh, func(result core.StreamResult) {
-					writeResult(result, "", 0, "")
-				})
+			stream, serr := liveEngine.NewLiveStream()
+			if serr != nil {
+				return fmt.Errorf("failed to open live stream: %w", serr)
 			}
+			defer stream.Close()
+			liveCfg := pipeline.DefaultLiveConfig()
+			var refiner *tcasr.Refiner
+			if cfg := config.Load(); cfg != nil {
+				liveCfg.Corrector = core.NewCorrector(cfg.Corrections)
+			}
+			refineModel = resolveRefineModelFor(backendName(cmd), refineModel)
+			if refineModel != "" {
+				var rerr error
+				if refiner, rerr = tcasr.NewRefiner(config.ExpandPath(refineModel), lang); rerr != nil {
+					return fmt.Errorf("refiner: %w", rerr)
+				}
+			}
+			if sp, _ := cmd.Flags().GetBool("speakers"); sp || !cmd.Flags().Changed("speakers") {
+				labeler, closeSp, lerr := newSpeakerLabeler(sp)
+				if lerr != nil {
+					return fmt.Errorf("speakers: %w", lerr)
+				}
+				defer closeSp()
+				liveCfg.Speakers = labeler
+			}
+			log.Println("[listen] native streaming: words appear ~1 s after they are spoken")
+			if refiner != nil {
+				defer refiner.Close()
+				liveCfg.Refiner = refiner
+				log.Println("[listen] refinement on: finished utterances are re-transcribed in the background")
+			}
+			err = pipeline.RunLive(ctx, stream, vad, audioCh, liveCfg, func(ev pipeline.LiveEvent) {
+				if ev.Err != "" {
+					log.Printf("[listen] utterance %d not transcribed: %s", ev.Seq+1, ev.Err)
+					return
+				}
+				if ev.Refined {
+					rj := jsonSegment{
+						StartMs: ev.Start.Milliseconds(), EndMs: ev.End.Milliseconds(),
+						Text: ev.Text, Refined: true, Seq: ev.Seq + 1, Part: ev.Part, Parts: ev.Parts,
+					}
+					rj.withSpeaker(ev.Speaker, ev.Score, ev.Best, showScore)
+					_ = stdoutEnc.Encode(rj)
+					if outFile != nil && !outIsTxt {
+						_ = json.NewEncoder(outFile).Encode(rj)
+					}
+					return
+				}
+				if !ev.Final {
+					if partials && (ev.Pending != "" || ev.Delta != "") {
+						_ = stdoutEnc.Encode(jsonSegment{
+							StartMs: ev.Start.Milliseconds(), EndMs: ev.End.Milliseconds(),
+							Text: strings.TrimSpace(ev.Text + " " + ev.Pending), Partial: true,
+						})
+					}
+					return
+				}
+				if ev.Text == "" { // live model heard nothing; only the refined line follows
+					return
+				}
+				writeResult(core.StreamResult{Text: ev.Text, Start: ev.Start, End: ev.End, IsFinal: true, WindowSeq: ev.Seq + 1}, ev.Speaker, ev.Score, ev.Best)
+			})
 
 			if outFile != nil {
 				_ = outFile.Sync()

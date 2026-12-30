@@ -38,9 +38,9 @@ type LiveStream interface {
 	Close() error
 }
 
-// LiveTranscriber is implemented by backends with native streaming support
-// (cache-aware models such as Nemotron). Prefer it over StreamingTranscriber,
-// which re-decodes overlapping windows.
+// LiveTranscriber is implemented by backends that transcribe speech while it
+// is spoken: a streaming model (Nemotron) word by word, any other model and a
+// server utterance by utterance.
 type LiveTranscriber interface {
 	Transcriber
 	NewLiveStream() (LiveStream, error)

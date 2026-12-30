@@ -37,6 +37,8 @@
   - The phrase filter of the whisper.cpp engine (it dropped a segment that contained, for example, "teşekkür ederim")
     is gone with it. What keeps noise from becoming invented sentences is Silero VAD in front of the model
     (`models download silero-vad-gguf`, part of `--default`).
+  - The sliding-window live pipeline and the batch mode of `dictate`, which only these engines used, are gone with
+    them: `listen` and `dictate` run on the live path both backends have.
   - Build flavours are `plain` and `onnx` (speaker names). `update` of an older `whisper` or `stub` binary gets the
     plain build, of a `whisper-onnx` binary the onnx build: both are published under the old names too.
   - Makefile: `whisper-setup`, `whisper-model`, `whisper-build`, `test-whisper`, `onnx-model`, `build-all`,

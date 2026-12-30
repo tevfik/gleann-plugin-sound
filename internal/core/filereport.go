@@ -7,13 +7,11 @@ import (
 )
 
 // FileReport collects what an engine finds out while it transcribes a file and
-// its result has no room for: how long decoding took and which language was
-// used. The caller puts it in the context (WithFileReport); engines that know
-// neither leave it empty.
+// its result has no room for: how long decoding took. The caller puts it in
+// the context (WithFileReport); an engine that does not know leaves it empty.
 type FileReport struct {
-	mu       sync.Mutex
-	decode   time.Duration
-	language string
+	mu     sync.Mutex
+	decode time.Duration
 }
 
 type fileReportKey struct{}
@@ -33,26 +31,9 @@ func NoteDecode(ctx context.Context, d time.Duration) {
 	}
 }
 
-// NoteLanguage tells the report in ctx, if there is one, the code of the
-// language that was used: the forced one, or the one the model detected.
-func NoteLanguage(ctx context.Context, code string) {
-	if r, ok := ctx.Value(fileReportKey{}).(*FileReport); ok {
-		r.mu.Lock()
-		r.language = code
-		r.mu.Unlock()
-	}
-}
-
 // Decode is the time spent on decoding.
 func (r *FileReport) Decode() time.Duration {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.decode
-}
-
-// Language is the code of the language used, "" when the engine named none.
-func (r *FileReport) Language() string {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return r.language
 }
