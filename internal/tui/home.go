@@ -192,12 +192,9 @@ func (m HomeModel) View() string {
 			modelStr, langStr, hotkeyStr)
 		backendStr := m.cfg.Backend
 		if backendStr == "" {
-			backendStr = "whisper"
+			backendStr = config.DefaultBackend
 		}
 		statusLine += fmt.Sprintf(" │ backend: %s", backendStr)
-		if (backendStr == "onnx" || backendStr == "nemotron") && m.cfg.ExecutionProvider != "" {
-			statusLine += fmt.Sprintf(" (%s)", m.cfg.ExecutionProvider)
-		}
 		b.WriteString(lipgloss.NewStyle().Foreground(ColorDimFg).Render(statusLine))
 		b.WriteString("\n")
 	}

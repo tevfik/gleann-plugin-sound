@@ -107,11 +107,7 @@ func TestUpstreamModelPins(t *testing.T) {
 				pins = append(pins, pinned{m.Name, file, g[1], g[2], g[3], sha})
 			}
 		}
-		if m.IsBundle() {
-			for _, bf := range m.BundleFiles {
-				add(bf.Name, bf.URL, bf.SHA256)
-			}
-		} else if m.Name == "silero-vad" {
+		if m.Name == "silero-vad" {
 			silero = &m
 		} else {
 			add(m.FileName, m.URL, m.SHA256)

@@ -21,7 +21,7 @@ import (
 //
 // Usage:
 //
-//	gleann-plugin-sound transcribe --file recording.mp3 --model models/ggml-base.bin
+//	gleann-plugin-sound transcribe --file recording.mp3 --model ~/.gleann/models/whisper-base-Q8_0.gguf
 //
 // Reads an audio file, converts it to 16 kHz PCM (via ffmpeg), runs the recogniser,
 // and outputs timestamped JSONL to stdout.
@@ -91,11 +91,11 @@ Requires ffmpeg to be installed and available on $PATH.`,
 				// ── Initialise transcription engine ──────────────────
 				backend, _ := cmd.Flags().GetString("backend")
 				if !isRemoteBackend(backend) {
-					resolved, err := resolveModelPath(modelPath)
+					resolved, name, err := localEngine(modelPath, backend)
 					if err != nil {
-						return fmt.Errorf("model not found: %w (check ~/.gleann/models or run 'gleann-plugin-sound setup')", err)
+						return err
 					}
-					modelPath = resolved
+					modelPath, backend = resolved, name
 				}
 				log.Printf("[transcribe] loading engine: %s (backend: %s)", engineDescription(cmd, backend, modelPath), backend)
 				engine, err := newEngine(cmd, backend, modelPath)

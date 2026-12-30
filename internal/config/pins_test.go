@@ -37,42 +37,24 @@ func TestCatalogIsPinned(t *testing.T) {
 	}
 	n := 0
 	for _, m := range AllAvailableModels() {
-		if m.Retired != "" {
-			continue // explicit: retired entries have no upstream to pin
-		}
 		n++
-		if m.IsBundle() {
-			for _, bf := range m.BundleFiles {
-				check(m.Name+"/"+bf.Name, bf.URL, bf.SHA256)
-			}
-		} else {
-			check(m.Name, m.URL, m.SHA256)
-		}
+		check(m.Name, m.URL, m.SHA256)
 	}
-	if n < 27 {
+	if n < 9 {
 		t.Errorf("only %d catalog models", n)
 	}
 }
 
-// Every id of the catalog of v1.3.3 (3638f25) with its FileName.
+// The ids and file names of the catalog: an installation refers to a model by
+// both, so neither may change or disappear unnoticed.
 func TestCatalogIDsAndFileNamesStable(t *testing.T) {
 	want := map[string]string{
 		"silero-vad":               "silero_vad.onnx",
-		"silero-vad-gguf":          "silero-vad-v6.2-F32.gguf", // added since: the detector for the helper
-		"nemotron-3.5-asr-int4":    "nemotron-3.5-asr-int4-onnx",
+		"silero-vad-gguf":          "silero-vad-v6.2-F32.gguf",
 		"nemotron-3.5-asr-q8-gguf": "nemotron-3.5-asr-streaming-0.6b-Q8_0.gguf",
 		RecommendedRefineModel:     "Qwen3-ASR-1.7B-Q8_0.gguf",
 	}
-	for _, id := range []string{"tiny", "tiny.en", "base", "base.en", "small", "small.en", "medium", "medium.en", "large-v3-turbo",
-		"tiny-q5_1", "tiny.en-q5_1", "base-q5_1", "base.en-q5_1", "small-q5_1", "small.en-q5_1",
-		"medium-q5_0", "medium.en-q5_0", "large-v3-turbo-q5_0", "large-v3-turbo-q8_0"} {
-		want[id] = "ggml-" + id + ".bin"
-	}
-	for _, slug := range []string{"tiny.en", "tiny", "base.en", "base", "small.en", "small", "medium.en", "medium"} {
-		want["onnx-"+slug] = "whisper-" + slug + "-onnx"
-	}
-	// Added since: Whisper as GGUF for the tc backend.
-	for _, name := range []string{"whisper-base", "whisper-small", "whisper-large-v3-turbo"} {
+	for _, name := range []string{"whisper-tiny", "whisper-base", "whisper-small", "whisper-medium", "whisper-large-v3-turbo"} {
 		want[name+"-q8-gguf"] = name + "-Q8_0.gguf"
 	}
 	got := map[string]WhisperModel{}
@@ -80,7 +62,7 @@ func TestCatalogIDsAndFileNamesStable(t *testing.T) {
 		got[m.Name] = m
 	}
 	if len(got) != len(want) {
-		t.Errorf("catalog has %d models, v1.3.3 had %d", len(got), len(want))
+		t.Errorf("catalog has %d models, want %d", len(got), len(want))
 	}
 	for id, file := range want {
 		m, ok := got[id]
@@ -91,14 +73,46 @@ func TestCatalogIDsAndFileNamesStable(t *testing.T) {
 		if m.FileName != file {
 			t.Errorf("%s: FileName %q, want %q", id, m.FileName, file)
 		}
-		if strings.HasPrefix(id, "onnx-") || id == "nemotron-3.5-asr-int4" {
-			if m.BundleFiles[0].Name != "encoder.onnx" {
-				t.Errorf("%s: bundle layout changed", id)
+	}
+}
+
+// Every model file the catalog of v1.5 offered for the engines that no longer
+// exist has a successor in today's catalog, so an installation from then is
+// told what to download instead of only that its model is gone.
+func TestEveryRemovedModelHasASuccessor(t *testing.T) {
+	want := map[string]string{"nemotron-3.5-asr-int4-onnx": "nemotron-3.5-asr-q8-gguf"}
+	gguf := func(size string) string {
+		if size == "large-v3-turbo" {
+			return "whisper-large-v3-turbo-q8-gguf"
+		}
+		return "whisper-" + size + "-q8-gguf"
+	}
+	for _, id := range []string{"tiny", "tiny.en", "base", "base.en", "small", "small.en", "medium", "medium.en", "large-v3-turbo",
+		"tiny-q5_1", "tiny.en-q5_1", "base-q5_1", "base.en-q5_1", "small-q5_1", "small.en-q5_1",
+		"medium-q5_0", "medium.en-q5_0", "large-v3-turbo-q5_0", "large-v3-turbo-q8_0"} {
+		size, _, _ := strings.Cut(id, "-q")
+		want["ggml-"+id+".bin"] = gguf(strings.TrimSuffix(size, ".en"))
+	}
+	for _, slug := range []string{"tiny.en", "tiny", "base.en", "base", "small.en", "small", "medium.en", "medium"} {
+		want["whisper-"+slug+"-onnx"] = gguf(strings.TrimSuffix(slug, ".en"))
+	}
+	for file, id := range want {
+		for _, path := range []string{file, filepath.Join("some", "dir", file), filepath.Join("dir", file) + string(filepath.Separator)} {
+			m, ok := Successor(path)
+			if !ok || m.Name != id {
+				t.Errorf("Successor(%q) = %q, %v; want %q", path, m.Name, ok, id)
 			}
 		}
 	}
-	if m := got["onnx-base"]; len(m.BundleFiles) != 3 || m.BundleFiles[1].Name != "decoder.onnx" || m.BundleFiles[2].Name != "tokenizer.json" {
-		t.Errorf("onnx-base layout changed: %+v", m)
+	for _, m := range AllAvailableModels() {
+		if s, ok := Successor(ModelPath(m.FileName)); ok {
+			t.Errorf("%s is in the catalog and still gets a successor (%s)", m.FileName, s.Name)
+		}
+	}
+	for _, path := range []string{"", "my-own-model.gguf", "ggml-notes.txt", "whisper-custom-onnx", "ggml-custom.bin"} {
+		if s, ok := Successor(path); ok {
+			t.Errorf("Successor(%q) = %s", path, s.Name)
+		}
 	}
 }
 
@@ -167,30 +181,6 @@ func TestDownloadUnpinnedStillWorks(t *testing.T) {
 	}
 }
 
-func TestBundleDownloadFailsOnBadFileKeepsGoodOnes(t *testing.T) {
-	tmpHome(t)
-	enc, dec := []byte("encoder"), []byte("decoder")
-	srv := serveFiles(map[string][]byte{"/enc": enc, "/dec": []byte("bad"), "/tok": []byte("tok")})
-	defer srv.Close()
-	m := WhisperModel{Name: "b", FileName: "b-onnx", BundleFiles: []BundleFile{
-		{Name: "encoder.onnx", URL: srv.URL + "/enc", SHA256: sum(enc)},
-		{Name: "decoder.onnx", URL: srv.URL + "/dec", SHA256: sum(dec)},
-		{Name: "tokenizer.json", URL: srv.URL + "/tok", SHA256: sum([]byte("tok"))},
-	}}
-	err := DownloadModelWithProgress(m, nil)
-	if err == nil || !strings.Contains(err.Error(), "decoder.onnx") || !strings.Contains(err.Error(), sum(dec)) {
-		t.Fatalf("error: %v", err)
-	}
-	if _, e := os.Stat(ModelPath("b-onnx/encoder.onnx")); e != nil {
-		t.Error("verified earlier file should stay")
-	}
-	for _, f := range []string{"decoder.onnx", "decoder.onnx.tmp", "tokenizer.json"} {
-		if _, e := os.Stat(ModelPath("b-onnx/" + f)); e == nil {
-			t.Errorf("%s must not exist", f)
-		}
-	}
-}
-
 // Files already on disk are neither re-downloaded nor rejected, even when
 // they do not match the pin (a user's older or custom file).
 func TestExistingFilesAreLeftAlone(t *testing.T) {
@@ -198,9 +188,8 @@ func TestExistingFilesAreLeftAlone(t *testing.T) {
 	hits := 0
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { hits++; _, _ = w.Write([]byte("new")) }))
 	defer srv.Close()
-	_ = os.MkdirAll(filepath.Join(ModelsDir(), "b-onnx"), 0o755)
+	_ = os.MkdirAll(ModelsDir(), 0o755)
 	_ = os.WriteFile(ModelPath("x.bin"), []byte("old"), 0o644)
-	_ = os.WriteFile(ModelPath("b-onnx/encoder.onnx"), []byte("old"), 0o644)
 	pin := sum([]byte("new"))
 	var msgs []string
 	cb := func(p DownloadProgress) {
@@ -211,22 +200,16 @@ func TestExistingFilesAreLeftAlone(t *testing.T) {
 	if err := DownloadModelWithProgress(WhisperModel{FileName: "x.bin", URL: srv.URL, SHA256: pin}, cb); err != nil {
 		t.Fatal(err)
 	}
-	b := WhisperModel{FileName: "b-onnx", BundleFiles: []BundleFile{{Name: "encoder.onnx", URL: srv.URL, SHA256: pin}}}
-	if err := DownloadModelWithProgress(b, cb); err != nil {
-		t.Fatal(err)
-	}
 	if hits != 0 {
 		t.Errorf("%d requests for files that exist", hits)
 	}
-	for _, f := range []string{"x.bin", "b-onnx/encoder.onnx"} {
-		if got, _ := os.ReadFile(ModelPath(f)); string(got) != "old" {
-			t.Errorf("%s changed to %q", f, got)
-		}
+	if got, _ := os.ReadFile(ModelPath("x.bin")); string(got) != "old" {
+		t.Errorf("x.bin changed to %q", got)
 	}
-	if len(msgs) != 2 || !strings.Contains(msgs[0], "already exists, skipping") || !strings.Contains(msgs[1], "already exists, skipping") {
+	if len(msgs) != 1 || !strings.Contains(msgs[0], "already exists, skipping") {
 		t.Errorf("messages: %q", msgs)
 	}
-	if !IsModelDownloaded("x.bin") || !IsModelDownloaded("b-onnx") {
+	if !IsModelDownloaded("x.bin") {
 		t.Error("IsModelDownloaded changed behaviour")
 	}
 }
@@ -240,34 +223,30 @@ func TestSileroPathAndEnvUnchanged(t *testing.T) {
 
 func TestVerifyModelStates(t *testing.T) {
 	tmpHome(t)
-	_ = os.MkdirAll(filepath.Join(ModelsDir(), "b-onnx"), 0o755)
-	_ = os.WriteFile(ModelPath("b-onnx/encoder.onnx"), []byte("enc"), 0o644)
-	_ = os.WriteFile(ModelPath("b-onnx/decoder.onnx"), []byte("wrong"), 0o644)
-	_ = os.WriteFile(ModelPath("b-onnx/tokenizer.json"), []byte("tok"), 0o644)
-	m := WhisperModel{Name: "b", FileName: "b-onnx", BundleFiles: []BundleFile{
-		{Name: "encoder.onnx", SHA256: sum([]byte("enc"))},
-		{Name: "decoder.onnx", SHA256: sum([]byte("dec"))},
-		{Name: "tokenizer.json"},
-		{Name: "joint.onnx", SHA256: sum([]byte("j"))},
-	}}
-	got := map[string]FileCheck{}
-	for _, c := range VerifyModel(m) {
-		got[filepath.Base(c.File)] = c
-	}
-	want := map[string]string{"encoder.onnx": VerifyOK, "decoder.onnx": VerifyMismatch, "tokenizer.json": VerifyUnpinned, "joint.onnx": VerifyMissing}
-	for f, st := range want {
-		if got[f].Status != st {
-			t.Errorf("%s: %s, want %s", f, got[f].Status, st)
+	_ = os.MkdirAll(ModelsDir(), 0o755)
+	_ = os.WriteFile(ModelPath("ok.gguf"), []byte("enc"), 0o644)
+	_ = os.WriteFile(ModelPath("bad.gguf"), []byte("wrong"), 0o644)
+	_ = os.WriteFile(ModelPath("own.gguf"), []byte("tok"), 0o644)
+	for _, tc := range []struct{ file, pin, want string }{
+		{"ok.gguf", sum([]byte("enc")), VerifyOK},
+		{"bad.gguf", sum([]byte("dec")), VerifyMismatch},
+		{"own.gguf", "", VerifyUnpinned},
+		{"absent.gguf", sum([]byte("j")), VerifyMissing},
+	} {
+		got := VerifyModel(WhisperModel{Name: tc.file, FileName: tc.file, SHA256: tc.pin})
+		if len(got) != 1 || got[0].Status != tc.want {
+			t.Errorf("%s: %+v, want %s", tc.file, got, tc.want)
+			continue
+		}
+		if tc.want == VerifyMismatch && (got[0].Got != sum([]byte("wrong")) || got[0].Want != tc.pin) {
+			t.Errorf("mismatch details: %+v", got[0])
 		}
 	}
-	if d := got["decoder.onnx"]; d.Got != sum([]byte("wrong")) || d.Want != sum([]byte("dec")) {
-		t.Errorf("mismatch details: %+v", d)
-	}
 	// Verification is read-only.
-	if _, err := os.Stat(ModelPath("b-onnx/decoder.onnx")); err != nil {
+	if _, err := os.Stat(ModelPath("bad.gguf")); err != nil {
 		t.Error("verify removed a file")
 	}
-	if _, err := os.Stat(ModelPath("b-onnx/joint.onnx")); err == nil {
+	if _, err := os.Stat(ModelPath("absent.gguf")); err == nil {
 		t.Error("verify created a file")
 	}
 }
@@ -379,18 +358,6 @@ func TestDownloadedFileIsWorldReadable(t *testing.T) {
 	}
 }
 
-func TestRetiredPartialBundleNamesMissingFiles(t *testing.T) {
-	tmpHome(t)
-	m := FindModel("onnx-medium")
-	_ = os.MkdirAll(ModelPath(m.FileName), 0o755)
-	_ = os.WriteFile(ModelPath(m.FileName+"/encoder.onnx"), []byte("x"), 0o644)
-	err := DownloadModelWithProgress(*m, nil)
-	if err == nil || !strings.Contains(err.Error(), "decoder.onnx") || !strings.Contains(err.Error(), "tokenizer.json") ||
-		strings.Contains(err.Error(), "encoder.onnx") || strings.Contains(err.Error(), "keeps working") || !strings.Contains(err.Error(), "no longer available") {
-		t.Errorf("error: %v", err)
-	}
-}
-
 // The files raw/master served before the pin are "older", not damaged.
 func TestSileroHistoricalFilesAreOlder(t *testing.T) {
 	pin := SileroVADModel().SHA256
@@ -407,73 +374,4 @@ func TestSileroHistoricalFilesAreOlder(t *testing.T) {
 	if st := classify("silero_vad.onnx", sum([]byte("other")), pin); st != VerifyMismatch {
 		t.Errorf("unknown file: %s", st)
 	}
-}
-
-func TestRetiredModels(t *testing.T) {
-	tmpHome(t)
-	for _, id := range []string{"onnx-medium", "onnx-medium.en"} {
-		m := FindModel(id)
-		if m == nil || m.Retired == "" || !m.IsBundle() {
-			t.Fatalf("%s: %+v", id, m)
-		}
-		for _, bf := range m.BundleFiles {
-			if bf.URL != "" || bf.SHA256 != "" {
-				t.Errorf("%s/%s should have neither URL nor pin", id, bf.Name)
-			}
-		}
-		// Not installed: download is refused with the reason and creates nothing.
-		err := DownloadModelWithProgress(*m, nil)
-		if err == nil || !strings.Contains(err.Error(), "no longer available (HTTP 401)") || !strings.Contains(err.Error(), "encoder.onnx") {
-			t.Errorf("%s: download error %v", id, err)
-		}
-		if _, e := os.Stat(ModelPath(m.FileName)); e == nil {
-			t.Errorf("%s: refused download created the bundle directory", id)
-		}
-		// Catalog: blocked while missing.
-		var got *settingsModel
-		for _, sm := range Catalog().List() {
-			if sm.ID == id {
-				sm := sm
-				got = &settingsModel{sm.Installed, sm.Blocked}
-			}
-		}
-		if got == nil || got.installed || got.blocked == "" {
-			t.Errorf("%s catalog before install: %+v", id, got)
-		}
-		// Installed copy: listed as installed, not blocked, "download" is a skip, verify says unpinned.
-		dir := ModelPath(m.FileName)
-		_ = os.MkdirAll(dir, 0o755)
-		for _, bf := range m.BundleFiles {
-			_ = os.WriteFile(filepath.Join(dir, bf.Name), []byte("x"), 0o644)
-		}
-		got = nil
-		for _, sm := range Catalog().List() {
-			if sm.ID == id {
-				sm := sm
-				got = &settingsModel{sm.Installed, sm.Blocked}
-			}
-		}
-		if got == nil || !got.installed || got.blocked != "" {
-			t.Errorf("%s catalog after install: %+v", id, got)
-		}
-		if err := DownloadModelWithProgress(*m, nil); err != nil {
-			t.Errorf("%s: installed copy: %v", id, err)
-		}
-		if err := RegisterModel(*m); err != nil {
-			t.Error(err)
-		}
-		for _, c := range VerifyModel(*m) {
-			if c.Status != VerifyUnpinned {
-				t.Errorf("%s/%s: %s", id, c.File, c.Status)
-			}
-		}
-	}
-	if c := Load(); c == nil || len(c.Models) != 2 || BackendForModel(c.Models[0]) != "onnx" {
-		t.Errorf("registered: %+v", c)
-	}
-}
-
-type settingsModel struct {
-	installed bool
-	blocked   string
 }

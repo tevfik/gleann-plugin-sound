@@ -43,8 +43,8 @@ func openSetting(t *testing.T, m SetupModel, phase setupPhase) SetupModel {
 
 var threeModels = []config.ModelEntry{
 	{Name: "nemotron-3.5-asr-q8-gguf", Path: "/m/nemotron.gguf"},
-	{Name: "base", Path: "/m/ggml-base.bin"},
-	{Name: "small", Path: "/m/ggml-small.bin"},
+	{Name: "whisper-base-q8-gguf", Path: "/m/whisper-base.gguf"},
+	{Name: "whisper-small-q8-gguf", Path: "/m/whisper-small.gguf"},
 }
 
 // "Save & Exit" without touching anything keeps every setting, also those the
@@ -52,10 +52,10 @@ var threeModels = []config.ModelEntry{
 func TestSetupSaveKeepsValuesItDoesNotOffer(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	for name, cfg := range map[string]config.Config{
-		"remote backend": {Backend: "openai", RemoteURL: "http://localhost:8000", DefaultModel: "/m/ggml-base.bin", Models: threeModels},
-		"other language": {Backend: "whisper", Language: "nl", DefaultModel: "/m/ggml-base.bin", Models: threeModels},
-		"own model file": {Backend: "whisper", DefaultModel: "/elsewhere/my.bin", Models: threeModels},
-		"no model list":  {Backend: "whisper", DefaultModel: "/elsewhere/my.bin"},
+		"remote backend": {Backend: "openai", RemoteURL: "http://localhost:8000", DefaultModel: "/m/whisper-base.gguf", Models: threeModels},
+		"other language": {Backend: "tc", Language: "nl", DefaultModel: "/m/whisper-base.gguf", Models: threeModels},
+		"own model file": {Backend: "tc", DefaultModel: "/elsewhere/my.gguf", Models: threeModels},
+		"no model list":  {Backend: "tc", DefaultModel: "/elsewhere/my.gguf"},
 	} {
 		cfg.Completed = true
 		got := openSetting(t, NewSetupModel(&cfg), phaseSummary).Result()
@@ -69,20 +69,20 @@ func TestSetupSaveKeepsValuesItDoesNotOffer(t *testing.T) {
 // default one, and only Enter may change it.
 func TestSetupDefaultModelCursor(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
-	cfg := &config.Config{Completed: true, Backend: "whisper", DefaultModel: "/m/ggml-base.bin", Models: threeModels}
+	cfg := &config.Config{Completed: true, Backend: "tc", DefaultModel: "/m/whisper-base.gguf", Models: threeModels}
 	open := func() SetupModel { return openSetting(t, NewSetupModel(cfg), phaseDefaultModel) }
 	if got := pressSetup(open(), keyEnter).buildConfig().DefaultModel; got != cfg.DefaultModel {
 		t.Errorf("enter on the unchanged row saved %q, want %q", got, cfg.DefaultModel)
 	}
-	if got := pressSetup(open(), keyDown, keyEnter).buildConfig().DefaultModel; got != "/m/ggml-small.bin" {
-		t.Errorf("the second row saved %q", got)
+	if got := pressSetup(open(), keyDown, keyEnter).buildConfig().DefaultModel; got != "/m/whisper-small.gguf" {
+		t.Errorf("the row below saved %q", got)
 	}
 	if got := pressSetup(open(), keyDown, keyEsc).buildConfig().DefaultModel; got != cfg.DefaultModel {
 		t.Errorf("esc saved %q, want %q", got, cfg.DefaultModel)
 	}
 	// Confirming the backend that is already set is not a change either.
 	cfg2 := *cfg
-	cfg2.DefaultModel = "/m/ggml-small.bin"
+	cfg2.Backend, cfg2.DefaultModel = "openai", "/m/whisper-small.gguf"
 	if got := pressSetup(openSetting(t, NewSetupModel(&cfg2), phaseBackend), keyEnter).buildConfig().DefaultModel; got != cfg2.DefaultModel {
 		t.Errorf("enter on the unchanged backend saved the model %q, want %q", got, cfg2.DefaultModel)
 	}
@@ -137,15 +137,43 @@ func TestSettingsMenuRefusesAnUnusableHotkey(t *testing.T) {
 // The cursor never stands on a row that is not shown.
 func TestSetupOverviewSkipsHiddenRows(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
-	m := NewSetupModel(&config.Config{Completed: true, Backend: "whisper"})
+	m := NewSetupModel(&config.Config{Completed: true, Backend: "tc"})
 	for range overviewItems {
-		if overviewItems[m.overviewCursor].phase == phaseExecutionProvider {
-			t.Fatal("the cursor is on the hidden execution provider row")
+		if overviewItems[m.overviewCursor].phase == phaseBackend {
+			t.Fatal("the cursor is on the backend row, which is hidden without a server to choose")
 		}
 		m = pressSetup(m, keyDown)
 	}
 	if overviewItems[m.overviewCursor].phase != phaseSummary {
 		t.Error("the last row was not reached")
+	}
+}
+
+// Without a server there is one backend, so the wizard does not ask; with
+// one it does. A model of an engine that no longer exists is not offered as
+// the default.
+func TestSetupBackendStepNeedsAChoice(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	m := NewSetupModel(nil)
+	m.phase = phaseModelSelect
+	m.advanceOnboarding()
+	if m.phase != phaseDefaultModel {
+		t.Errorf("after the models comes phase %d, want the default model", m.phase)
+	}
+	if !m.goBackOnboarding() || m.phase != phaseModelSelect {
+		t.Errorf("back from the default model leads to phase %d", m.phase)
+	}
+	s := NewSetupModel(&config.Config{Backend: "openai"})
+	s.phase = phaseModelSelect
+	s.advanceOnboarding()
+	if s.phase != phaseBackend {
+		t.Errorf("with a server: phase %d, want the backend step", s.phase)
+	}
+
+	old := &config.Config{Completed: true, DefaultModel: "/m/ggml-base.bin", Models: []config.ModelEntry{
+		{Name: "base", Path: "/m/ggml-base.bin"}, {Name: "whisper-small-q8-gguf", Path: "/m/whisper-small.gguf"}}}
+	if got := NewSetupModel(old).buildConfig(); got.DefaultModel != "/m/whisper-small.gguf" || got.Backend != "tc" {
+		t.Errorf("saved model %q with backend %q", got.DefaultModel, got.Backend)
 	}
 }
 

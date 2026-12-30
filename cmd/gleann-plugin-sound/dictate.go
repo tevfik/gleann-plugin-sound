@@ -48,12 +48,12 @@ func newDictateCmd() *cobra.Command {
 		Long: `Push-to-talk voice dictation.
 
 Registers a global hotkey. Hold it and speak; the recognised words are typed
-into the focused window as keystrokes. With a streaming backend (tc,
-nemotron) words appear about a second after you say them; with whisper or
-onnx the text is typed in chunks / when you release the key.
+into the focused window as keystrokes. With a streaming model (Nemotron)
+words appear about a second after you say them; with any other model, or a
+server (openai backend), each phrase is typed after the pause that ends it.
 
 If a refine model is configured (refine_model in sound.json or --refine-model)
-the streaming backends switch to accurate mode: after each pause the
+a streaming model switches to accurate mode: after each pause the
 utterance is re-checked by Qwen3-ASR and that text is typed instead of the
 live words. It is much more accurate on conversational speech, at the cost of
 text appearing in phrases after you pause. --refine-model=off restores
@@ -64,7 +64,7 @@ written by 'gleann-plugin-sound tui'. Flags override them.
 
 Requirements:
   - A microphone reachable through PulseAudio/PipeWire (Linux), CoreAudio or WASAPI
-  - A model for the chosen backend (see 'gleann-plugin-sound tui')
+  - A model and gleann-asr-helper, or a server (see 'gleann-plugin-sound tui')
   - Linux: read access to /dev/input (add yourself to the 'input' group and
     log in again) and an X11 session for keystroke injection (DISPLAY must be set)
   - macOS: Accessibility permission for the terminal
@@ -96,11 +96,11 @@ Press Ctrl+C to exit.`,
 				return err
 			}
 			if !isRemoteBackend(backend) {
-				resolved, err := resolveModelPath(modelPath)
+				resolved, name, err := localEngine(modelPath, backend)
 				if err != nil {
-					return fmt.Errorf("model not found: %w (check ~/.gleann/models or run 'gleann-plugin-sound setup')", err)
+					return err
 				}
-				modelPath = resolved
+				modelPath, backend = resolved, name
 			}
 
 			releaseLock, lockErr := acquireDictateLock()
@@ -482,11 +482,7 @@ func dictateLoopStreaming(
 		}
 
 		// ── Run streaming pipeline in background ───────────────
-		pipeCfg := pipeline.DefaultConfig()
-		if backend == "onnx" || backend == "nemotron" {
-			pipeCfg = pipeline.ONNXConfig()
-		}
-		pipe := pipeline.NewStreamingPipeline(engine, vad, pipeCfg)
+		pipe := pipeline.NewStreamingPipeline(engine, vad, pipeline.DefaultConfig())
 
 		// Pipeline uses parent ctx — NOT captureCtx — so it can still
 		// flush remaining audio after capture is stopped.

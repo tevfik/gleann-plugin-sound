@@ -109,14 +109,14 @@ func IsNewer(current, latest string) (newer, ok bool) {
 
 // AssetName is the release asset for a build flavour on this platform, as
 // release.yml names it: gleann-plugin-sound[-<flavor>]-<tag>-<os>-<arch>.tar.gz,
-// or .zip for Windows. The plain whisper build has no flavour infix.
+// or .zip for Windows. The plain build has no flavour infix.
 func AssetName(binary, flavor, tag string) string {
 	return assetName(binary, flavor, tag, runtime.GOOS, runtime.GOARCH)
 }
 
 func assetName(binary, flavor, tag, goos, goarch string) string {
 	infix := ""
-	if flavor != "" && flavor != "whisper" {
+	if flavor != "" && flavor != "plain" {
 		infix = "-" + flavor
 	}
 	ext := ".tar.gz"
@@ -127,8 +127,8 @@ func assetName(binary, flavor, tag, goos, goarch string) string {
 }
 
 // pickAsset finds the asset of the same flavour as the running binary. It
-// never substitutes another flavour: a "whisper,onnx" build swapped for a
-// plain onnx one would silently lose backends.
+// never substitutes another flavour: an onnx build swapped for a plain one
+// would silently lose speaker names.
 func pickAsset(rel *Release, binary, flavor string) (Asset, error) {
 	want := AssetName(binary, flavor, rel.Tag)
 	for _, a := range rel.Assets {

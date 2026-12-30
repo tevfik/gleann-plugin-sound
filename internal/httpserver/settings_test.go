@@ -96,7 +96,7 @@ func TestSettingsGetDescribesFormWithCurrentValues(t *testing.T) {
 func TestSettingsPutSavesAndKeepsOtherConfig(t *testing.T) {
 	ts, _ := settingsServer(t, "")
 	resp := put(t, ts.URL+"/settings", map[string]any{
-		"language": "en", "backend": "whisper", "hotkey": "Ctrl+Alt+K", "audio_source": "mic", "speaker_threshold": 0.5,
+		"language": "en", "backend": "tc", "hotkey": "Ctrl+Alt+K", "audio_source": "mic", "speaker_threshold": 0.5,
 	}, "application/json")
 	if resp.StatusCode != 200 {
 		t.Fatalf("PUT status %d", resp.StatusCode)
@@ -110,7 +110,7 @@ func TestSettingsPutSavesAndKeepsOtherConfig(t *testing.T) {
 		t.Errorf("response = %+v", out)
 	}
 	cfg := config.Load()
-	// whisper and mic are the defaults, stored as "" so a later default applies.
+	// tc and mic are the defaults, stored as "" so a later default applies.
 	if cfg.Language != "en" || cfg.Backend != "" || cfg.Hotkey != "ctrl+alt+k" || cfg.AudioSource != "" || cfg.SpeakerThreshold != 0.5 {
 		t.Errorf("config not updated: %+v", cfg)
 	}

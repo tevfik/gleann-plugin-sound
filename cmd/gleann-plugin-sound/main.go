@@ -26,11 +26,8 @@ import (
 	"github.com/tevfik/gleann-plugin-sound/internal/tui"
 
 	// Register backends — import for side-effect init().
-	_ "github.com/tevfik/gleann-plugin-sound/internal/nemotron"
-	_ "github.com/tevfik/gleann-plugin-sound/internal/onnx"
 	_ "github.com/tevfik/gleann-plugin-sound/internal/remote"
 	_ "github.com/tevfik/gleann-plugin-sound/internal/tcasr"
-	_ "github.com/tevfik/gleann-plugin-sound/internal/whisper"
 
 	"github.com/tevfik/gleann-plugin-sound/internal/core"
 )
@@ -57,11 +54,9 @@ delivers transcriptions as CLI output, as injected keystrokes (voice
 dictation), or over HTTP/WebSocket to gleann and other clients.
 
 Audio is processed locally unless you pick the openai backend. Backends:
-  whisper    whisper.cpp (GGML models, CPU)
-  onnx       Whisper on ONNX Runtime (CPU/GPU)
-  nemotron   Nemotron 3.5 streaming, int4 ONNX (real time)
-  tc         Nemotron 3.5 streaming, GGUF Q8 via the gleann-asr-helper
-             sidecar (real time, most accurate live backend)
+  tc         a GGUF model on this machine, run by the gleann-asr-helper
+             sidecar: Nemotron 3.5 streaming (words as you speak), Whisper,
+             or any other model transcribe.cpp loads (the default)
   openai     a server you run that speaks OpenAI's /v1/audio/transcriptions
              (vLLM, Speaches, OpenVINO...); the only backend that sends audio
              off this machine
@@ -82,30 +77,26 @@ Common tasks:
 	}
 
 	// The defaults come from sound.json.
-	defaultModel, defaultBackend, defaultProvider := savedDefaults(config.Load())
+	defaultModel, defaultBackend := savedDefaults(config.Load())
 
 	// Persistent flags shared by all subcommands.
 	root.PersistentFlags().String("model", defaultModel,
-		"Path to the model: a Whisper GGML file (whisper), an ONNX model directory (onnx, nemotron) or a GGUF file (tc)")
+		"Path to the model, a GGUF file (tc backend)")
 	root.PersistentFlags().String("backend", defaultBackend,
-		"Transcription backend: whisper, onnx, nemotron, tc or openai (default: backend in sound.json, else whisper)")
+		"Transcription backend: tc or openai (default: backend in sound.json, else tc)")
 	root.PersistentFlags().String("remote-url", "",
 		"openai backend: base URL of a server with /v1/audio/transcriptions (env GLEANN_SOUND_REMOTE_URL, sound.json remote_url)")
 	root.PersistentFlags().String("remote-model", "",
 		"openai backend: model name on that server (env GLEANN_SOUND_REMOTE_MODEL, sound.json remote_model); the API key comes from GLEANN_SOUND_REMOTE_API_KEY or sound.json, never a flag")
-	root.PersistentFlags().String("provider", defaultProvider,
-		"ONNX execution provider for onnx and nemotron: auto (CUDA when available), cuda, cpu")
+	// Services and plugin entries written by older versions may still pass it.
+	root.PersistentFlags().String("provider", "", "")
+	_ = root.PersistentFlags().MarkDeprecated("provider", "the ONNX engines it configured no longer exist; it is ignored")
 	root.PersistentFlags().Bool("verbose", false,
 		"Enable verbose / debug logging")
 
-	// Apply execution provider before any subcommand runs.
 	root.PersistentPreRun = func(cmd *cobra.Command, args []string) {
 		core.AnnounceLogText()
-		provider, _ := cmd.Flags().GetString("provider")
-		if provider != "" {
-			// Import is already done via init(); set the provider for ONNX engine.
-			setONNXProvider(provider)
-		}
+		adoptSuccessors(cmd)
 	}
 
 	// Shell completions installed by the TUI come from cobra, so they always

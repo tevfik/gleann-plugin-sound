@@ -825,7 +825,7 @@ func (s *Server) handleConvert(w http.ResponseWriter, r *http.Request) {
 	// Optional per-request language: a form field "language" (a code such as
 	// "tr", a candidate list such as "tr,en", or "auto") overrides the
 	// server's language for this request. Only engines that take the language
-	// per call honour it (whisper, and the remote openai backend); the others,
+	// per call honour it (a Whisper model, and the remote openai backend); the others,
 	// and the refiner path, fix the language when they start and ignore the
 	// field. The answer names the language actually used.
 	reqLang, langErr := requestLanguage(up.value("language"))
@@ -920,7 +920,7 @@ func (s *Server) handleConvert(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		// One file at a time: the whisper engine is NOT thread-safe.
+		// One file at a time: an engine is not safe for concurrent use.
 		if !acquire(r.Context(), w, s.inferSlot) {
 			return
 		}

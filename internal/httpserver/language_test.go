@@ -18,7 +18,7 @@ import (
 	"github.com/tevfik/gleann-plugin-sound/internal/core"
 )
 
-// fixedEngine fixes its language when it starts (tc, openai, nemotron, onnx):
+// fixedEngine fixes its language when it starts (a streaming model):
 // it has no per-call language. lang is deliberately unsynchronised, like the
 // real backends' field, so -race catches any /convert that writes it while a
 // /live-like reader runs.
@@ -42,7 +42,7 @@ func (e *fixedEngine) TranscribeFile(context.Context, string) ([]core.Segment, e
 func (e *fixedEngine) SetLanguage(l string) { e.lang = l; e.setCalls++ }
 func (e *fixedEngine) Close() error         { return nil }
 
-// perCallEngine takes the language per call, like whisper. It records the
+// perCallEngine takes the language per call, like a Whisper model. It records the
 // language of each call; "<default>" is a call through TranscribeFile.
 type perCallEngine struct {
 	fixedEngine
@@ -359,7 +359,7 @@ func TestConvertDetectionSkipsLeadingSilence(t *testing.T) {
 	}
 }
 
-// detectingEngine names the language it heard, like whisper.
+// detectingEngine names the language it heard, like a Whisper model.
 type detectingEngine struct{ perCallEngine }
 
 func (e *detectingEngine) TranscribeFile(ctx context.Context, path string) ([]core.Segment, error) {

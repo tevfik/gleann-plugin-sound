@@ -10,14 +10,14 @@ import (
 	"github.com/tevfik/gleann-plugin-sound/internal/config"
 )
 
-// savedDefaults returns the default --model, --backend and --provider: what
+// savedDefaults returns the default --model and --backend: what
 // sound.json names, else the built-in ones. A setting counts as soon as it is
 // in the file, also before the setup wizard marked the file completed: the
 // settings form and an editor write it without that mark.
-func savedDefaults(cfg *config.Config) (model, backend, provider string) {
-	model, backend, provider = config.FallbackModelPath(), "whisper", "auto"
+func savedDefaults(cfg *config.Config) (model, backend string) {
+	model, backend = config.FallbackModelPath(), config.DefaultBackend
 	if cfg == nil {
-		return model, backend, provider
+		return model, backend
 	}
 	if cfg.DefaultModel != "" {
 		model = cfg.DefaultModel
@@ -25,10 +25,7 @@ func savedDefaults(cfg *config.Config) (model, backend, provider string) {
 	if cfg.Backend != "" {
 		backend = cfg.Backend
 	}
-	if cfg.ExecutionProvider != "" {
-		provider = cfg.ExecutionProvider
-	}
-	return model, backend, provider
+	return model, backend
 }
 
 // serveEngine returns the model and backend plugin-serve runs: the flags (whose
@@ -62,7 +59,7 @@ func addLanguageFlag(cmd *cobra.Command) {
 // of the file would do nothing.
 func explicitSettings(cmd *cobra.Command) []string {
 	var args []string
-	for _, name := range []string{"model", "backend", "language", "provider", "remote-url", "remote-model"} {
+	for _, name := range []string{"model", "backend", "language", "remote-url", "remote-model"} {
 		f := cmd.Flags().Lookup(name)
 		if f == nil || !f.Changed {
 			continue
@@ -97,7 +94,6 @@ func overriddenSettings(cmd *cobra.Command, cfg *config.Config) []string {
 		{"language", "language", language},
 		{"model", "default_model", cfg.DefaultModel},
 		{"backend", "backend", cfg.Backend},
-		{"provider", "execution_provider", cfg.ExecutionProvider},
 		{"refine-model", "refine_model", cfg.RefineModel},
 	} {
 		f := cmd.Flags().Lookup(s.flag)

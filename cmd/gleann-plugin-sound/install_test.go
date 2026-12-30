@@ -63,10 +63,9 @@ func TestInstallPreservesOtherPlugins(t *testing.T) {
 // --model/--backend flags the root command gives it, using the same defaults.
 func installCmdWithRootFlags() *cobra.Command {
 	cmd := newInstallPluginCmd()
-	model, backend, provider := savedDefaults(config.Load())
+	model, backend := savedDefaults(config.Load())
 	cmd.Flags().String("model", model, "")
 	cmd.Flags().String("backend", backend, "")
-	cmd.Flags().String("provider", provider, "")
 	return cmd
 }
 
@@ -152,11 +151,11 @@ func TestInstallExplicitFlagsOverrideConfig(t *testing.T) {
 	writeSoundConfig(t, home, string(cfg))
 
 	cmd := installCmdWithRootFlags()
-	want := filepath.Join(home, "b.bin")
+	want := filepath.Join(home, "b.gguf")
 	if err := cmd.Flags().Set("model", want); err != nil {
 		t.Fatal(err)
 	}
-	if err := cmd.Flags().Set("backend", "whisper"); err != nil {
+	if err := cmd.Flags().Set("backend", "openai"); err != nil {
 		t.Fatal(err)
 	}
 	if err := installPlugin(cmd, 8767); err != nil {
@@ -166,8 +165,8 @@ func TestInstallExplicitFlagsOverrideConfig(t *testing.T) {
 	if v := flagValue(got, "--model"); v != want {
 		t.Errorf("--model = %q, want %q (command %v)", v, want, got)
 	}
-	if v := flagValue(got, "--backend"); v != "whisper" {
-		t.Errorf("--backend = %q, want whisper (command %v)", v, got)
+	if v := flagValue(got, "--backend"); v != "openai" {
+		t.Errorf("--backend = %q, want openai (command %v)", v, got)
 	}
 	if n := strings.Count(strings.Join(got, " "), "--model"); n != 1 {
 		t.Errorf("want one --model, got %d: %v", n, got)
@@ -183,27 +182,30 @@ func TestServePicksSoleDownloadedModel(t *testing.T) {
 	t.Setenv("USERPROFILE", home)
 	gguf := filepath.Join(home, "nemotron-3.5-asr-streaming-0.6b-Q8_0.gguf")
 	_ = os.WriteFile(gguf, []byte("x"), 0o644)
-	bin := filepath.Join(home, "ggml-small-q5_1.bin")
+	bin := filepath.Join(home, "whisper-small-Q8_0.gguf")
+	old := filepath.Join(home, "ggml-small-q5_1.bin") // of an engine that no longer exists: never picked
+	_ = os.WriteFile(old, []byte("x"), 0o644)
 	cfg := &config.Config{Models: []config.ModelEntry{
 		{Name: "nemotron-3.5-asr-q8-gguf", Path: gguf},
-		{Name: "small-q5_1", Path: bin}, // not on disk
+		{Name: "small-q5_1", Path: old},
+		{Name: "whisper-small-q8-gguf", Path: bin}, // not on disk
 	}}
 	if m, b := serveEngine(installCmdWithRootFlags(), cfg); m != gguf || b != "tc" {
 		t.Errorf("sole model: %q %q, want %q tc", m, b, gguf)
 	}
 	flagged := installCmdWithRootFlags()
 	_ = flagged.Flags().Set("model", bin)
-	if m, b := serveEngine(flagged, cfg); m != bin || b != "whisper" {
-		t.Errorf("--model: %q %q, want %q whisper", m, b, bin)
+	if m, b := serveEngine(flagged, cfg); m != bin || b != "tc" {
+		t.Errorf("--model: %q %q, want %q tc", m, b, bin)
 	}
 	other := installCmdWithRootFlags()
-	_ = other.Flags().Set("backend", "whisper")
-	if m, b := serveEngine(other, cfg); m != config.FallbackModelPath() || b != "whisper" {
-		t.Errorf("--backend whisper: %q %q, want the default model", m, b)
+	_ = other.Flags().Set("backend", "openai")
+	if m, b := serveEngine(other, cfg); m != config.FallbackModelPath() || b != "openai" {
+		t.Errorf("--backend openai: %q %q, want the default model", m, b)
 	}
 	// A second usable model makes the choice ambiguous.
 	_ = os.WriteFile(bin, []byte("x"), 0o644)
-	if m, b := serveEngine(installCmdWithRootFlags(), cfg); m != config.FallbackModelPath() || b != "whisper" {
+	if m, b := serveEngine(installCmdWithRootFlags(), cfg); m != config.FallbackModelPath() || b != "tc" {
 		t.Errorf("two models: %q %q, want the default", m, b)
 	}
 }

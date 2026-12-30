@@ -2,7 +2,6 @@ package tui
 
 import (
 	"fmt"
-	"runtime"
 	"strings"
 
 	"github.com/charmbracelet/bubbles/spinner"
@@ -14,8 +13,11 @@ import (
 // ── Wizard phases ──────────────────────────────────────────────
 //
 // Onboarding order:
-//   preset → models → download → backend → exec provider → default model →
-//   language → refine model → hotkey → output → audio source → summary
+//   preset → models → download → (backend) → default model → language →
+//   refine model → hotkey → output → audio source → summary
+//
+// The backend step is shown only to those who have a server (openai) set up
+// in Settings; everyone else has the one local backend.
 //
 // Reconfiguration (cfg.Completed):
 //   overview → (jump to any phase) → overview
@@ -23,20 +25,18 @@ import (
 type setupPhase int
 
 const (
-	phaseOverview          setupPhase = iota // settings overview (reconfigure mode)
-	phaseModelSelect                         // select models to download
-	phaseDownloading                         // downloading models
-	phaseBackend                             // backend selection (whisper / onnx / nemotron / tc)
-	phaseExecutionProvider                   // ONNX execution provider (auto / cuda / cpu)
-	phasePipInstall                          // pip install onnxruntime-gpu prompt
-	phaseDefaultModel                        // choose default model
-	phaseLanguage                            // language selection
-	phaseHotkey                              // hotkey configuration
-	phaseOutput                              // output directory for transcriptions
-	phaseAudioSource                         // audio source selection (mic / speaker / both)
-	phaseSummary                             // summary & confirm
-	phasePreset                              // recommended / lightweight / custom (fresh setup)
-	phaseRefine                              // refine model (accuracy), live backends only
+	phaseOverview     setupPhase = iota // settings overview (reconfigure mode)
+	phaseModelSelect                    // select models to download
+	phaseDownloading                    // downloading models
+	phaseBackend                        // backend selection (tc / openai)
+	phaseDefaultModel                   // choose default model
+	phaseLanguage                       // language selection
+	phaseHotkey                         // hotkey configuration
+	phaseOutput                         // output directory for transcriptions
+	phaseAudioSource                    // audio source selection (mic / speaker / both)
+	phaseSummary                        // summary & confirm
+	phasePreset                         // recommended / lightweight / custom (fresh setup)
+	phaseRefine                         // refine model (accuracy), local backend only
 )
 
 // onboardingOrder defines the sequential phase order for first-time setup.
@@ -46,8 +46,6 @@ var onboardingOrder = []setupPhase{
 	phaseModelSelect,
 	phaseDownloading,
 	phaseBackend,
-	phaseExecutionProvider,
-	phasePipInstall,
 	phaseDefaultModel,
 	phaseLanguage,
 	phaseRefine,
@@ -69,15 +67,6 @@ type downloadProgressMsg struct {
 	model    config.WhisperModel
 }
 
-type onnxRTDownloadDoneMsg struct {
-	err error
-}
-
-type pipInstallDoneMsg struct {
-	libPath string
-	err     error
-}
-
 // ── Overview items ─────────────────────────────────────────────
 
 type overviewItem struct {
@@ -88,7 +77,6 @@ type overviewItem struct {
 var overviewItems = []overviewItem{
 	{"Models & Downloads", phaseModelSelect},
 	{"Backend", phaseBackend},
-	{"Execution Provider", phaseExecutionProvider},
 	{"Default Model", phaseDefaultModel},
 	{"Language", phaseLanguage},
 	{"Refine Model", phaseRefine},
@@ -126,8 +114,6 @@ type SetupModel struct {
 
 	progressCh      chan config.DownloadProgress
 	currentFile     string
-	fileIndex       int
-	totalFiles      int
 	bytesRead       int64
 	totalBytes      int64
 	percent         float64
@@ -157,10 +143,6 @@ type SetupModel struct {
 	// Output directory.
 	outputDir     string // output directory for transcription files
 	outputEditing bool   // user is editing the path
-
-	// Execution provider (ONNX).
-	providerOptions []string // available providers (auto, cuda, cpu)
-	providerCursor  int      // cursor position
 
 	// Audio source.
 	audioSourceOptions []string // available sources (mic, speaker, both)
@@ -230,17 +212,8 @@ func NewSetupModel(existingCfg *config.Config) SetupModel {
 	s.Spinner = spinner.Dot
 	s.Style = lipgloss.NewStyle().Foreground(ColorSecondary)
 
-	available := config.AvailableModels()
-	// Append ONNX Runtime models.
-	for _, m := range config.AvailableONNXModels() {
-		if m.Retired != "" && !config.IsModelDownloaded(m.FileName) {
-			continue // no longer downloadable and not installed: nothing to offer
-		}
-		available = append(available, m)
-	}
-	// Append Nemotron ASR models.
-	available = append(available, config.AvailableNemotronModels()...)
-	// Append the Whisper models the tc backend runs.
+	// The streaming model first, then Whisper.
+	available := config.AvailableNemotronModels()
 	available = append(available, config.AvailableGGUFModels()...)
 	// Append the refine models (accuracy pass).
 	available = append(available, config.AvailableRefineModels()...)
@@ -262,32 +235,19 @@ func NewSetupModel(existingCfg *config.Config) SetupModel {
 	hotkeyCustom := false
 	hotkeyInput := ""
 	existingDefault := ""
-	backends := []string{"whisper", "onnx", "nemotron", "tc"}
+	backends := []string{config.DefaultBackend}
 	languages := defaultLanguages
-	backendCursor := 0  // 0 = whisper
-	providerCursor := 0 // 0 = auto
+	backendCursor := 0
 	outputDir := "~/.gleann/transcriptions"
 	audioSourceCursor := 0 // 0 = mic
 	isReconfigure := false
 	if existingCfg != nil {
 		existingDefault = existingCfg.DefaultModel
-		if existingCfg.Backend == "onnx" {
-			backendCursor = 1
-		} else if existingCfg.Backend == "nemotron" {
-			backendCursor = 2
-		} else if existingCfg.Backend == "tc" {
-			backendCursor = 3
-		} else if existingCfg.Backend == "openai" {
+		if existingCfg.Backend == "openai" {
 			// Its server is entered in Settings, so the wizard offers it only
 			// to those who have it.
 			backends = append(backends, "openai")
-			backendCursor = 4
-		}
-		switch existingCfg.ExecutionProvider {
-		case "cuda":
-			providerCursor = 1
-		case "cpu":
-			providerCursor = 2
+			backendCursor = 1
 		}
 		if existingCfg.OutputDir != "" {
 			outputDir = existingCfg.OutputDir
@@ -350,8 +310,6 @@ func NewSetupModel(existingCfg *config.Config) SetupModel {
 		defaultPath:        existingDefault,
 		backendOptions:     backends,
 		backendCursor:      backendCursor,
-		providerOptions:    []string{"auto", "cuda", "cpu"},
-		providerCursor:     providerCursor,
 		outputDir:          outputDir,
 		audioSourceOptions: []string{"mic", "speaker", "both"},
 		audioSourceCursor:  audioSourceCursor,
@@ -417,27 +375,11 @@ func (m *SetupModel) advanceOnboarding() {
 			next = onboardingOrder[idx+2]
 		}
 	}
-	// Skip ONNX-only phases if backend isn't onnx or nemotron.
-	backend := m.backendOptions[m.backendCursor]
-	isONNX := backend == "onnx" || backend == "nemotron"
-	for !isONNX && (next == phaseExecutionProvider || next == phasePipInstall) {
-		idx++
-		if idx >= len(onboardingOrder)-1 {
-			next = phaseSummary
-			break
-		}
-		next = onboardingOrder[idx+1]
+	// With one backend there is nothing to choose.
+	if next == phaseBackend && !m.backendChoice() {
+		next = phaseDefaultModel
 	}
-	// Skip pip install if it doesn't apply (macOS, already installed, etc.).
-	if next == phasePipInstall && !needsPipInstall() {
-		idx++
-		if idx >= len(onboardingOrder)-1 {
-			next = phaseSummary
-		} else {
-			next = onboardingOrder[idx+1]
-		}
-	}
-	// The refiner only serves the live backends.
+	// The refiner only serves the local backend.
 	if next == phaseRefine && !m.refineApplies() {
 		next = phaseHotkey
 	}
@@ -469,23 +411,8 @@ func (m *SetupModel) goBackOnboarding() bool {
 	if prev == phaseDownloading && idx >= 2 {
 		prev = onboardingOrder[idx-2]
 	}
-	// Skip pip install going backwards (user already decided or N/A).
-	if prev == phasePipInstall {
-		idx--
-		if idx >= 1 {
-			prev = onboardingOrder[idx-1]
-		}
-	}
-	// Skip execution provider if backend isn't onnx or nemotron.
-	backend := m.backendOptions[m.backendCursor]
-	isONNX := backend == "onnx" || backend == "nemotron"
-	if !isONNX && prev == phaseExecutionProvider {
-		for j := idx - 1; j >= 0; j-- {
-			if onboardingOrder[j] != phaseExecutionProvider && onboardingOrder[j] != phaseDownloading && onboardingOrder[j] != phasePipInstall {
-				prev = onboardingOrder[j]
-				break
-			}
-		}
+	if prev == phaseBackend && !m.backendChoice() {
+		prev = phaseModelSelect
 	}
 	if prev == phaseRefine && !m.refineApplies() {
 		prev = phaseLanguage
@@ -524,8 +451,6 @@ func (m SetupModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.currentFile = p.FileName
 		}
 		if p.FileIndex > 0 {
-			m.fileIndex = p.FileIndex
-			m.totalFiles = p.TotalFiles
 		}
 		m.bytesRead = p.BytesRead
 		m.totalBytes = p.TotalBytes
@@ -538,8 +463,6 @@ func (m SetupModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case downloadDoneMsg:
 		m.currentFile = ""
-		m.fileIndex = 0
-		m.totalFiles = 0
 		m.bytesRead = 0
 		m.totalBytes = 0
 		m.percent = 0
@@ -592,47 +515,8 @@ func (m SetupModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.phase = phaseModelSelect
 			return m, nil
 		}
-		// If ONNX or Nemotron backend is selected and runtime not installed, download it now.
-		backend := m.backendOptions[m.backendCursor]
-		if m.backendCursor < len(m.backendOptions) && (backend == "onnx" || backend == "nemotron") && !config.IsONNXRuntimeDownloaded() {
-			m.downloading = fmt.Sprintf("ONNX Runtime v%s", config.ONNXRuntimeVersion)
-			return m, func() tea.Msg {
-				_, err := config.DownloadONNXRuntime()
-				return onnxRTDownloadDoneMsg{err: err}
-			}
-		}
 		m.prefillDefaultCursor()
-		// After download, go to backend selection (onboarding) or overview (reconfig).
-		if m.returnPhase == phaseOverview {
-			m.phase = phaseOverview
-			m.returnPhase = -1
-		} else {
-			m.phase = phaseBackend
-		}
-		return m, nil
-
-	case onnxRTDownloadDoneMsg:
-		if msg.err != nil {
-			m.downloadErr = fmt.Sprintf("Failed to download ONNX Runtime: %v", msg.err)
-		} else {
-			m.downloaded = append(m.downloaded, fmt.Sprintf("ONNX Runtime v%s", config.ONNXRuntimeVersion))
-		}
-		m.prefillDefaultCursor()
-		if m.returnPhase == phaseOverview {
-			m.phase = phaseOverview
-			m.returnPhase = -1
-		} else {
-			m.phase = phaseBackend
-		}
-		return m, nil
-
-	case pipInstallDoneMsg:
-		if msg.err != nil {
-			m.downloadErr = fmt.Sprintf("pip install failed: %v", msg.err)
-		} else {
-			m.downloaded = append(m.downloaded, "onnxruntime-gpu (pip)")
-		}
-		m.downloading = ""
+		// After download: the next step (onboarding) or the overview (reconfig).
 		m.finishPhase()
 		return m, nil
 
@@ -687,10 +571,6 @@ func (m SetupModel) handlePhaseKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.updateHotkey(msg)
 	case phaseBackend:
 		return m.updateBackend(msg)
-	case phaseExecutionProvider:
-		return m.updateExecutionProvider(msg)
-	case phasePipInstall:
-		return m.updatePipInstall(msg)
 	case phaseOutput:
 		return m.updateOutput(msg)
 	case phaseAudioSource:
@@ -707,10 +587,14 @@ func (m SetupModel) handlePhaseKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 // ── Overview (reconfigure mode) ────────────────────────────────
 
-// overviewRowShown reports whether row i applies to the chosen backend.
+// backendChoice reports whether there is a backend to choose: only for those
+// who have a server set up, next to the local backend.
+func (m SetupModel) backendChoice() bool { return len(m.backendOptions) > 1 }
+
+// overviewRowShown reports whether row i applies: the backend row needs a
+// choice.
 func (m SetupModel) overviewRowShown(i int) bool {
-	backend := m.backendOptions[m.backendCursor]
-	return overviewItems[i].phase != phaseExecutionProvider || backend == "onnx" || backend == "nemotron"
+	return overviewItems[i].phase != phaseBackend || m.backendChoice()
 }
 
 // moveOverview moves the overview cursor to the next visible row in direction d.
@@ -814,7 +698,7 @@ func (m SetupModel) defaultModel() string {
 	if m.base != nil && m.defaultPath == m.base.DefaultModel {
 		had := m.base.Backend
 		if had == "" {
-			had = "whisper"
+			had = config.DefaultBackend
 		}
 		listed := false
 		for _, e := range m.installedModels {
@@ -989,85 +873,6 @@ func (m SetupModel) updateBackend(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.backendCursor++
 		}
 	case "enter":
-		// In onboarding: onnx/nemotron → exec provider, whisper → skip to default model.
-		// In overview: onnx/nemotron → exec provider, whisper → back to overview.
-		backend := m.backendOptions[m.backendCursor]
-		if backend == "onnx" || backend == "nemotron" {
-			if m.returnPhase == phaseOverview {
-				// Stay in overview flow but visit exec provider first.
-				m.phase = phaseExecutionProvider
-			} else {
-				m.phase = phaseExecutionProvider
-			}
-		} else {
-			m.finishPhase()
-		}
-	}
-	return m, nil
-}
-
-// ── Execution Provider ────────────────────────────────────────
-
-func (m SetupModel) updateExecutionProvider(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
-	switch msg.String() {
-	case "up", "k":
-		if m.providerCursor > 0 {
-			m.providerCursor--
-		}
-	case "down", "j":
-		if m.providerCursor < len(m.providerOptions)-1 {
-			m.providerCursor++
-		}
-	case "enter":
-		provider := m.providerOptions[m.providerCursor]
-		// If CUDA or auto is selected and we need GPU runtime, go to pip install phase.
-		if (provider == "cuda" || provider == "auto") && needsPipInstall() {
-			m.phase = phasePipInstall
-			return m, nil
-		}
-		m.finishPhase()
-	}
-	return m, nil
-}
-
-// needsPipInstall checks if the pip install phase should be shown.
-// Returns true when: not macOS, GPU pip package exists, pip is available,
-// and no CUDA-capable library is already installed.
-func needsPipInstall() bool {
-	// macOS uses CoreML from base package — no separate GPU package.
-	if runtime.GOOS == "darwin" {
-		return false
-	}
-	// No GPU pip package for this platform.
-	if config.PipPackageForGPU() == "" {
-		return false
-	}
-	// Already have a CUDA-capable pip install.
-	if config.HasPipInstalledCUDAProvider() {
-		return false
-	}
-	return true
-}
-
-// ── Pip Install (GPU ONNX Runtime) ────────────────────────────
-
-func (m SetupModel) updatePipInstall(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
-	switch msg.String() {
-	case "y", "Y", "enter":
-		pipBin := config.FindPip()
-		if pipBin == "" {
-			m.downloadErr = fmt.Sprintf("pip not found. Install manually: pip install %s", config.PipPackageForGPU())
-			m.finishPhase()
-			return m, nil
-		}
-		m.downloading = config.PipPackageForGPU()
-		m.phase = phaseDownloading
-		return m, func() tea.Msg {
-			libPath, err := config.InstallONNXRuntimeGPUViaPip()
-			return pipInstallDoneMsg{libPath: libPath, err: err}
-		}
-	case "n", "N", "esc":
-		// Skip — continue with CPU-only.
 		m.finishPhase()
 	}
 	return m, nil
@@ -1141,8 +946,8 @@ func (m SetupModel) filteredInstalledModels() []config.ModelEntry {
 }
 
 // modelFitsBackend reports whether an installed model can be loaded by the
-// given backend: whisper takes GGML files, onnx the "onnx-" bundles, nemotron
-// the int4 ONNX bundle and tc (transcribe.cpp) the Nemotron GGUF.
+// given backend: tc (transcribe.cpp in the helper) takes GGUF files; a file of
+// an engine that no longer exists fits none.
 func modelFitsBackend(backend string, e config.ModelEntry) bool {
 	return backend != "" && config.BackendForModel(e) == backend
 }
@@ -1202,10 +1007,6 @@ func (m SetupModel) buildConfig() *config.Config {
 	cfg.OutputDir = m.outputDir
 	cfg.RefineModel = m.refinePath
 	cfg.Completed = true
-	cfg.ExecutionProvider = ""
-	if backend == "onnx" || backend == "nemotron" {
-		cfg.ExecutionProvider = m.providerOptions[m.providerCursor]
-	}
 	return cfg
 }
 
@@ -1258,10 +1059,6 @@ func (m SetupModel) View() string {
 		b.WriteString(m.viewDownloading())
 	case phaseBackend:
 		b.WriteString(m.viewBackend())
-	case phaseExecutionProvider:
-		b.WriteString(m.viewExecutionProvider())
-	case phasePipInstall:
-		b.WriteString(m.viewPipInstall())
 	case phaseDefaultModel:
 		b.WriteString(m.viewDefaultModel())
 	case phaseLanguage:
@@ -1299,7 +1096,7 @@ func (m SetupModel) viewOverview() string {
 			cursor = "▸ "
 		}
 
-		// Skip execution provider row when backend isn't onnx or nemotron.
+		// The backend row needs something to choose.
 		if !m.overviewRowShown(i) {
 			continue
 		}
@@ -1349,9 +1146,6 @@ func (m SetupModel) overviewValues() map[setupPhase]string {
 
 	// Backend
 	vals[phaseBackend] = m.backendOptions[m.backendCursor]
-
-	// Exec provider
-	vals[phaseExecutionProvider] = m.providerOptions[m.providerCursor]
 
 	// Default model (show from filtered list matching backend)
 	if name := m.defaultModelName(); name != "" {
@@ -1433,13 +1227,7 @@ func (m SetupModel) viewDownloading() string {
 	var b strings.Builder
 	b.WriteString(fmt.Sprintf("  %s Downloading: %s\n\n", m.spinner.View(), m.downloading))
 
-	if m.totalFiles > 1 {
-		fileLabel := m.currentFile
-		if fileLabel == "" {
-			fileLabel = "Preparing bundle files..."
-		}
-		b.WriteString(fmt.Sprintf("  File [%d/%d]: %s\n", m.fileIndex, m.totalFiles, fileLabel))
-	} else if m.currentFile != "" {
+	if m.currentFile != "" {
 		b.WriteString(fmt.Sprintf("  File: %s\n", m.currentFile))
 	}
 
@@ -1486,14 +1274,11 @@ func (m SetupModel) viewDownloading() string {
 func (m SetupModel) viewBackend() string {
 	var b strings.Builder
 	b.WriteString("  Select transcription backend:\n")
-	b.WriteString("  " + lipgloss.NewStyle().Foreground(ColorDimFg).Render("whisper.cpp, ONNX Runtime, or the Nemotron streaming engine (transcribe.cpp)") + "\n\n")
+	b.WriteString("  " + lipgloss.NewStyle().Foreground(ColorDimFg).Render("A model on this machine, or the server entered in Settings") + "\n\n")
 
 	descriptions := map[string]string{
-		"whisper":  "whisper.cpp — CPU-only, low latency, no extra deps",
-		"onnx":     "ONNX Runtime — Whisper ONNX bundles, CPU/GPU, requires libonnxruntime",
-		"nemotron": "Nemotron 3.5 streaming, int4 ONNX — real time, CPU/GPU",
-		"openai":   "OpenAI-compatible server — the one entered in Settings",
-		"tc":       "Nemotron 3.5 streaming, GGUF Q8 (transcribe.cpp sidecar) — real time, best live accuracy",
+		"openai": "OpenAI-compatible server — the one entered in Settings",
+		"tc":     "On this machine — a GGUF model (Nemotron streaming, Whisper, ...) in the gleann-asr-helper sidecar",
 	}
 
 	for i, opt := range m.backendOptions {
@@ -1518,62 +1303,6 @@ func (m SetupModel) viewBackend() string {
 	return b.String()
 }
 
-func (m SetupModel) viewExecutionProvider() string {
-	var b strings.Builder
-	b.WriteString("  ONNX Execution Provider:\n")
-	b.WriteString("  " + lipgloss.NewStyle().Foreground(ColorDimFg).Render("Choose hardware acceleration for ONNX inference") + "\n\n")
-
-	descriptions := map[string]string{
-		"auto": "Auto — Try CUDA first, fall back to CPU",
-		"cuda": "CUDA — NVIDIA GPU acceleration (requires CUDA toolkit)",
-		"cpu":  "CPU — No GPU required, works everywhere",
-	}
-
-	for i, opt := range m.providerOptions {
-		cursor := "  "
-		if i == m.providerCursor {
-			cursor = "▸ "
-		}
-		label := descriptions[opt]
-		if label == "" {
-			label = opt
-		}
-		if i == m.providerCursor {
-			b.WriteString(ActiveItemStyle.Render(cursor + label))
-		} else {
-			b.WriteString(NormalItemStyle.Render(cursor + label))
-		}
-		b.WriteString("\n")
-	}
-
-	b.WriteString("\n")
-	b.WriteString(StatusBarStyle.Render("  ↑/↓ navigate • enter select • esc back"))
-	return b.String()
-}
-
-func (m SetupModel) viewPipInstall() string {
-	var b strings.Builder
-	pkg := config.PipPackageForGPU()
-	b.WriteString("  GPU ONNX Runtime:\n")
-	b.WriteString("  " + lipgloss.NewStyle().Foreground(ColorDimFg).Render(
-		"GPU acceleration requires the "+pkg+" pip package") + "\n\n")
-
-	pipBin := config.FindPip()
-	if pipBin == "" {
-		b.WriteString(lipgloss.NewStyle().Foreground(ColorError).Render(
-			"  pip not found on this system.") + "\n")
-		b.WriteString("  Install manually:\n\n")
-		b.WriteString("    pip install " + pkg + "\n\n")
-		b.WriteString(StatusBarStyle.Render("  enter/n skip • esc back"))
-	} else {
-		b.WriteString(fmt.Sprintf("  Command: %s install --target ~/.gleann/lib/onnxrt-pip %s\n\n", pipBin, pkg))
-		b.WriteString("  Install GPU-accelerated ONNX Runtime via pip?\n\n")
-		b.WriteString(ActiveItemStyle.Render("  y") + " install  " + NormalItemStyle.Render("n") + " skip (CPU-only)\n\n")
-		b.WriteString(StatusBarStyle.Render("  y install • n skip • esc back"))
-	}
-	return b.String()
-}
-
 func (m SetupModel) viewDefaultModel() string {
 	var b strings.Builder
 	backend := m.backendOptions[m.backendCursor]
@@ -1582,20 +1311,11 @@ func (m SetupModel) viewDefaultModel() string {
 	filtered := m.filteredInstalledModels()
 
 	if len(filtered) == 0 {
-		hint := ""
-		switch backend {
-		case "whisper":
-			hint = "Tip: 'whisper' uses GGML models (e.g. tiny, base, small, large-v3-turbo)."
-		case "onnx":
-			hint = "Tip: 'onnx' uses Whisper ONNX bundles (e.g. onnx-base, onnx-small)."
-		case "nemotron":
-			hint = "Tip: 'nemotron' uses INT4 ONNX bundle (nemotron-3.5-asr-int4)."
-		case "tc":
-			hint = "Tip: 'tc' uses GGUF model (nemotron-3.5-asr-q8-gguf). If you downloaded INT4 ONNX, choose 'nemotron' backend instead."
-		}
-		b.WriteString(ErrorBadge.Render(fmt.Sprintf("  No %s models installed. Download a matching model first.\n  %s", backend, hint)))
+		hint := "Tip: models are GGUF files (e.g. nemotron-3.5-asr-q8-gguf, whisper-small-q8-gguf). " +
+			"GGML and ONNX models of older versions are no longer loaded."
+		b.WriteString(ErrorBadge.Render(fmt.Sprintf("  No model installed that this version loads. Download one first.\n  %s", hint)))
 		b.WriteString("\n\n")
-		b.WriteString(StatusBarStyle.Render("  esc go back to select another backend or download models"))
+		b.WriteString(StatusBarStyle.Render("  esc go back to download models"))
 		return b.String()
 	}
 
@@ -1793,9 +1513,6 @@ func (m SetupModel) viewSummary() string {
 		{"Refine Model", m.refineSummary()},
 		{"Dictation Hotkey", hotkey},
 		{"Backend", backend},
-	}
-	if backend == "onnx" || backend == "nemotron" {
-		items = append(items, struct{ k, v string }{"Exec Provider", m.providerOptions[m.providerCursor]})
 	}
 	items = append(items,
 		struct{ k, v string }{"Audio Source", audioSource},

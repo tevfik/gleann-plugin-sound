@@ -60,7 +60,7 @@ exists, it is replaced.
 
 The server reads language, model and backend from ~/.gleann/sound.json when it
 starts. Only settings given to this command (--language, --model, --backend,
---provider, --remote-url, --remote-model) are fixed in the entry.`,
+--remote-url, --remote-model) are fixed in the entry.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if refresh {
 				return refreshPlugin()
@@ -94,8 +94,8 @@ func installPlugin(cmd *cobra.Command, port int) error {
 
 	// A remote server needs no model file; its settings are checked at startup.
 	if model, backend := serveEngine(cmd, config.Load()); !isRemoteBackend(backend) && model != "" {
-		if _, err := resolveModelPath(model); err != nil {
-			fmt.Fprintf(os.Stderr, "Warning: model %s not found; download one with 'gleann-plugin-sound models download' or choose one with 'gleann-plugin-sound tui'.\n", model)
+		if _, _, err := localEngine(model, backend); err != nil {
+			fmt.Fprintf(os.Stderr, "Warning: %v\nDownload a model with 'gleann-plugin-sound models download' or choose one with 'gleann-plugin-sound tui'.\n", err)
 		}
 	}
 

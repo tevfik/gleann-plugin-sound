@@ -13,9 +13,8 @@ import (
 	"github.com/tevfik/gleann-plugin-sound/internal/evaluate"
 
 	// Register backends
-	_ "github.com/tevfik/gleann-plugin-sound/internal/nemotron"
-	_ "github.com/tevfik/gleann-plugin-sound/internal/onnx"
-	_ "github.com/tevfik/gleann-plugin-sound/internal/whisper"
+	_ "github.com/tevfik/gleann-plugin-sound/internal/remote"
+	_ "github.com/tevfik/gleann-plugin-sound/internal/tcasr"
 )
 
 type GroundTruth struct {

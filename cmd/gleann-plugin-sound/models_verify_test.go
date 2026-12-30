@@ -14,11 +14,11 @@ func TestModelsVerifyExitsNonZeroOnMismatchAndChangesNothing(t *testing.T) {
 	t.Setenv("HOME", d)
 	t.Setenv("USERPROFILE", d)
 	_ = os.MkdirAll(config.ModelsDir(), 0o755)
-	p := config.ModelPath("ggml-tiny.bin")
+	p := config.ModelPath("whisper-tiny-Q8_0.gguf")
 	_ = os.WriteFile(p, []byte("not the pinned model"), 0o644)
 
 	cmd := newModelsVerifyCmd()
-	cmd.SetArgs([]string{"tiny"})
+	cmd.SetArgs([]string{"whisper-tiny-q8-gguf"})
 	err := cmd.Execute()
 	if err == nil || !strings.Contains(err.Error(), "do not match") {
 		t.Fatalf("want mismatch error, got %v", err)
@@ -29,7 +29,7 @@ func TestModelsVerifyExitsNonZeroOnMismatchAndChangesNothing(t *testing.T) {
 
 	// A model that is not installed is only "missing": exit 0.
 	cmd = newModelsVerifyCmd()
-	cmd.SetArgs([]string{"base.en"})
+	cmd.SetArgs([]string{"whisper-base-q8-gguf"})
 	if err := cmd.Execute(); err != nil {
 		t.Errorf("missing file must not fail: %v", err)
 	}
@@ -60,11 +60,11 @@ func TestModelsVerifyWithoutArgs(t *testing.T) {
 	t.Setenv("USERPROFILE", d)
 	_ = os.MkdirAll(config.ModelsDir(), 0o755)
 
-	// An installed retired bundle (no pin) and an unknown-content pinned file.
+	// A model of an engine that no longer exists is not in the catalog, so
+	// there is nothing to compare it with: it is not checked and not an error.
 	_ = os.MkdirAll(config.ModelPath("whisper-medium-onnx"), 0o755)
-	for _, f := range []string{"encoder.onnx", "decoder.onnx", "tokenizer.json"} {
-		_ = os.WriteFile(config.ModelPath("whisper-medium-onnx/"+f), []byte("x"), 0o644)
-	}
+	_ = os.WriteFile(config.ModelPath("whisper-medium-onnx/encoder.onnx"), []byte("x"), 0o644)
+	_ = os.WriteFile(config.ModelPath("ggml-base.en.bin"), []byte("x"), 0o644)
 	var err error
 	out := captureStdout(t, func() {
 		cmd := newModelsVerifyCmd()
@@ -74,15 +74,15 @@ func TestModelsVerifyWithoutArgs(t *testing.T) {
 	if err != nil {
 		t.Fatalf("exit: %v\n%s", err, out)
 	}
-	if !strings.Contains(out, "onnx-medium\n") || !strings.Contains(out, "unpinned") || !strings.Contains(out, "catalog models not installed") {
+	if !strings.Contains(out, "catalog models not installed") || strings.Contains(out, "mismatch  ") {
 		t.Errorf("output:\n%s", out)
 	}
-	if strings.Contains(out, "base.en\n") {
+	if strings.Contains(out, "whisper-base-q8-gguf\n") {
 		t.Error("not installed model listed without args")
 	}
 
 	// A mismatching file makes the run fail.
-	_ = os.WriteFile(config.ModelPath("ggml-base.en.bin"), []byte("junk"), 0o644)
+	_ = os.WriteFile(config.ModelPath("whisper-base-Q8_0.gguf"), []byte("junk"), 0o644)
 	captureStdout(t, func() {
 		cmd := newModelsVerifyCmd()
 		cmd.SetArgs(nil)
@@ -93,7 +93,8 @@ func TestModelsVerifyWithoutArgs(t *testing.T) {
 	}
 }
 
-func TestModelsVerifyExplicitRetiredIsUnpinnedNotMissingError(t *testing.T) {
+// An id of the catalog of the removed engines names the model that replaced it.
+func TestModelsVerifyKnowsTheOldIDs(t *testing.T) {
 	d := t.TempDir()
 	t.Setenv("HOME", d)
 	t.Setenv("USERPROFILE", d)
@@ -103,32 +104,37 @@ func TestModelsVerifyExplicitRetiredIsUnpinnedNotMissingError(t *testing.T) {
 		cmd.SetArgs([]string{"onnx-medium.en"})
 		err = cmd.Execute()
 	})
-	if err != nil || !strings.Contains(out, "missing") {
+	if err != nil || !strings.Contains(out, "whisper-medium-q8-gguf") || !strings.Contains(out, "missing") {
 		t.Errorf("err %v\n%s", err, out)
 	}
 }
 
-func TestModelsListMarksRetired(t *testing.T) {
+// models list names the files older versions left behind, which only take
+// space now, with what replaced them. It lists them; it never deletes.
+func TestModelsListNamesLeftoverFiles(t *testing.T) {
 	d := t.TempDir()
 	t.Setenv("HOME", d)
 	t.Setenv("USERPROFILE", d)
-	var out string
-	out = captureStdout(t, func() { newModelsListCmd().Run(nil, nil) })
-	var line string
-	for _, l := range strings.Split(out, "\n") {
-		if strings.HasPrefix(l, "onnx-medium ") {
-			line = l
-		}
-	}
-	if !strings.Contains(line, "retired") {
-		t.Errorf("not installed: %q", line)
+	out := captureStdout(t, func() { newModelsListCmd().Run(nil, nil) })
+	if strings.Contains(out, "no longer") {
+		t.Errorf("a clean installation is told about leftovers:\n%s", out)
 	}
 	_ = os.MkdirAll(config.ModelPath("whisper-medium-onnx"), 0o755)
 	_ = os.WriteFile(config.ModelPath("whisper-medium-onnx/encoder.onnx"), []byte("x"), 0o644)
+	_ = os.WriteFile(config.ModelPath("ggml-base.en.bin"), []byte("x"), 0o644)
+	_ = os.WriteFile(config.ModelPath("my-own.gguf"), []byte("x"), 0o644)
 	out = captureStdout(t, func() { newModelsListCmd().Run(nil, nil) })
-	for _, l := range strings.Split(out, "\n") {
-		if strings.HasPrefix(l, "onnx-medium ") && strings.Contains(l, "retired") {
-			t.Errorf("installed copy marked retired: %q", l)
+	for _, want := range []string{"ggml-base.en.bin", "whisper-base-q8-gguf", "whisper-medium-onnx", "whisper-medium-q8-gguf"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output lacks %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "my-own.gguf") {
+		t.Errorf("a user's own model is called a leftover:\n%s", out)
+	}
+	for _, f := range []string{"ggml-base.en.bin", "whisper-medium-onnx/encoder.onnx", "my-own.gguf"} {
+		if _, err := os.Stat(config.ModelPath(f)); err != nil {
+			t.Errorf("%s was removed", f)
 		}
 	}
 }

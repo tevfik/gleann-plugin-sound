@@ -60,11 +60,11 @@ func TestSaveAndLoad(t *testing.T) {
 	cfgPath := filepath.Join(tmpDir, "sound.json")
 
 	cfg := &Config{
-		DefaultModel: "models/ggml-tiny.bin",
+		DefaultModel: "models/whisper-tiny-Q8_0.gguf",
 		Language:     "tr",
 		Hotkey:       "ctrl+shift+space",
 		Models: []ModelEntry{
-			{Name: "tiny", Path: "~/.gleann/models/ggml-tiny.bin", Size: "75 MB", Language: "multilingual"},
+			{Name: "tiny", Path: "~/.gleann/models/whisper-tiny-Q8_0.gguf", Size: "46 MB", Language: "multilingual"},
 		},
 		Completed: true,
 	}
@@ -111,9 +111,9 @@ func TestSaveAndLoad(t *testing.T) {
 }
 
 func TestAvailableModels(t *testing.T) {
-	models := AvailableModels()
+	models := AvailableGGUFModels()
 	if len(models) == 0 {
-		t.Error("AvailableModels() returned empty")
+		t.Error("AvailableGGUFModels() returned empty")
 	}
 
 	// Check that each model has required fields.
@@ -138,6 +138,7 @@ func TestAvailableModels(t *testing.T) {
 		names[m.Name] = true
 	}
 	for _, want := range []string{"tiny", "base", "small", "large-v3-turbo"} {
+		want = "whisper-" + want + "-q8-gguf"
 		if !names[want] {
 			t.Errorf("missing model: %s", want)
 		}
@@ -145,9 +146,9 @@ func TestAvailableModels(t *testing.T) {
 }
 
 func TestModelPath(t *testing.T) {
-	p := ModelPath("ggml-tiny.bin")
-	if filepath.Base(p) != "ggml-tiny.bin" {
-		t.Errorf("ModelPath base = %q, want ggml-tiny.bin", filepath.Base(p))
+	p := ModelPath("whisper-tiny-Q8_0.gguf")
+	if filepath.Base(p) != "whisper-tiny-Q8_0.gguf" {
+		t.Errorf("ModelPath base = %q, want whisper-tiny-Q8_0.gguf", filepath.Base(p))
 	}
 }
 

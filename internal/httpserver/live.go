@@ -255,7 +255,7 @@ func (s *Server) handleLive(w http.ResponseWriter, r *http.Request) {
 	case core.LiveTranscriber:
 		stream, err = e.NewLiveStream()
 	default:
-		writeError(w, http.StatusNotImplemented, "the configured backend has no native streaming; use --backend nemotron")
+		writeError(w, http.StatusNotImplemented, "the configured backend has no live transcription")
 		return
 	}
 	if err != nil {

@@ -38,7 +38,7 @@ func TestIsNewer(t *testing.T) {
 
 func TestAssetName(t *testing.T) {
 	for flavor, infix := range map[string]string{
-		"whisper": "", "stub": "-stub", "onnx": "-onnx", "whisper-onnx": "-whisper-onnx",
+		"plain": "", "": "", "onnx": "-onnx",
 	} {
 		for platform, ext := range map[string]string{"linux/amd64": ".tar.gz", "darwin/arm64": ".tar.gz", "windows/amd64": ".zip"} {
 			goos, goarch, _ := strings.Cut(platform, "/")
@@ -79,14 +79,14 @@ func release(t *testing.T, flavor, content, sumOverride string) {
 }
 
 func TestInstallReplacesBinaryAfterChecksum(t *testing.T) {
-	release(t, "whisper-onnx", "NEW", "")
+	release(t, "onnx", "NEW", "")
 	dest := filepath.Join(t.TempDir(), bin)
 	_ = os.WriteFile(dest, []byte("OLD"), 0o755)
 	rel, err := Latest(context.Background(), "tevfik", bin)
 	if err != nil || rel.Tag != "v1.4.0" {
 		t.Fatalf("latest: %v %v", rel, err)
 	}
-	if err := Install(context.Background(), rel, bin, "whisper-onnx", dest); err != nil {
+	if err := Install(context.Background(), rel, bin, "onnx", dest); err != nil {
 		t.Fatalf("install: %v", err)
 	}
 	if b, _ := os.ReadFile(dest); string(b) != "NEW" {
@@ -95,11 +95,11 @@ func TestInstallReplacesBinaryAfterChecksum(t *testing.T) {
 }
 
 func TestInstallNeverSwapsFlavour(t *testing.T) {
-	release(t, "onnx", "NEW", "") // only a plain onnx build is published
+	release(t, "plain", "NEW", "") // only the plain build is published
 	dest := filepath.Join(t.TempDir(), bin)
 	_ = os.WriteFile(dest, []byte("OLD"), 0o755)
 	rel, _ := Latest(context.Background(), "tevfik", bin)
-	if err := Install(context.Background(), rel, bin, "whisper-onnx", dest); err == nil || !strings.Contains(err.Error(), "whisper-onnx") {
+	if err := Install(context.Background(), rel, bin, "onnx", dest); err == nil || !strings.Contains(err.Error(), "-onnx-") {
 		t.Fatalf("err = %v", err)
 	}
 	if b, _ := os.ReadFile(dest); string(b) != "OLD" {
@@ -108,12 +108,12 @@ func TestInstallNeverSwapsFlavour(t *testing.T) {
 }
 
 func TestInstallKeepsOldBinaryOnChecksumMismatch(t *testing.T) {
-	release(t, "whisper", "NEW", strings.Repeat("0", 64))
+	release(t, "plain", "NEW", strings.Repeat("0", 64))
 	dir := t.TempDir()
 	dest := filepath.Join(dir, bin)
 	_ = os.WriteFile(dest, []byte("OLD"), 0o755)
 	rel, _ := Latest(context.Background(), "tevfik", bin)
-	if err := Install(context.Background(), rel, bin, "whisper", dest); err == nil || !strings.Contains(err.Error(), "checksum mismatch") {
+	if err := Install(context.Background(), rel, bin, "plain", dest); err == nil || !strings.Contains(err.Error(), "checksum mismatch") {
 		t.Fatalf("err = %v", err)
 	}
 	if b, _ := os.ReadFile(dest); string(b) != "OLD" {
@@ -132,10 +132,10 @@ func TestInstallRefusesAReleaseWithoutChecksum(t *testing.T) {
 		edit func(*Release)
 	}{
 		{"no checksums.txt", func(r *Release) { r.Assets = r.Assets[:1] }},
-		{"asset not listed", func(r *Release) { r.Assets[0].Name = AssetName(bin, "stub", r.Tag) }},
+		{"asset not listed", func(r *Release) { r.Assets[0].Name = AssetName(bin, "onnx", r.Tag) }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			release(t, "whisper", "NEW", "")
+			release(t, "plain", "NEW", "")
 			dest := filepath.Join(t.TempDir(), bin)
 			_ = os.WriteFile(dest, []byte("OLD"), 0o755)
 			rel, err := Latest(context.Background(), "tevfik", bin)
@@ -143,9 +143,9 @@ func TestInstallRefusesAReleaseWithoutChecksum(t *testing.T) {
 				t.Fatal(err)
 			}
 			tc.edit(rel)
-			flavor := "whisper"
+			flavor := "plain"
 			if tc.name == "asset not listed" {
-				flavor = "stub"
+				flavor = "onnx"
 			}
 			if err := Install(context.Background(), rel, bin, flavor, dest); err == nil || !strings.Contains(err.Error(), "no checksum") {
 				t.Fatalf("err = %v", err)

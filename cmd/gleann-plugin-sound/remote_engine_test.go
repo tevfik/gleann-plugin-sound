@@ -13,10 +13,10 @@ func TestDictateNeedsNoLocalModelForTheRemoteBackend(t *testing.T) {
 	if err := requireModelArg("openai", ""); err != nil {
 		t.Errorf("remote backend refused: %v", err)
 	}
-	if err := requireModelArg("whisper", ""); err == nil {
+	if err := requireModelArg("tc", ""); err == nil {
 		t.Error("a local backend without a model was accepted")
 	}
-	if err := requireModelArg("whisper", "m.bin"); err != nil {
+	if err := requireModelArg("tc", "m.gguf"); err != nil {
 		t.Error(err)
 	}
 }

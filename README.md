@@ -3,32 +3,25 @@
 [![CI](https://github.com/tevfik/gleann-plugin-sound/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/tevfik/gleann-plugin-sound/actions/workflows/ci.yml)
 [![Release](https://github.com/tevfik/gleann-plugin-sound/actions/workflows/release.yml/badge.svg?event=push)](https://github.com/tevfik/gleann-plugin-sound/actions/workflows/release.yml)
 
-Audio processing companion daemon/plugin for the [gleann](https://github.com/tevfik/gleann) vector database. Captures audio, runs local speech recognition ([whisper.cpp](https://github.com/ggerganov/whisper.cpp), [ONNX Runtime](https://onnxruntime.ai/) or the Nemotron 3.5 streaming model), and delivers transcriptions — as CLI output, injected keystrokes for voice dictation, or over HTTP/WebSocket.
+Audio processing companion daemon/plugin for the [gleann](https://github.com/tevfik/gleann) vector database. Captures audio, runs local speech recognition (GGUF models such as Nemotron 3.5 streaming, Whisper and Qwen3-ASR, run by [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp) in a sidecar process), and delivers transcriptions — as CLI output, injected keystrokes for voice dictation, or over HTTP/WebSocket.
 
 Audio is processed **locally** by default — no cloud APIs required. The optional `openai` backend sends audio to a server you choose (see [Remote server](#remote-server-openai-compatible-api)).
 
 ## Key Features
 
-- **Four Backends** — `whisper` (whisper.cpp, CPU), `onnx` (Whisper on ONNX Runtime, CPU/GPU), `nemotron` (Nemotron 3.5 streaming, int4 ONNX) and `tc` (Nemotron 3.5 streaming, GGUF Q8 through the `gleann-asr-helper` sidecar — best live accuracy), selectable via `--backend`, `sound.json` or the TUI
-- **Remote Server Backend** — `openai` sends VAD-cut speech to any server with `POST /v1/audio/transcriptions` (vLLM, Speaches, OpenVINO model server, OpenAI); the only backend that sends audio off the machine
-- **Local Whisper Inference** — CGO-backed whisper.cpp, CPU-only (no GPU required)
-- **ONNX Runtime Backend** — GPU-accelerated inference via CUDA/DirectML/CoreML when available
+- **Two Backends** — `tc` runs a GGUF model on this machine in the `gleann-asr-helper` sidecar (Nemotron 3.5 streaming types while you speak; Whisper, Qwen3-ASR and the other models transcribe.cpp loads answer after each pause); `openai` sends VAD-cut speech to any server with `POST /v1/audio/transcriptions` (vLLM, Speaches, OpenVINO model server, OpenAI) and is the only backend that sends audio off the machine. Selectable via `--backend`, `sound.json` or the TUI
 - **Execution Modes** — File transcription, live streaming, voice dictation, plugin server (HTTP + live WebSocket), speaker enrolment, interactive TUI, diagnostic test
 - **Push-to-Talk Dictation** — Global hotkey captures speech and injects text as keystrokes
-- **Async Pipeline** — Transcription runs in background; start a new recording immediately while previous one is being transcribed
-- **Auto-Chunking** — Long recordings (>30 s) are split and transcribed in streaming fashion
-- **Anti-Repetition** — Decoder loop prevention via max_tokens, entropy threshold, and pattern detection
-- **Hallucination Filtering** — Multi-layer filtering: no_speech_prob, pattern matching, and pre-VAD silence detection
-- **Quantized Models** — Q5/Q8 quantized models for 2-3× faster inference with minimal quality loss
+- **Refiner** — a second, more accurate model (Qwen3-ASR) re-checks each finished utterance
+- **Silence stays silent** — speech is detected before a model sees the audio, so noise is not turned into invented sentences
 - **Interactive TUI** — Setup wizard for model download, configuration, backend selection, daemon install, and diagnostics
-- **Multilingual** — Supports 99+ languages via multilingual Whisper models
-- **Energy-Based VAD** — Voice Activity Detection with EMA smoothing, skips silence automatically
+- **Multilingual** — every catalog model is multilingual
+- **Voice Activity Detection** — Silero VAD (in the sidecar or on ONNX Runtime), with an energy detector as the fallback
 - **Cross-Platform Audio** — MiniAudio (malgo) with PulseAudio + ALSA fallback / WASAPI / CoreAudio
 - **Cross-Platform Hotkeys** — evdev on Linux (X11 + Wayland), Carbon on macOS, Win32 on Windows
 - **Daemon Mode** — systemd (Linux), launchd (macOS), schtasks (Windows) auto-start at login
 - **Config System** — Persistent settings in `~/.gleann/sound.json`, CLI flags as override/fallback
 - **Shell Completions** — bash, zsh, and fish autocompletion
-- **Stub Mode** — Build and develop without whisper.cpp installed (no-op transcriber)
 - **File Output** — Transcribe and listen modes save JSONL output to file (default: `<input>.jsonl`)
 
 ## Architecture
@@ -40,19 +33,15 @@ Audio is processed **locally** by default — no cloud APIs required. The option
 ├─────────────┴────────┴───────┴─────────┴─────┴───────────┤
 │                Backend Registry                           │
 │  core.NewTranscriber(backend, model)                      │
-├──────────────┬───────────────┬───────────────────────────┤
-│  whisper.cpp │  ONNX Runtime │    malgo      │  robotgo  │
-│  (CGO)       │  (onnxruntime)│  (MiniAudio)  │  (X11)    │
-├──────────────┴───────────────┴───────────────┴───────────┤
+├──────────────────────────┬───────────────┬───────────────┤
+│  tc: gleann-asr-helper   │  openai:      │ malgo │robotgo│
+│  (transcribe.cpp, GGUF)  │  HTTP server  │ audio │ keys  │
+├──────────────────────────┴───────────────┴───────────────┤
 │  Audio Pipeline                                           │
-│  Capture → VAD → Resample → [Backend] → Output           │
+│  Capture → VAD → pieces at pauses → [Backend] → Output   │
 ├──────────────────────────────────────────────────────────┤
-│  Whisper Safety Layers                                    │
-│  max_tokens │ entropy_thold │ isRepetitive │ VAD          │
-│  no_speech_prob │ hallucination patterns │ suppress       │
-├──────────────────────────────────────────────────────────┤
-│  Dictation Pipeline (async)                               │
-│  Hotkey → Record → [auto-chunk] → Transcribe → Inject    │
+│  Dictation Pipeline                                       │
+│  Hotkey → Record → Transcribe → [Refine] → Inject        │
 ├──────────────────────────────────────────────────────────┤
 │  Config (~/.gleann/sound.json)                            │
 │  TUI (bubbletea) │ HTTP Plugin (gleann build)             │
@@ -67,7 +56,7 @@ Audio is processed **locally** by default — no cloud APIs required. The option
 ```bash
 # Ubuntu/Debian
 sudo apt-get update
-sudo apt-get install -y build-essential cmake git curl \
+sudo apt-get install -y build-essential cmake git curl libopenblas-dev \
     libx11-dev libxtst-dev libxinerama-dev xdotool
 
 # macOS
@@ -85,23 +74,25 @@ Requires **Go 1.27+** and **ffmpeg** (with ffprobe) to transcribe files; live di
 git clone https://github.com/tevfik/gleann-plugin-sound.git
 cd gleann-plugin-sound
 
-# Build whisper.cpp (CPU-only, ~2 min)
-make whisper-setup
-
-# Download a Whisper model
-make whisper-model                         # default: base, multilingual (~142 MB)
-make whisper-model MODEL_SIZE=small-q5_1   # quantized, ~181 MB ★★
-make whisper-model MODEL_SIZE=large-v3-turbo-q5_0  # best quantized, ~547 MB
-
 # Build gleann-plugin-sound
 make build
 
-# Or build with ONNX Runtime support
+# Or with ONNX Runtime: adds speaker names (who is speaking)
 make build-onnx
 
-# Or build with both backends
-make build-all
+# Build the sidecar that runs the models (transcribe.cpp, a few minutes);
+# it is installed to ~/.local/bin. Releases carry it for Linux.
+make asr-helper
+
+# Download a model (GGUF; see `models list`)
+./build/gleann-plugin-sound models download --default             # Whisper base (85 MB) + Silero VAD
+./build/gleann-plugin-sound models download nemotron-3.5-asr-q8-gguf   # live words, 716 MB
 ```
+
+`make install-user` does the first three steps and installs both programs into `~/.local/bin`.
+
+Local transcription needs the sidecar, which is built and released for Linux (x86_64 and arm64). On macOS
+and Windows the plugin runs with the `openai` backend (a server you run) until the sidecar is built there.
 
 ### 3. Interactive Setup (Recommended)
 
@@ -114,10 +105,10 @@ The TUI wizard guides you through:
    [Meeting pipeline](#meeting-pipeline-live-refined-with-names)), *Lightweight* or *Custom*.
    A preset only pre-fills the next steps; each one can still be changed.
 2. **Model Selection** — Choose and download models (Whisper, Nemotron, the Qwen3-ASR refiner, Silero VAD)
-3. **Backend** — whisper, onnx, nemotron or tc
+3. **Backend** — only when a server (`openai`) is set up in Settings; otherwise the local backend is used
 4. **Default Model** — Set the model used when `--model` is not specified
 5. **Language** — Defaults to the system language (Türkçe/English); auto-detect is available
-6. **Refine Model** — Live backends only: a second model checks each utterance (on, off, or your own GGUF)
+6. **Refine Model** — a second model checks each utterance (on, off, or your own GGUF)
 7. **Hotkey** — Configure the push-to-talk hotkey for dictate mode
 8. **Output Directory** — Set where transcription files are saved
 9. **Save** — Configuration saved to `~/.gleann/sound.json` (settings the wizard does not edit, such as
@@ -167,7 +158,7 @@ gleann-plugin-sound dictate
 gleann-plugin-sound dictate --key "ctrl+shift+space" --language tr
 
 # With a specific model and backend
-gleann-plugin-sound dictate --backend whisper --model ~/.gleann/models/ggml-small-q5_1.bin --language tr
+gleann-plugin-sound dictate --backend tc --model ~/.gleann/models/whisper-small-Q8_0.gguf --language tr
 
 # As a background daemon (auto-starts at login)
 gleann-plugin-sound daemon install
@@ -180,8 +171,8 @@ first with `gleann-plugin-sound daemon remove` or
 
 ## Linux arm64 (Raspberry Pi, AWS Graviton, Apple Silicon VMs)
 
-The plugin runs natively on `linux/arm64`; releases ship `linux-arm64` archives for every
-flavour (stub, whisper, onnx, whisper-onnx) and for `gleann-asr-helper`. Nothing is
+The plugin runs natively on `linux/arm64`; releases ship `linux-arm64` archives for both
+builds (plain and onnx) and for `gleann-asr-helper`. Nothing is
 x86-specific: ONNX Runtime is fetched as `onnxruntime-linux-aarch64`, and ggml uses NEON.
 
 What the target machine needs:
@@ -190,11 +181,11 @@ What the target machine needs:
 |---|---|
 | Microphone capture | ALSA or PulseAudio runtime (`libasound2`, `libpulse0`) |
 | Typing into other apps (dictation) | X11 only: `libx11-6 libxtst6 libxinerama1` (Wayland: transcription and the HTTP server work, key injection does not) |
-| `tc` backend (best live accuracy) | `gleann-asr-helper-<tag>-linux-<arch>.tar.gz` from the release, next to the plugin or in `~/.local/bin` (OpenBLAS is linked in, nothing else to install) |
-| `onnx` / `nemotron` backends | nothing: ONNX Runtime is downloaded on first use |
+| Local models (`tc` backend) | `gleann-asr-helper-<tag>-linux-<arch>.tar.gz` from the release, next to the plugin or in `~/.local/bin` (OpenBLAS is linked in, nothing else to install) |
+| Speaker names (onnx build) | nothing: ONNX Runtime is downloaded on first use |
 | File decoding | `ffmpeg` |
 
-To build on arm64 yourself, run the same commands as on x86 (`make build-all`,
+To build on arm64 yourself, run the same commands as on x86 (`make build-onnx`,
 `native/asr-helper/build.sh`); add `GGML_NATIVE=OFF` to the helper build if the binary must run
 on other CPUs than the build machine.
 
@@ -204,7 +195,7 @@ on other CPUs than the build machine.
 |------|---------|-------------|
 | **Transcribe** | `gleann-plugin-sound transcribe` | On-demand file transcription via ffmpeg → speech recognition |
 | **Listen** | `gleann-plugin-sound listen` | Real-time transcription (mic / speaker), one JSON line per utterance; `--partials` for word-by-word |
-| **Dictate** | `gleann-plugin-sound dictate` | Push-to-talk; words are typed as you speak (streaming backends `tc`, `nemotron`) |
+| **Dictate** | `gleann-plugin-sound dictate` | Push-to-talk; words are typed as you speak (a streaming model), or phrase by phrase |
 | **Daemon** | `gleann-plugin-sound daemon install\|remove\|status` | Run dictation in the background from login |
 | **Plugin Serve** | `gleann-plugin-sound plugin-serve` | HTTP server for `gleann index build` (`/convert`) plus the live WebSocket (`/live`) |
 | **Install** | `gleann-plugin-sound install` | Register as a gleann plugin |
@@ -272,7 +263,6 @@ i9-13900H; WER = word error rate):
 | Stage | Model | WER | Speed |
 |-------|-------|-----|-------|
 | Live (words ~1 s after speech) | Nemotron 3.5 streaming, Q8 GGUF (`--backend tc`) | 16.5 % | RTF 0.29 |
-| Live, int4 ONNX (`--backend nemotron`) | same model, int4 | 19.2 % | RTF 0.17 |
 | Refine (each finished utterance) | Qwen3-ASR-1.7B, Q8 GGUF (`--refine-model`) | **11.95 %** | RTF 0.41 |
 
 Live text appears immediately and is never retracted; when an utterance ends, the
@@ -283,10 +273,8 @@ refiner re-transcribes it in the background and the better text arrives as a
 # 1. Build the sidecar both models run in (transcribe.cpp; needs cmake, libopenblas-dev; OpenBLAS is linked statically)
 make asr-helper                      # installs ~/.local/bin/gleann-asr-helper
 
-# 2. Models (Hugging Face: handy-computer/*-gguf)
-cd ~/.gleann/models
-curl -LO https://huggingface.co/handy-computer/nemotron-3.5-asr-streaming-0.6b-gguf/resolve/53ce288f69326b415aeef030cfcb02a08a8096dd/nemotron-3.5-asr-streaming-0.6b-Q8_0.gguf
-curl -LO https://huggingface.co/handy-computer/Qwen3-ASR-1.7B-gguf/resolve/0e0a596e3959c3f3f2ab7d443a5b6f0f4a4bba6f/Qwen3-ASR-1.7B-Q8_0.gguf
+# 2. Models (pinned and verified; from Hugging Face handy-computer/*-gguf)
+gleann-plugin-sound models download nemotron-3.5-asr-q8-gguf qwen3-asr-1.7b-q8-gguf silero-vad-gguf
 
 # 3. Use them
 gleann-plugin-sound listen --backend tc --model ~/.gleann/models/nemotron-3.5-asr-streaming-0.6b-Q8_0.gguf \
@@ -297,7 +285,8 @@ gleann-plugin-sound listen --backend tc --model ~/.gleann/models/nemotron-3.5-as
 model that streams (Nemotron) gives text while the speaker talks. Every other model (Whisper, Qwen3-ASR, the rest of
 [transcribe.cpp's list](https://github.com/handy-computer/transcribe.cpp#readme)) gets the audio in pieces cut at
 pauses, exactly as the `openai` backend sends them to a server: files with speaker names and corrections, live text
-after each pause, and the language per request. The catalog has Whisper base, small and large-v3-turbo as GGUF:
+after each pause, and the language per request. The catalog has Whisper tiny, base, small, medium and
+large-v3-turbo as GGUF:
 
 ```bash
 gleann-plugin-sound models download whisper-base-q8-gguf
@@ -310,8 +299,8 @@ energy detector is used, which misses quiet recordings.
 `refine_model` (and `backend`/`default_model`) can live in `~/.gleann/sound.json`
 instead of flags; `--refine-model=off` switches refinement off for one run. (`/live`'s
 `lang` query parameter sets the live model's language per session; the refiner uses the
-server's `--language`.) The sidecar is a separate process because whisper.cpp and
-transcribe.cpp each bring their own statically linked ggml; it also isolates crashes.
+server's `--language`.) The sidecar is a separate process: the plugin itself then needs no model
+runtime, a crash in a model does not take the plugin down, and stopping it gives all of a model's memory back.
 Each `/live` session starts its own sidecar (~0.8 GB of RAM each).
 
 On a machine short of memory, `plugin-serve --refine-idle-exit 10m` (or `"refine_idle_exit": "10m"` in `sound.json`)
@@ -351,7 +340,7 @@ What this means:
   **accurate mode** (the refined text) whenever `refine_model` is configured.
 - Refining recovers most of the gap: 39 % → 17 %, close to running Qwen on the whole file.
 - Whisper large-v3-turbo is the most accurate but needs about 1.3-2.3 s of CPU per
-  second of audio, so it only suits offline transcription (`--backend whisper`), not live use.
+  second of audio, so it only suits offline transcription, not live use.
 - Changing the Nemotron look-ahead (`GLEANN_ASR_ATT_RIGHT` 0, 3, 6, 13) or the language
   setting did not help (all within noise or worse).
 - Talk 2's reference is not verbatim (the subtitles drop words and reorder a sentence),
@@ -546,7 +535,7 @@ Behaviour to know:
 
 - Only `file`, `model`, `language` and `response_format` are sent; the answer is read from
   `{"text": ...}`. Segment timestamps come from the plugin's own cuts, not from the server.
-- **Language** works per request, like the whisper backend: a code (`tr`, `turkish`, `pt-br` is read as `pt`) is
+- **Language** works per request: a code (`tr`, `turkish`, `pt-br` is read as `pt`) is
   sent as is; `auto` or none leaves it to the server (its own default, which may itself detect). A candidate list
   such as `tr,en` (`--language`, `listen --language`, `/live?lang=`, `/convert` field `language`) is decided **once
   per file or live session**: one request without `language` and with `response_format=verbose_json` on the first
@@ -554,8 +543,7 @@ Behaviour to know:
   sent for every piece. Any other language, a reply without one, or a server that refuses `verbose_json` makes the
   first listed language the one (sent forced, and the deciding piece is transcribed again with it). Under about 3 s of
   sound nothing is detected and the first candidate is used; in a live session short utterances do not decide, the
-  first one with enough speech does. Servers give no probabilities, so the whisper backend's probability guards do
-  not apply: list the majority language first. Ordinary requests stay `json`, so a server that only offers `json`
+  first one with enough speech does. Servers give no probabilities: list the majority language first. Ordinary requests stay `json`, so a server that only offers `json`
   (and does not return `language`) works; a list then always means its first language. Any failure of the detection request (an error status, a timeout) settles the file or session on the first
   language after one attempt, logged once; only a file whose server stays busy fails instead (see below). `dictate` opens a new live session per key press, so a list is decided again
   on each press (one extra request per press). A language the server
@@ -646,27 +634,19 @@ plugin. After switching ASR backend or model, set `GLEANN_MULTIMODAL_CACHE=off`
 Requires **ffmpeg** on `$PATH` for audio decoding. `/convert` hands the file to ffmpeg whatever its extension, so any other container ffmpeg can read (for example `.mov`) works too, but only the extensions above are registered with gleann. Files ffmpeg cannot decode (empty, corrupt, not audio, a video without an audio track) get HTTP 422 with ffmpeg's message; a silent file gets 422 `no speech detected`.
 
 `/convert` takes an optional form field `language` next to `file` (for example `-F language=tr`, a candidate list
-`-F language=tr,en`, or `auto`). It overrides the server's `--language` for that request. Whisper's own detection can
+`-F language=tr,en`, or `auto`). It overrides the server's `--language` for that request. A model's own detection can
 pick the wrong language for short clips (Turkish heard as Hungarian), so set it when you know the language.
 
-- The **whisper** and **openai** (remote server, see its section) backends honour the field (they take the language per
-  call), and so does **tc** with a model that does not stream (Whisper, Qwen3-ASR). tc with a streaming model, the
-  nemotron and ONNX backends and `--refine-model` fix the language when they start: they ignore the field and use the
-  server's language.
-  The answer's `language` is the language actually used, with `auto` the one whisper detected. It is empty when it was
-  left to a model that does not tell (tc, nemotron, ONNX, the refiner).
-- Whisper checks the code against its language list (unknown: HTTP 400); a region form such as `pt-br` is read as `pt`.
-- A list such as `tr,en` makes whisper detect once and transcribe the whole file with the most probable candidate: a
-  file gets **one language**, chosen from the 30 seconds that start at the first sound (leading silence is skipped for
-  detection; the transcription itself is unchanged). A recording that switches language gets the language it starts in.
+- A model that gets the audio in pieces honours the field: **tc** with a model that does not stream (Whisper,
+  Qwen3-ASR) and **openai**. tc with a streaming model (Nemotron) and `--refine-model` fix the language when they
+  start: they ignore the field and use the server's language.
+  The answer's `language` is the language actually used, with `auto` the one the model named. It is empty when it was
+  left to a model that does not tell.
+- A list such as `tr,en` is decided once per file, from the first 30 seconds of sound, exactly as described for the
+  [remote server](#remote-server-openai-compatible-api): a file gets **one language**. A recording that switches
+  language gets the language it starts in.
 - **List the corpus's majority language first.** The first listed language is the fallback whenever detection is not
-  trustworthy:
-  - the sound in the clip spans under about 3 seconds, from its first to its last loud moment (a single word is often
-    heard as English): detection is skipped. Pauses and background noise count toward the span, so this is a cheap
-    energy check, not a speech detector; a clip that is silent also skips detection;
-  - no candidate reaches an absolute probability of 0.1, or a candidate is under half the probability of the most
-    probable language overall (a language outside your list dominates, so the candidates are noise);
-  - detection fails.
+  trustworthy: under about 3 seconds of sound, a language outside the list, or a model that names none.
 
 ### Quick setup
 
@@ -793,7 +773,7 @@ flags change the cuts, for recognizers that do better on longer pieces:
 ### Notes
 
 - **Timeout**: gleann's PluginManager uses a configurable HTTP timeout per file (default: 120 seconds). Plugins can specify their own timeout in `plugins.json`. For very long files, use `gleann-plugin-sound transcribe --file` separately.
-- **Concurrency**: The Whisper engine is not thread-safe. Concurrent requests from gleann's parallel workers are serialised via mutex.
+- **Concurrency**: An engine handles one file at a time. Concurrent requests from gleann's parallel workers are serialised.
 
 ## Usage
 
@@ -802,7 +782,7 @@ flags change the cuts, for recognizers that do better on longer pieces:
 Transcribe any audio/video file to timestamped JSONL (requires ffmpeg):
 
 ```bash
-gleann-plugin-sound transcribe --file recording.mp3 --model models/ggml-base.bin
+gleann-plugin-sound transcribe --file recording.mp3 --model ~/.gleann/models/whisper-base-Q8_0.gguf
 ```
 
 Output is written to both stdout and a file (default: `<input>.jsonl`):
@@ -810,8 +790,8 @@ Output is written to both stdout and a file (default: `<input>.jsonl`):
 # Custom output path
 gleann-plugin-sound transcribe --file recording.mp3 -o result.jsonl
 
-# Using ONNX backend
-gleann-plugin-sound transcribe --file recording.mp3 --backend onnx --model models/whisper-base.en-onnx/
+# On a server you run
+gleann-plugin-sound transcribe --file recording.mp3 --backend openai --remote-url http://localhost:8000
 ```
 
 Output:
@@ -823,7 +803,7 @@ Output:
 ### Live Streaming
 
 ```bash
-# Real time: one JSON line per utterance (tc or nemotron backend)
+# Real time: one JSON line per utterance
 gleann-plugin-sound listen --language tr
 
 # Word-by-word: provisional lines ("partial":true) while you speak
@@ -853,13 +833,15 @@ reaches the model. On a laptop CPU the real-time factor is ~0.15–0.25.
 `dictate` uses the same engine: hold the hotkey and the words are typed as you
 speak, and the last ones appear right after you release it.
 
-Other backends (whisper, onnx) still use the older sliding-window pipeline.
+A model that does not stream (Whisper, Qwen3-ASR) and the `openai` backend get each utterance when the pause
+that ends it is heard, so their text follows phrase by phrase.
 
 ### Live WebSocket endpoint (phone / remote microphone)
 
 `plugin-serve` also exposes `GET /live`, a WebSocket for streaming audio from
 another device (a phone app, a browser, a meeting recorder) and getting words back
-in real time. Requires a streaming backend (`tc` or `nemotron`) or the remote one (`openai`: words after each pause).
+in real time. A streaming model (Nemotron) returns words as they are spoken; the other models and the `openai`
+backend return them after each pause.
 
 ```bash
 # Accept connections from the network; a token is mandatory when not on loopback
@@ -884,7 +866,7 @@ Protocol (`ws://host:8767/live?token=...&lang=tr`):
 Options: `lang` (default: the server's language, `auto` detects), `partials=0` to
 drop partial events, `Authorization: Bearer <token>` instead of `token=`. Times
 are seconds on the session's audio clock. Up to `--max-live` (default 4) sessions
-run at once. With `tc` each one loads its own copy of the model (about 0.8 GB), with `nemotron` they share one.
+run at once. With a streaming model each one loads its own copy of the model (about 0.8 GB).
 When the server stops, a session ends as after `end`: last words, then `done`.
 Capture at 16 kHz on the device (Android `AudioRecord`
 and iOS `AVAudioEngine` can do this natively). The connection is plain `ws://`;
@@ -898,7 +880,7 @@ Push-to-talk dictation — hold the hotkey to speak, release to transcribe and i
 gleann-plugin-sound dictate --key "ctrl+shift+space" --language tr
 ```
 
-With a streaming backend (`tc`, `nemotron`) there are two typing modes:
+With a streaming model (Nemotron) there are two typing modes:
 
 - **Accurate (default when `refine_model` is set in `sound.json`, or with `--refine-model <gguf>`)** —
   after each pause the utterance is re-transcribed by Qwen3-ASR and that text is typed.
@@ -908,10 +890,10 @@ With a streaming backend (`tc`, `nemotron`) there are two typing modes:
 - **Live (`--refine-model=off`)** — words are typed about a second after you say them and
   cannot be corrected afterwards.
 
-With `whisper` or `onnx` text is typed in chunks and when you release the key.
+With any other model, or the `openai` backend, each phrase is typed after the pause that ends it.
 Only one dictation process may run at a time.
 
-**Only my voice** (streaming backends; TUI → Speakers → "Dictate: only my voice"): dictation types only
+**Only my voice** (onnx build; TUI → Speakers → "Dictate: only my voice"): dictation types only
 utterances that match an enrolled voice, after each pause. Each utterance needs a score of
 at least `dictate_speaker_threshold` (default 0.45; the "Match threshold" row in the Speakers menu changes it with ←/→
 in 0.05 steps, enter resets it, and the daemon restarts). Utterances too short to judge (under 1 s of audio
@@ -921,9 +903,8 @@ scored 0.45–0.54. The daemon log shows every decision with its score
 (`[dictate] voice: … (score …)` / `ignored …`). Use it to tune the threshold for your
 room.
 
-**Async pipeline** (whisper/onnx): Transcription and injection run in the background. You can press the hotkey again immediately while the previous recording is still being transcribed.
-
-**Auto-chunking**: Recordings longer than 30 seconds are automatically split and transcribed in streaming fashion — no need to release the key for long dictations.
+A long dictation needs no release of the key: every pause ends an utterance, which is transcribed and typed while
+you go on speaking.
 
 Supported modifier keys: `ctrl`, `alt`, `shift`, `super`/`win`/`cmd`
 Supported trigger keys: `space`, `a-z`, `0-9`, `f1-f12`
@@ -933,7 +914,7 @@ Supported trigger keys: `space`, `a-z`, `0-9`, `f1-f12`
 Run a quick check of all components:
 
 ```bash
-gleann-plugin-sound test --key "ctrl+shift+space" --model ~/.gleann/models/ggml-base.bin
+gleann-plugin-sound test --key "ctrl+shift+space" --model ~/.gleann/models/whisper-base-Q8_0.gguf
 ```
 
 Tests:
@@ -961,7 +942,7 @@ gleann-plugin-sound tui
 ```
 
 The TUI provides these screens:
-- **Setup** — Download models (full + quantized), choose the backend (`whisper`, `onnx`, `nemotron`, `tc`), language, hotkey, audio source, output directory, and default model
+- **Setup** — Download models, choose language, hotkey, audio source, output directory, the default model and the refine model
 - **Install** — Copy binary to `~/.local/bin`, install shell completions, setup input group, install daemon
 - **Uninstall** — Remove binary, daemon, completions, config, and downloaded models
 - **Dictate**, **Listen**, **Serve** (`plugin-serve`), **Test** — Launch those commands with your saved settings
@@ -973,7 +954,7 @@ From gleann: `gleann tui` → **Plugins** → *gleann-plugin-sound* → `c` open
 ### Settings in the gleann Web UI
 
 gleann's Web UI (**System → Plugins → Configure**) edits the same settings as the TUI's Setup:
-language, backend, model, refine model, idle stop of the refine model, ONNX provider, audio source, hotkey, output
+language, backend, model, refine model, idle stop of the refine model, audio source, hotkey, output
 directory, speaker threshold, the speaker labelling method of files and whether speaker names show their match score. `plugin-serve` describes the form itself (`GET /settings`) and saves it
 (`PUT /settings`, all-or-nothing validation, written to `~/.gleann/sound.json`); gleann starts the
 plugin if it is not running and proxies both calls as `/api/plugins/gleann-plugin-sound/settings`.
@@ -989,13 +970,15 @@ gleann-plugin-sound update            # download, verify against checksums.txt, 
 ```
 
 The update installs the release asset of the *same build flavour* as the running binary
-(`stub`, `whisper`, `onnx` or `whisper-onnx`, as reported by `update --check`) and never
-substitutes another one, so a `make build-all` binary keeps both backends. When a release
-has no asset for your flavour the command stops and says so: rebuild with `make build-all`.
+(`plain` or `onnx`, as reported by `update --check`) and never
+substitutes another one, so a `make build-onnx` binary keeps speaker names. When a release
+has no asset for your flavour the command stops and says so: rebuild with `make build-onnx`.
+Binaries of 1.5 and earlier (flavours `stub`, `whisper`, `whisper-onnx`) still find their asset: the plain
+build is published under the `stub` name too, and the onnx build under `whisper-onnx`.
 Models, `~/.gleann/sound.json`, enrolled voices and the `gleann-asr-helper` sidecar
 (`make asr-helper`) are not touched; restart `plugin-serve` and the dictate daemon afterwards.
 `gleann plugin update` chooses an asset by its own rule (it prefers any `-onnx-` build) and
-does not know about build flavours, so use `gleann-plugin-sound update` for a `tc`/Qwen setup.
+does not know about build flavours, and it does not fetch the sidecar.
 
 ## Daemon Management
 
@@ -1031,18 +1014,18 @@ Configuration is stored in `~/.gleann/sound.json` and created by the TUI setup w
 
 ```json
 {
-  "default_model": "/home/user/.gleann/models/ggml-small-q5_1.bin",
+  "default_model": "/home/user/.gleann/models/whisper-small-Q8_0.gguf",
   "language": "tr",
   "hotkey": "ctrl+shift+space",
-  "backend": "whisper",
+  "backend": "tc",
   "audio_source": "mic",
   "refine_model": "",
   "output_dir": "~/transcriptions",
   "models": [
     {
-      "name": "small-q5_1",
-      "path": "/home/user/.gleann/models/ggml-small-q5_1.bin",
-      "size": "181 MB",
+      "name": "whisper-small-q8-gguf",
+      "path": "/home/user/.gleann/models/whisper-small-Q8_0.gguf",
+      "size": "270 MB",
       "language": "multilingual"
     }
   ],
@@ -1068,7 +1051,7 @@ the TUI that the setup wizard ran; the settings apply without it.
 gleann-plugin-sound dictate
 
 # Override model from config
-gleann-plugin-sound dictate --model /path/to/other-model.bin
+gleann-plugin-sound dictate --model /path/to/other-model.gguf
 
 # Override language
 gleann-plugin-sound listen --language en
@@ -1084,59 +1067,12 @@ gleann-plugin-sound completion zsh  > ~/.local/share/zsh/site-functions/_gleann-
 gleann-plugin-sound completion fish > ~/.config/fish/completions/gleann-plugin-sound.fish
 ```
 
-## ONNX Runtime Backend
+## ONNX Runtime (speaker names)
 
-The ONNX Runtime backend enables GPU-accelerated inference via CUDA, DirectML, or CoreML.
-
-### CPU (Default — Automatic)
-
-No manual setup needed. When you select the ONNX backend, the TUI setup wizard (or the engine at first run) automatically downloads the CPU-only ONNX Runtime library to `~/.gleann/lib/`.
-
-```bash
-# Build with ONNX support
-make build-onnx
-
-# The runtime library is downloaded automatically on first use
-gleann-plugin-sound listen --backend onnx --model ~/.gleann/models/whisper-base-onnx/
-```
-
-### GPU — NVIDIA CUDA (Linux / Windows)
-
-For GPU acceleration, install the CUDA-enabled ONNX Runtime via pip:
-
-```bash
-# Linux / Windows — CUDA 12.x
-pip install onnxruntime-gpu
-```
-
-The TUI setup wizard will also offer to install this automatically when you select CUDA or Auto as the execution provider.
-
-After installation, set the execution provider in your config or via the TUI:
-
-```json
-{
-  "backend": "onnx",
-  "execution_provider": "auto"
-}
-```
-
-| Provider | Behaviour |
-|----------|-----------|
-| `auto` | Try CUDA first, fall back to CPU |
-| `cuda` | Force CUDA — fails if not available |
-| `cpu` | Force CPU-only inference |
-
-### GPU — DirectML (Windows)
-
-An alternative to CUDA on Windows, works with most GPUs (AMD, Intel, NVIDIA):
-
-```bash
-pip install onnxruntime-directml
-```
-
-### GPU — CoreML (macOS)
-
-No separate package needed. The base ONNX Runtime already includes CoreML support on macOS. Select `auto` as the execution provider to use it.
+Speech recognition does not use ONNX Runtime. The onnx build (`make build-onnx`, release asset
+`gleann-plugin-sound-onnx-…`) uses it for the voice prints behind [speaker names](#who-is-speaking) and for the
+ONNX Silero VAD. No manual setup is needed: the CPU library is downloaded to `~/.gleann/lib/` on first use (or from
+Setup → Models & Downloads).
 
 ### Custom Library Path
 
@@ -1159,55 +1095,58 @@ The library discovery order is:
 
 CUDA-capable builds (with `libonnxruntime_providers_cuda.so` alongside) are preferred over CPU-only builds.
 
-## Available Whisper Models
+## Available models
 
-### Full-Precision (f16)
+Every transcription model is one GGUF file, run by the `gleann-asr-helper` sidecar.
+`gleann-plugin-sound models list` shows what is installed; `models download <name>` fetches one.
 
-| Model | Size | Language | Notes |
-|-------|------|----------|-------|
-| `tiny` | 75 MB | Multilingual | Fastest, lower accuracy |
-| `tiny.en` | 75 MB | English only | Fastest for English |
-| `base` | 142 MB | Multilingual | Default; fast, good for real-time |
-| `base.en` | 142 MB | English only | Fast for English; writes invented English for other languages |
-| `small` | 466 MB | Multilingual | Good balance ★ |
-| `small.en` | 466 MB | English only | Good for English |
-| `medium` | 1.5 GB | Multilingual | High quality |
-| `medium.en` | 1.5 GB | English only | High quality English |
-| `large-v3-turbo` | 1.6 GB | Multilingual | Best quality |
+| Model (`models download …`) | Size | Notes |
+|-------|------|-------|
+| `whisper-tiny-q8-gguf` | 46 MB | Fastest, lowest accuracy |
+| `whisper-base-q8-gguf` | 85 MB | Default; fast, weak on Turkish |
+| `whisper-small-q8-gguf` | 270 MB | Good balance |
+| `whisper-medium-q8-gguf` | 832 MB | High quality |
+| `whisper-large-v3-turbo-q8-gguf` | 886 MB | Most accurate Whisper; offline use (slower than real time on a laptop CPU) |
+| `nemotron-3.5-asr-q8-gguf` | 716 MB | Streaming: words about a second after they are spoken |
+| `qwen3-asr-1.7b-q8-gguf` | 2.2 GB | Refiner: re-checks each finished utterance; the most accurate on Turkish |
+| `silero-vad-gguf` | 1.2 MB | Speech detection in the sidecar |
+| `silero-vad` | 2 MB | Speech detection on ONNX Runtime (onnx build) |
 
-### Quantized (Q5/Q8) — Recommended
+All of them are multilingual. Any other GGUF model that
+[transcribe.cpp](https://github.com/handy-computer/transcribe.cpp#readme) loads works too: give its path with `--model`.
 
-Quantized models are **2-3× smaller** and **significantly faster** with minimal quality loss (< 1% WER degradation).
+### Coming from 1.5 or earlier
 
-| Model | Size | vs Full | Language | Notes |
-|-------|------|---------|----------|-------|
-| `tiny-q5_1` | 31 MB | -59% | Multilingual | Fastest quantized |
-| `tiny.en-q5_1` | 31 MB | -59% | English only | |
-| `base-q5_1` | 57 MB | -60% | Multilingual | Fast quantized |
-| `base.en-q5_1` | 57 MB | -60% | English only | |
-| `small-q5_1` | 181 MB | -61% | Multilingual | Great balance ★★ |
-| `small.en-q5_1` | 181 MB | -61% | English only | |
-| `medium-q5_0` | 514 MB | -66% | Multilingual | Quality quantized |
-| `medium.en-q5_0` | 514 MB | -66% | English only | |
-| `large-v3-turbo-q5_0` | 547 MB | -66% | Multilingual | Best quantized ★★★ |
-| `large-v3-turbo-q8_0` | 834 MB | -48% | Multilingual | Near-lossless |
+Versions up to 1.5 also had three engines of their own: whisper.cpp (`ggml-*.bin` files, backend `whisper`), Whisper
+on ONNX Runtime (`whisper-*-onnx` directories, backend `onnx`) and Nemotron on ONNX Runtime
+(`nemotron-3.5-asr-int4-onnx`, backend `nemotron`). They are gone; the same models run as GGUF in the sidecar.
 
-**Recommendation**: Use `small-q5_1` (181 MB) for everyday multilingual dictation, `large-v3-turbo-q5_0` (547 MB) for best accuracy at 1/3 the size of the full model.
+- Nothing is deleted or rewritten: old model files stay in `~/.gleann/models` and `sound.json` keeps its content.
+- Settings that name an old model or backend are mapped when they are read: `ggml-small-q5_1.bin` or
+  `whisper-small-onnx` means `whisper-small-q8-gguf`, an English-only model its multilingual size, a `large` model
+  `whisper-large-v3-turbo-q8-gguf`, and the int4 Nemotron `nemotron-3.5-asr-q8-gguf`; the backend becomes `tc`. One log
+  line says so.
+- The replacement is not downloaded for you. Until it is installed, a command that needs the model stops and names
+  the download, for example `gleann-plugin-sound models download whisper-small-q8-gguf`. The old ids still work
+  there: `models download small` fetches the same file.
+- `models list` names the old files that are left; they only take space now and may be deleted.
+- `--provider` and `execution_provider` (the ONNX execution provider) are accepted and ignored.
+- The sidecar is needed for every local model: `make asr-helper`, or `gleann-asr-helper-<tag>-linux-<arch>.tar.gz`
+  from the release, next to the plugin or in `~/.local/bin`.
 
 ### Pinned and verified downloads
 
 Every model the catalog downloads (`models download`, the Setup screen, `POST /models`) comes from an immutable
 revision, not from `main`/`master`: Hugging Face files from a commit, Silero VAD from the `silero-vad` release `v6.3`.
 The sha256 of each file is compiled in; the download is hashed while it streams, and a file that does not match is
-discarded and reported (file, got, want) instead of being installed. A bundle (ONNX, Nemotron) fails as a whole if one
-file fails; the files that already verified stay.
+discarded and reported (file, got, want) instead of being installed.
 
 Files that are already in `~/.gleann/models` are never touched: they are not re-downloaded, deleted or rejected, and
 `GLEANN_SILERO_VAD`, model paths in `sound.json` and your own model files work as before.
 
 ```bash
-gleann-plugin-sound models verify              # every catalog model with files on disk
-gleann-plugin-sound models verify base.en onnx-base silero-vad
+gleann-plugin-sound models verify              # every catalog model that is on disk
+gleann-plugin-sound models verify whisper-base-q8-gguf silero-vad
 ```
 
 `models verify` hashes the installed files and prints `ok`, `mismatch` (got and want), `missing` or `unpinned`, or
@@ -1226,10 +1165,6 @@ day (younger ones are kept, another process may still be writing them).
 Silero VAD is pinned to the `silero-vad` release `v6.3`. The catalog used to download `master`, so installs made
 earlier hold the v6.2, v6.0/6.1 or v5 file; all three are known and show as `older`. v6.3 keeps the v5 interface the
 code uses (512-sample chunks, 64 samples of context, state of 128).
-
-The ONNX Whisper models `onnx-medium` and `onnx-medium.en` are retired: their upstream repositories answer HTTP 401, so
-they can no longer be downloaded (the download says so). An installed copy keeps working and stays listed; the models
-have no pin, so `models verify` reports them as `unpinned`.
 
 ## System Install
 
@@ -1284,18 +1219,15 @@ gleann-plugin-sound/
 │   ├── hotkey/                # Global hotkeys (evdev on Linux, Carbon on macOS, Win32)
 │   ├── httpserver/            # Plugin server: /convert, /live, settings
 │   ├── keyboard/              # Types the dictated text
-│   ├── nemotron/              # Nemotron streaming recognition (build tag: onnx)
-│   ├── onnx/                  # Whisper models over ONNX Runtime (build tag: onnx)
-│   ├── ortrt/                 # Shared ONNX Runtime set-up
+│   ├── ortrt/                 # ONNX Runtime set-up (speaker names, ONNX Silero VAD)
 │   ├── pipeline/              # Live and file transcription: windows, context, deduplication
 │   ├── remote/                # Servers with the OpenAI transcription API
 │   ├── selfupdate/            # `update` command
 │   ├── speaker/               # Who is talking: voice profiles and diarization
 │   ├── systools/              # External programs such as ffmpeg
 │   ├── tcasr/                 # transcribe.cpp in a helper process (GGUF models)
-│   ├── tui/                   # Terminal UI: setup, settings, install
-│   └── whisper/               # whisper.cpp (build tag: whisper)
-├── native/                    # The transcribe.cpp helper and the whisper.cpp version
+│   └── tui/                   # Terminal UI: setup, settings, install
+├── native/                    # gleann-asr-helper: the sidecar that runs the models (transcribe.cpp)
 ├── docs/                      # Benchmark guide and experiment reports
 ├── scripts/                   # Build and release helpers
 └── test/                      # Benchmarks and sample audio
@@ -1303,35 +1235,26 @@ gleann-plugin-sound/
 
 ## Build Tags
 
-| Tag | Effect | Use Case |
-|-----|--------|----------|
-| `whisper` | Links whisper.cpp via CGO | Production builds (CPU) |
-| `onnx` | Links ONNX Runtime | Production builds (CPU/GPU) |
-| `whisper,onnx` | Both backends available | Full-featured builds |
-| _(none)_ | Uses stub transcribers | Development, CI, testing |
+| Tag | Effect |
+|-----|--------|
+| _(none)_ | The plain build: both backends (`tc`, `openai`), no speaker names |
+| `onnx` | Links ONNX Runtime: speaker names and the ONNX Silero VAD |
 
 ```bash
-# Full build with whisper.cpp (default)
-make build          # equivalent to: go build -tags whisper ...
-
-# ONNX Runtime only
+make build          # equivalent to: go build ...
 make build-onnx     # equivalent to: go build -tags onnx ...
-
-# Both backends
-make build-all      # equivalent to: go build -tags "whisper,onnx" ...
-
-# Stub build (no whisper.cpp, no ONNX)
-make build-stub     # equivalent to: go build ...
+make asr-helper     # the sidecar that runs the models (native/asr-helper/build.sh)
 ```
 
-Release archives are named `gleann-plugin-sound[-stub|-onnx|-whisper-onnx]-<tag>-<os>-<arch>.tar.gz`
-(the plain name is the whisper build) and are accompanied by a `checksums.txt`; `update` relies on both. A release appears only when every build
-succeeded, complete with its checksums.
+Release archives are named `gleann-plugin-sound[-onnx]-<tag>-<os>-<arch>.tar.gz` (the plain name is the plain
+build; the same two archives are also published as `-stub-` and `-whisper-onnx-` for `update` of 1.5 and earlier),
+with `gleann-asr-helper-<tag>-linux-<arch>.tar.gz` and a `checksums.txt`; `update` relies on both. A release appears
+only when every build succeeded, complete with its checksums.
 
 ## Testing
 
 ```bash
-# Run all tests (uses stub transcriber, no whisper.cpp needed)
+# Run all tests (no model and no sidecar needed)
 make test
 
 # Tests with coverage report
@@ -1356,8 +1279,8 @@ make lint
 | Component | Library | Purpose |
 |-----------|---------|---------|
 | Audio Capture | [malgo](https://github.com/gen2brain/malgo) (MiniAudio) | Cross-platform audio (PulseAudio + ALSA + WASAPI + CoreAudio) |
-| Transcription | [whisper.cpp](https://github.com/ggerganov/whisper.cpp) (CGO) | Local speech-to-text inference (CPU) |
-| Transcription | [ONNX Runtime](https://onnxruntime.ai/) | Local speech-to-text inference (CPU/GPU) |
+| Transcription | [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp) in the `gleann-asr-helper` sidecar | Local speech-to-text inference (GGUF models, CPU) |
+| Speaker names | [ONNX Runtime](https://onnxruntime.ai/) (onnx build) | Voice prints (TitaNet), ONNX Silero VAD |
 | Hotkeys | Custom `internal/hotkey` | evdev (Linux), Carbon (macOS), Win32 (Windows) |
 | Keystrokes | [robotgo](https://github.com/go-vgo/robotgo) | Simulated keyboard input (X11/WASAPI) |
 | CLI | [cobra](https://github.com/spf13/cobra) | Command-line framework |
@@ -1367,22 +1290,18 @@ make lint
 
 | Target | Description |
 |--------|-------------|
-| `make build` | Full build with whisper.cpp CGO |
-| `make build-onnx` | Build with ONNX Runtime backend |
-| `make build-all` | Build with whisper.cpp + ONNX Runtime |
-| `make build-stub` | Stub build without whisper.cpp |
-| `make whisper-setup` | Clone & build whisper.cpp (CPU-only), at the release pinned in `native/whisper.cpp.version` |
-| `make test-whisper` | Test the whisper.cpp binding (no model needed) |
-| `make whisper-model` | Download default GGML model (base) |
-| `make onnx-model` | Download ONNX whisper model (base.en) |
+| `make build` | The plugin (plain build) |
+| `make build-onnx` | The plugin with ONNX Runtime (speaker names) |
+| `make asr-helper` | Build the sidecar that runs the models and install it to `~/.local/bin` |
+| `make silero-model` | Download the ONNX Silero VAD into `models/` |
 | `make test` | Run all tests |
 | `make test-cover` | Tests with coverage report |
 | `make lint` | Run golangci-lint |
 | `make clean` | Remove build artifacts |
-| `make install` | Build + install to /usr/local/bin + udev + input group |
+| `make install-user` | Build the onnx build and the sidecar, install both to `~/.local/bin` |
+| `make install` | Build + install to /usr/local/bin + udev + input group (sidecar to `~/.local/bin`) |
 | `make setup-input` | Setup udev rules and input group only |
 | `make run-dictate` | Build & run dictation mode |
-| `make run-dictate-onnx` | Build & run dictation with ONNX backend |
 | `make run-listen` | Build & run live streaming mode |
 | `make run-transcribe FILE=x` | Build & run file transcription |
 
@@ -1443,28 +1362,26 @@ Work through these in order:
 
 **Symptom**: Same text repeats many times (e.g. "bir amca yaparbir amca yapar...") or garbled characters.
 
-**Cause**: Whisper decoder loop — the model gets stuck repeating a token sequence.
+**Cause**: a decoder loop: the model gets stuck repeating a token sequence.
 
-**Fix**: This is handled automatically by multiple safety layers:
-- `max_tokens = 64` per segment (caps decoder output)
-- `entropy_thold = 2.2` (detects low-entropy/repetitive tokens)
-- `logprob_thold = -0.8` (rejects low-confidence segments)
-- `isRepetitive()` pattern detection (catches 3+ repeated phrases)
-- Pre-VAD silence detection (skips silent audio before whisper)
+**Fix**: This is handled automatically:
+- speech is cut into pieces at pauses, so a loop cannot run on over a long recording;
+- transcribe.cpp stops a decode that repeats itself, and the text up to there is kept (the log names the piece);
+- silent audio is skipped before a model sees it.
 
-If you still see this, try a larger model (e.g. `small-q5_1` instead of `base`).
+If you still see this, set the language instead of auto-detect, or try a larger model
+(e.g. `whisper-small-q8-gguf` instead of `whisper-base-q8-gguf`).
 
 ### Hallucinations on silence
 
-**Symptom**: Whisper outputs "İzlediğiniz için teşekkür ederim" or "Thank you for watching" when no one is speaking.
+**Symptom**: The output is "İzlediğiniz için teşekkür ederim" or "Thank you for watching" when no one is speaking.
 
-**Cause**: Well-known whisper hallucination on silence/noise, common across many languages.
+**Cause**: Well-known hallucination of Whisper models on silence/noise, common across many languages.
 
-**Fix**: Handled automatically by:
-- `no_speech_prob > 0.6` per-segment filtering
-- Hallucination pattern list (Turkish, English, German common phrases)
-- `suppress_nst = true` (suppress non-speech tokens)
-- Pre-VAD energy check (`hasSpeech()`) before sending to whisper
+**Fix**: Silero VAD decides what is speech before a model sees the audio. Install it
+(`gleann-plugin-sound models download silero-vad-gguf`; `models download --default` includes it). Without it a plain
+energy detector is used, which lets steady noise through: in a test, 20 s of pink noise gave an invented sentence
+with the energy detector and nothing with Silero VAD.
 
 ### Hotkey not detected
 

@@ -7,9 +7,8 @@
 - **`tc` runs any transcribe.cpp model.** The backend asks `gleann-asr-helper` what a GGUF model can do: one that
   streams (Nemotron) works as before, every other one (Whisper, Qwen3-ASR, ...) gets the audio in pieces cut at pauses,
   the way the `openai` backend sends them to a server: files with speaker names and corrections, live text after each
-  pause, the language per request, a candidate list decided once. Whisper base, small and large-v3-turbo are in the
-  catalog as GGUF (`whisper-base-q8-gguf`, ...). This is the first step towards two backends, the local helper and
-  the `openai` endpoint.
+  pause, the language per request, a candidate list decided once. Whisper tiny, base, small, medium and
+  large-v3-turbo are in the catalog as GGUF (`whisper-base-q8-gguf`, ...).
 - **Silero VAD in the helper.** `gleann-asr-helper vad <model>` runs Silero VAD (GGUF, `models download
   silero-vad-gguf`, 1.2 MB), so voice activity detection no longer needs ONNX Runtime: a build without it used the
   energy detector, which found no speech at all in a quiet recording. When the model is installed it is used first;
@@ -17,6 +16,40 @@
 - `gleann-asr-helper`: `caps <model>` reports what a model can do; `'U'` transcribes a piece in a language given with
   it; an offline answer names the language the model heard. The ready line carries `"proto":2`; the plugin sends `'U'`
   only to a helper that says so, so an older helper keeps working with the language it was started with.
+
+### Removed
+
+- **Three engines: whisper.cpp (`whisper`), Whisper on ONNX Runtime (`onnx`) and Nemotron on ONNX Runtime
+  (`nemotron`).** Two backends remain: `tc`, which runs a GGUF model on this machine in `gleann-asr-helper`, and
+  `openai`, a server you run. The same models are there as GGUF; on 60 FLEURS Turkish clips Whisper base made 32.7 %
+  word errors through the helper against 35.2 % through whisper.cpp, at the same speed. What this means for an
+  installation of 1.5 or earlier:
+  - **Local transcription needs `gleann-asr-helper`** (`make asr-helper`, or the archive of the release; Linux x86_64
+    and arm64). On macOS and Windows there is no helper yet: only the `openai` backend works there.
+  - Nothing is deleted or rewritten. Settings that name an old model or backend are mapped when they are read
+    (`ggml-small-q5_1.bin` and `whisper-small-onnx` mean `whisper-small-q8-gguf`, an English-only model its
+    multilingual size, a large model `whisper-large-v3-turbo-q8-gguf`, the int4 Nemotron `nemotron-3.5-asr-q8-gguf`;
+    the backend becomes `tc`), with one log line. The replacement is not downloaded for you: until it is installed a
+    command that needs the model stops and names the download (`models download whisper-small-q8-gguf`; the old ids
+    such as `small` name the same file). `models list` shows the old files that are left and may be deleted.
+  - `--provider` and `execution_provider` are accepted and ignored; the setup wizard no longer asks for an execution
+    provider or offers to install a GPU ONNX Runtime with pip.
+  - The phrase filter of the whisper.cpp engine (it dropped a segment that contained, for example, "teşekkür ederim")
+    is gone with it. What keeps noise from becoming invented sentences is Silero VAD in front of the model
+    (`models download silero-vad-gguf`, part of `--default`).
+  - Build flavours are `plain` and `onnx` (speaker names). `update` of an older `whisper` or `stub` binary gets the
+    plain build, of a `whisper-onnx` binary the onnx build: both are published under the old names too.
+  - Makefile: `whisper-setup`, `whisper-model`, `whisper-build`, `test-whisper`, `onnx-model`, `build-all`,
+    `build-stub`, `run-dictate-onnx` and `run-dictate-nemotron` are gone; `make build` is the plain build and
+    `make install-user` builds and installs the onnx build and the helper. `test/benchmark.sh` and
+    `test/benchmark_asr.go`, which measured the ONNX Nemotron engine, are removed.
+
+### Changed
+
+- The default model is Whisper base as GGUF (`whisper-base-q8-gguf`, 85 MB); it was `ggml-base.bin` (142 MB).
+- The setup wizard asks for a backend only when a server is set up in Settings; its Lightweight preset is Whisper
+  small as GGUF.
+- `models list` names files of the removed engines that are still in the models directory.
 
 ### Fixed
 

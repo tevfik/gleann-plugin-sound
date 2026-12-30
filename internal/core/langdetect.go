@@ -3,12 +3,12 @@ package core
 import "context"
 
 // LanguageTranscriber is implemented by engines that take the language per
-// call, without touching state shared with other callers (whisper.cpp builds
-// its parameters for every call). Only such engines honour the per-request
-// "language" of /convert. Engines that fix the language when a helper or a
-// session starts (tc, nemotron, onnx) do not implement it: /convert ignores the
-// field for them and uses the server's language. The openai backend takes it per
-// request through pipeline.LangFileTranscriber instead.
+// call, without touching state shared with other callers. Only such engines
+// honour the per-request "language" of /convert. An engine that fixes the
+// language when a helper or a session starts (tc with a streaming model) does
+// not implement it: /convert ignores the field for it and uses the server's
+// language. The engines that get a file in pieces (tc with any other model,
+// openai) take it per request through pipeline.LangFileTranscriber instead.
 type LanguageTranscriber interface {
 	// PerRequestLanguage reports whether the language can be chosen per call.
 	// It must not wait for a running transcription: /convert asks before it
@@ -24,7 +24,7 @@ type LanguageTranscriber interface {
 }
 
 // LanguageDetector is implemented by engines that can tell which language is
-// spoken (whisper.cpp). DetectLanguage returns the most probable of the
+// spoken. DetectLanguage returns the most probable of the
 // candidate codes for the audio, or "" when no candidate passes the guards of
 // ChooseCandidate (MinCandidateProb and RelativeCandidateProb).
 type LanguageDetector interface {

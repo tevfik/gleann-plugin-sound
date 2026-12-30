@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"strings"
 )
 
@@ -20,7 +19,7 @@ const (
 )
 
 // previousSHA256 lists the hashes a file had in earlier catalog pins, keyed by
-// the path below the models directory ("name.bin" or "bundle-dir/file"). When
+// its name in the models directory. When
 // a pin is updated, the old hash is added here, so installs that still hold
 // the old file are reported as "older", not as damaged.
 //
@@ -60,36 +59,23 @@ func HashFile(path string) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
-// VerifyModel hashes the installed files of m under ModelsDir and compares
-// them with the catalog pins. It only reads: nothing is deleted, repaired or
+// VerifyModel hashes the installed file of m under ModelsDir and compares it
+// with the catalog pin. It only reads: nothing is deleted, repaired or
 // downloaded.
 func VerifyModel(m WhisperModel) []FileCheck {
-	type item struct{ rel, want string }
-	var items []item
-	if m.IsBundle() {
-		for _, bf := range m.BundleFiles {
-			items = append(items, item{m.FileName + "/" + bf.Name, bf.SHA256})
-		}
-	} else {
-		items = append(items, item{m.FileName, m.SHA256})
+	c := FileCheck{Model: m.Name, File: m.FileName, Path: ModelPath(m.FileName), Want: strings.ToLower(m.SHA256)}
+	got, err := HashFile(c.Path)
+	switch {
+	case err != nil && os.IsNotExist(err):
+		c.Status = VerifyMissing
+	case err != nil:
+		c.Status = VerifyMismatch
+		c.Got = "unreadable: " + err.Error()
+	default:
+		c.Got = got
+		c.Status = classify(m.FileName, got, c.Want)
 	}
-	out := make([]FileCheck, 0, len(items))
-	for _, it := range items {
-		c := FileCheck{Model: m.Name, File: it.rel, Path: ModelPath(filepath.FromSlash(it.rel)), Want: strings.ToLower(it.want)}
-		got, err := HashFile(c.Path)
-		switch {
-		case err != nil && os.IsNotExist(err):
-			c.Status = VerifyMissing
-		case err != nil:
-			c.Status = VerifyMismatch
-			c.Got = "unreadable: " + err.Error()
-		default:
-			c.Got = got
-			c.Status = classify(it.rel, got, c.Want)
-		}
-		out = append(out, c)
-	}
-	return out
+	return []FileCheck{c}
 }
 
 func classify(rel, got, want string) string {

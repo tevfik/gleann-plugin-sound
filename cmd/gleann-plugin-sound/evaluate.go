@@ -37,7 +37,7 @@ The tool transcribes your speech and calculates the Word Error Rate (WER) and Ch
 				backend = cfg.Backend
 			}
 			if backend == "" {
-				backend = "whisper"
+				backend = config.DefaultBackend
 			}
 			if lang == "" && cfg != nil && cfg.Language != "" {
 				lang = cfg.Language
@@ -47,11 +47,11 @@ The tool transcribes your speech and calculates the Word Error Rate (WER) and Ch
 				return fmt.Errorf("model path not specified")
 			}
 			if !isRemoteBackend(backend) {
-				resolved, err := resolveModelPath(modelPath)
+				resolved, name, err := localEngine(modelPath, backend)
 				if err != nil {
 					return err
 				}
-				modelPath = resolved
+				modelPath, backend = resolved, name
 			}
 
 			fmt.Println("=== GLEANN SOUND INTERACTIVE EVALUATION ===")

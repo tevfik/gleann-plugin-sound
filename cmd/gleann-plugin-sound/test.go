@@ -47,7 +47,7 @@ Uses the config from ~/.gleann/sound.json or CLI flags.`,
 				backend = cfg.Backend
 			}
 			if backend == "" {
-				backend = "whisper"
+				backend = config.DefaultBackend
 			}
 			if hotkeyStr == "" && cfg != nil && cfg.Hotkey != "" {
 				hotkeyStr = cfg.Hotkey
@@ -231,8 +231,9 @@ func testTranscriptionBackend(backend, modelPath, lang string, pcm []int16) bool
 		return false
 	}
 
-	if _, err := os.Stat(modelPath); os.IsNotExist(err) {
-		fmt.Printf("  ✗ Model file not found: %s\n", modelPath)
+	modelPath, backend, err := localEngine(modelPath, backend)
+	if err != nil {
+		fmt.Printf("  ✗ %v\n", err)
 		return false
 	}
 

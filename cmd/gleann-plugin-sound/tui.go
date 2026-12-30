@@ -13,7 +13,7 @@ func newTUICmd() *cobra.Command {
 
 The TUI provides:
   • Setup wizard — select and download models, choose the backend
-    (whisper, onnx, nemotron, tc), default language, hotkey, audio source
+    (tc, openai), default language, hotkey, audio source
   • Dictate, Listen, Serve (plugin-serve) and Test — launch those commands
     with your saved settings
   • Install — copy binary to PATH, install shell completions,

@@ -8,7 +8,7 @@ import (
 func TestCatalogListsEveryModelAndRegistersDownloads(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	_ = os.MkdirAll(ModelsDir(), 0o755)
-	_ = os.WriteFile(ModelPath("ggml-tiny-q5_1.bin"), []byte("x"), 0o644)
+	_ = os.WriteFile(ModelPath("whisper-tiny-Q8_0.gguf"), []byte("x"), 0o644)
 
 	byID := map[string]bool{}
 	groups := map[string]bool{}
@@ -19,22 +19,22 @@ func TestCatalogListsEveryModelAndRegistersDownloads(t *testing.T) {
 	if len(byID) < len(AllAvailableModels()) {
 		t.Fatalf("catalog has %d models, want all %d", len(byID), len(AllAvailableModels()))
 	}
-	if !byID["tiny-q5_1"] || byID["small"] {
-		t.Errorf("installed flags: tiny-q5_1=%v small=%v", byID["tiny-q5_1"], byID["small"])
+	if !byID["whisper-tiny-q8-gguf"] || byID["whisper-small-q8-gguf"] {
+		t.Errorf("installed flags: tiny=%v small=%v", byID["whisper-tiny-q8-gguf"], byID["whisper-small-q8-gguf"])
 	}
-	for _, g := range []string{"Whisper (whisper.cpp)", "Refiner (checks each utterance)", "Nemotron (live)", "Voice activity detection"} {
+	for _, g := range []string{"Whisper", "Refiner (checks each utterance)", "Nemotron (live)", "Voice activity detection"} {
 		if !groups[g] {
 			t.Errorf("no group %q in %v", g, groups)
 		}
 	}
 
-	m := FindModel("tiny-q5_1")
+	m := FindModel("whisper-tiny-q8-gguf")
 	if err := RegisterModel(*m); err != nil {
 		t.Fatal(err)
 	}
 	_ = RegisterModel(*m) // twice: listed once
 	_ = RegisterModel(SileroVADModel())
-	if c := Load(); len(c.Models) != 1 || c.Models[0].Path != ModelPath("ggml-tiny-q5_1.bin") {
+	if c := Load(); len(c.Models) != 1 || c.Models[0].Path != ModelPath("whisper-tiny-Q8_0.gguf") {
 		t.Errorf("models after registering: %+v", c.Models)
 	}
 }

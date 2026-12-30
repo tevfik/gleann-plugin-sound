@@ -1,6 +1,6 @@
 # Speech-to-Text Benchmark Guide
 
-This document describes how to run ASR (Automatic Speech Recognition) benchmarks for the `gleann-plugin-sound` project. It also provides comparative performance results between **Whisper.cpp** and **Nemotron-ASR (ONNX)**.
+This document describes how to run ASR (Automatic Speech Recognition) benchmarks for the `gleann-plugin-sound` project. The results in section 1 were measured with the whisper.cpp and ONNX engines of versions up to 1.5, which no longer exist; they are kept as a record. Measurements with today's backends are in the README ("Meeting pipeline", "Accuracy on real speech").
 
 ---
 
@@ -51,26 +51,13 @@ The JSONL format must be:
 
 ### Step 2: Run the Evaluation Tool
 
-Ensure you set the correct environment paths for ONNX Runtime if you are using the Nemotron backend.
+The tool takes a backend and a model. A local model is a GGUF file and needs the `gleann-asr-helper` sidecar
+(`make asr-helper`):
 
-#### Run with Nemotron-ASR Backend (ONNX)
 ```bash
-ORT_LIB_PATH=/path/to/libonnxruntime.so \
-LD_LIBRARY_PATH=/path/to/lib \
-go run -tags onnx test/benchmark/evaluate_dataset.go \
-  nemotron \
-  /path/to/nemotron/model \
-  --dir test/testdata/fleurs_tr
-```
-
-#### Run with Whisper Backend (Whisper.cpp)
-Requires `cgo` compiler flags pointing to your local `whisper.cpp` installation:
-```bash
-CGO_CFLAGS="-I/path/to/whisper.cpp/include -I/path/to/whisper.cpp/ggml/include" \
-CGO_LDFLAGS="-L/path/to/whisper.cpp/build/src -L/path/to/whisper.cpp/build/ggml/src -lwhisper -lggml -lggml-cpu -lggml-base -lm -lstdc++ -lpthread -lgomp" \
-go run -tags whisper test/benchmark/evaluate_dataset.go \
-  whisper \
-  /path/to/whisper-model.bin \
+go run test/benchmark/evaluate_dataset.go \
+  tc \
+  ~/.gleann/models/whisper-small-Q8_0.gguf \
   --dir test/testdata/fleurs_tr
 ```
 

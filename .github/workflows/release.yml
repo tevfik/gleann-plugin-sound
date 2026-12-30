@@ -42,13 +42,13 @@ jobs:
       - name: Test
         run: go test -race -count=1 -timeout 300s ./...
 
-  # ── Stub and whisper builds for Linux and Windows ──
+  # ── Plain build for Linux and Windows ──
   release-native:
     name: Native
     needs: test
     uses: ./.github/workflows/build-native.yml
 
-  # ── ONNX Runtime build (Linux amd64 + arm64) ──
+  # ── ONNX Runtime build: speaker names (Linux amd64 + arm64) ──
   release-onnx:
     name: ONNX (linux-${{ matrix.arch }})
     needs: test
@@ -111,6 +111,12 @@ jobs:
           mkdir -p dist
           tar czf "dist/gleann-plugin-sound-onnx-${{ steps.version.outputs.version }}-linux-${{ matrix.arch }}.tar.gz" \
             gleann-plugin-sound-onnx-${{ steps.version.outputs.version }}-linux-${{ matrix.arch }}
+          # 'update' of 1.5 and earlier looks for the archive of its own flavour
+          # and never takes another one. Its "whisper-onnx" build (what `make
+          # install` gave) is replaced by this build, so the same archive is
+          # published under that name too, until those versions are gone.
+          cp "dist/gleann-plugin-sound-onnx-${{ steps.version.outputs.version }}-linux-${{ matrix.arch }}.tar.gz" \
+            "dist/gleann-plugin-sound-whisper-onnx-${{ steps.version.outputs.version }}-linux-${{ matrix.arch }}.tar.gz"
 
       - name: Keep for the release job
         uses: actions/upload-artifact@v4
@@ -121,103 +127,7 @@ jobs:
           compression-level: 0
           retention-days: 7
 
-  # ── whisper.cpp + ONNX Runtime build (Linux amd64 + arm64) ──
-  # The flavour `make build-all` produces and `gleann-plugin-sound update`
-  # installs for it (update never swaps a build for another flavour).
-  release-whisper-onnx:
-    name: Whisper + ONNX (linux-${{ matrix.arch }})
-    needs: test
-    runs-on: ${{ matrix.runner }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - runner: ubuntu-22.04
-            arch: amd64
-            ort-arch: x64
-          - runner: ubuntu-22.04-arm
-            arch: arm64
-            ort-arch: aarch64
-
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Set up Go
-        uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-
-      - name: Install system dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libx11-dev libxtst-dev libxinerama-dev cmake build-essential
-
-      - name: Install ONNX Runtime
-        run: |
-          ORT_VERSION="1.22.0"
-          .github/scripts/fetch-onnxruntime.sh "$ORT_VERSION" ${{ matrix.ort-arch }} "$RUNNER_TEMP/ort"
-          ORT_DIR="$RUNNER_TEMP/ort/onnxruntime-linux-${{ matrix.ort-arch }}-$ORT_VERSION"
-          sudo cp -a "$ORT_DIR/include/." /usr/local/include/
-          sudo cp -a "$ORT_DIR/lib/." /usr/local/lib/
-          sudo ldconfig
-
-      - name: Build whisper.cpp (CPU-only)
-        run: |
-          WHISPER_DIR="$HOME/whisper.cpp"
-          scripts/fetch-whisper-cpp.sh "$WHISPER_DIR"
-          cmake -S "$WHISPER_DIR" -B "$WHISPER_DIR/build" \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_INSTALL_PREFIX="$WHISPER_DIR/dist" \
-            -DGGML_CUDA=OFF -DGGML_VULKAN=OFF -DGGML_SYCL=OFF \
-            -DWHISPER_BUILD_EXAMPLES=OFF -DWHISPER_BUILD_TESTS=OFF \
-            -DBUILD_SHARED_LIBS=OFF \
-            $([ "${{ matrix.arch }}" = arm64 ] && echo -DGGML_NATIVE=OFF || echo -DGGML_NATIVE=OFF -DGGML_AVX=ON -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_F16C=ON -DGGML_AVX512=OFF)
-          cmake --build "$WHISPER_DIR/build" --config Release --parallel 2
-          cmake --install "$WHISPER_DIR/build" --config Release
-
-      - name: Determine version
-        id: version
-        run: echo "version=$TAG" >> "$GITHUB_OUTPUT"
-
-      - name: Build gleann-plugin-sound (whisper + onnx)
-        env:
-          CGO_ENABLED: "1"
-        run: |
-          WHISPER_DIR="$HOME/whisper.cpp"
-          BINARY="gleann-plugin-sound-whisper-onnx-${{ steps.version.outputs.version }}-linux-${{ matrix.arch }}"
-          LDFLAGS="-s -w -X main.version=${{ steps.version.outputs.version }}"
-          CGO_CFLAGS="-I$WHISPER_DIR/dist/include" \
-          CGO_LDFLAGS="-L$WHISPER_DIR/dist/lib -lwhisper -lggml -lggml-cpu -lggml-base -lm -lstdc++ -lpthread -lgomp" \
-          go build -trimpath -tags "whisper,onnx" -ldflags "$LDFLAGS" -o "$BINARY" ./cmd/gleann-plugin-sound/
-
-      - name: Check for AVX-512 instructions
-        if: matrix.arch == 'amd64'
-        run: |
-          # The whisper.cpp / ggml code linked into the binary (see the script).
-          scripts/check-avx512.sh "$HOME"/whisper.cpp/dist/lib/*.a
-
-      - name: Check glibc floor and smoke test
-        run: |
-          BIN="gleann-plugin-sound-whisper-onnx-${{ steps.version.outputs.version }}-linux-${{ matrix.arch }}"
-          scripts/check-glibc-floor.sh "$GLIBC_FLOOR" "$BIN" /usr/local/lib/libonnxruntime.so.1.22.0
-          HOME="$RUNNER_TEMP/smoke-home" "./$BIN" version
-
-      - name: Compress binary
-        run: |
-          mkdir -p dist
-          tar czf "dist/gleann-plugin-sound-whisper-onnx-${{ steps.version.outputs.version }}-linux-${{ matrix.arch }}.tar.gz" \
-            gleann-plugin-sound-whisper-onnx-${{ steps.version.outputs.version }}-linux-${{ matrix.arch }}
-
-      - name: Keep for the release job
-        uses: actions/upload-artifact@v4
-        with:
-          name: release-whisper-onnx-linux-${{ matrix.arch }}
-          path: dist/*
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 7
-
-  # ── gleann-asr-helper: the sidecar behind the "tc" backend (transcribe.cpp) ──
+  # ── gleann-asr-helper: the sidecar that runs the models (transcribe.cpp) ──
   # Built natively on each architecture; GGML_NATIVE=OFF keeps the binary
   # runnable on CPUs other than the build runner's.
   release-asr-helper:
@@ -282,7 +192,7 @@ jobs:
   # re-run the failed jobs and this one follows.
   release:
     name: Publish release
-    needs: [release-native, release-onnx, release-whisper-onnx, release-asr-helper]
+    needs: [release-native, release-onnx, release-asr-helper]
     runs-on: ubuntu-latest
     permissions:
       contents: write

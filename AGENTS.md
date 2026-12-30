@@ -4,14 +4,13 @@
 
 - The default build needs no build tags: `go build ./cmd/gleann-plugin-sound`. It is not cgo-free: audio capture and
   keyboard input (malgo, robotgo) need cgo, so keep `CGO_ENABLED=1` and a C toolchain (on Linux the X11 headers; see
-  `.github/workflows/ci.yml`). The speech engines are optional and sit behind build tags, each with a stub file for
-  the build without it:
-  - `-tags onnx` ONNX Runtime backends (Whisper ONNX, Nemotron, Silero VAD, speaker embeddings); needs cgo at build
-    time and the ONNX Runtime library at run time (`ORT_LIB_PATH` points to it).
-  - `-tags whisper` whisper.cpp backend (cgo, see the Makefile for the flags); `whisper,onnx` together is the full build.
+  `.github/workflows/ci.yml`). No speech engine is linked in: a local model runs in the `gleann-asr-helper` sidecar
+  (`native/asr-helper`, C on transcribe.cpp; `make asr-helper`), the `openai` backend asks a server.
+  - `-tags onnx` adds ONNX Runtime for speaker embeddings and the ONNX Silero VAD (the files without it are the
+    stubs); needs cgo at build time and the ONNX Runtime library at run time (`ORT_LIB_PATH` points to it).
   - Other `//go:build` lines are platform guards (`linux`, `darwin`, `windows`, `unix`).
 - Before committing: `gofmt -w`, `go vet ./...` (also with `-tags onnx`), and the linter CI runs
-  (`golangci-lint run ./...`). CI tests: `go test -race ./...` and `go test -tags onnx ./internal/onnx/... ./internal/audio/...`.
+  (`golangci-lint run ./...`). CI tests: `go test -race ./...` and `go test -tags onnx ./internal/audio/... ./internal/speaker/... ./cmd/...`.
 - Run tests with a throw-away HOME and a memory cap (a test once exhausted a machine; tests must never see the real
   `~/.gleann`):
 
@@ -50,8 +49,8 @@ never deleted, re-downloaded or rejected; `models verify` only reads.
    - Download the new file(s) into a scratch directory outside the repo (never into `~/.gleann/models`) and compute
      the sha256.
    - Check the format is what the code expects: Silero v5 interface (inputs `input`, `state`, `sr`; 512-sample chunks,
-     64 samples of context, state of 128), the Whisper ONNX bundle (`onnx/encoder_model.onnx`, `onnx/decoder_model.onnx`
-     without KV cache, `tokenizer.json`), the Nemotron file list, the GGUF names.
+     64 samples of context, state of 128), the GGUF names, and that the helper loads the file
+     (`gleann-asr-helper caps <file>`).
    - Run the model-backed tests against the new files and compare with the currently pinned file on the same audio
      (`test/testdata`). The tests read models from `$HOME/.gleann/models`, so build a scratch HOME that holds the
      file under test and run with that HOME:
@@ -59,16 +58,14 @@ never deleted, re-downloaded or rejected; `models verify` only reads.
      | Model | Test | Model location / variable |
      |---|---|---|
      | Silero VAD | `go test -tags onnx -run TestSileroV5 ./internal/audio` | `$HOME/.gleann/models/silero_vad.onnx` (`GLEANN_SILERO_VAD` overrides it for the program, not for the test) |
-     | Whisper ggml | `go test -tags whisper -run TestEngine_TranscribeFile_JFK ./internal/whisper` | `WHISPER_MODEL` (default `models/ggml-base.en.bin`) |
-     | Nemotron ONNX | `go test -tags onnx ./internal/nemotron` | `NEMOTRON_MODEL_DIR` (default `$HOME/.gleann/models/nemotron-3.5-asr-int4-onnx`) |
-     | Nemotron / Qwen3-ASR GGUF | `go test ./internal/tcasr` | `$HOME/.gleann/models/*.gguf`; needs the `gleann-asr-helper` sidecar |
+     | Whisper / Nemotron / Qwen3-ASR GGUF | `go test ./internal/tcasr` | `$HOME/.gleann/models/*.gguf`; needs the `gleann-asr-helper` sidecar |
      | Speaker embeddings | `go test -tags onnx ./internal/speaker` | `$HOME/.gleann/models/nemo_en_titanet_small.onnx` |
 
      `ORT_LIB_PATH` points the onnx tests at an ONNX Runtime library. Write the comparison (transcript or speech
      fraction, old vs new) into the commit message or PR description.
 4. Only if the tests pass and the results are equal or better, update the URL revision, `SHA256` and display size in
    one commit `feat(models): update <model> to <revision>`. Add the old sha256 to `previousSHA256` in
-   `internal/config/verify.go` (key: the file name, or `bundle-dir/file`), so `models verify` shows installs that keep
+   `internal/config/verify.go` (key: the file name), so `models verify` shows installs that keep
    the old file as `older`, not as damaged. Add a CHANGELOG entry: what changed, and that existing installs keep the old
    file until the user deletes it and downloads again.
 5. Never change a pin without that test evidence and never update pins automatically (not in CI either). A model whose

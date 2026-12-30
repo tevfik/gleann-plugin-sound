@@ -57,7 +57,7 @@ def main():
 
     print(f"[+] Finished downloading {count} samples to {args.outdir}!")
     print(f"[+] You can now run the benchmark using:")
-    print(f"    go run test/benchmark/evaluate_dataset.go nemotron <model_path> --dir {args.outdir}")
+    print(f"    go run test/benchmark/evaluate_dataset.go tc <model.gguf> --dir {args.outdir}")
 
 if __name__ == "__main__":
     main()

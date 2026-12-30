@@ -18,14 +18,10 @@ func modelGroup(m WhisperModel) string {
 		return "Voice activity detection"
 	case IsRefineModel(m.Name):
 		return "Refiner (checks each utterance)"
-	case len(m.Name) > 8 && m.Name[:8] == "nemotron":
+	case strings.HasPrefix(m.Name, "nemotron"):
 		return "Nemotron (live)"
-	case strings.HasPrefix(m.Name, "whisper-") && strings.HasSuffix(m.Name, "-gguf"):
-		return "Whisper (transcribe.cpp helper)"
-	case len(m.Name) > 5 && m.Name[:5] == "onnx-":
-		return "Whisper (ONNX Runtime)"
 	}
-	return "Whisper (whisper.cpp)"
+	return "Whisper"
 }
 
 // Catalog offers the models of AllAvailableModels and the ONNX Runtime for
@@ -38,10 +34,8 @@ func Catalog() *settings.Catalog {
 			var out []settings.Model
 			// Transcription models first, helpers last.
 			var models []WhisperModel
-			models = append(models, AvailableModels()...)
-			models = append(models, AvailableONNXModels()...)
-			models = append(models, AvailableNemotronModels()...)
 			models = append(models, AvailableGGUFModels()...)
+			models = append(models, AvailableNemotronModels()...)
 			models = append(models, AvailableRefineModels()...)
 			models = append(models, SileroVADModel(), SileroVADGGUFModel())
 			for _, m := range models {
@@ -49,19 +43,15 @@ func Catalog() *settings.Catalog {
 				if strings.Contains(m.DisplayName, size) {
 					size = "" // the display name says it already
 				}
-				sm := settings.Model{
+				out = append(out, settings.Model{
 					ID: m.Name, Name: m.DisplayName, Group: modelGroup(m), Size: size,
 					Value: ModelPath(m.FileName), Installed: IsModelDownloaded(m.FileName),
-				}
-				if m.Retired != "" && !sm.Installed {
-					sm.Blocked = m.Retired
-				}
-				out = append(out, sm)
+				})
 			}
 			if info := GetONNXRuntimeInfo(); info != nil {
 				out = append(out, settings.Model{
 					ID: onnxRuntimeID, Name: "ONNX Runtime " + ONNXRuntimeVersion, Group: "Runtime",
-					Note:      "needed by the onnx and nemotron backends",
+					Note:      "needed for speaker names and the ONNX Silero VAD (onnx build)",
 					Installed: IsONNXRuntimeDownloaded(),
 				})
 			}
@@ -78,11 +68,7 @@ func Catalog() *settings.Catalog {
 				return fmt.Errorf("unknown model %q", id)
 			}
 			err := DownloadModelContext(ctx, *m, func(p DownloadProgress) {
-				msg := p.Message
-				if msg == "" && p.TotalFiles > 1 {
-					msg = fmt.Sprintf("file %d of %d: %s", p.FileIndex, p.TotalFiles, p.FileName)
-				}
-				report(settings.Progress{Done: p.BytesRead, Total: p.TotalBytes, Message: msg})
+				report(settings.Progress{Done: p.BytesRead, Total: p.TotalBytes, Message: p.Message})
 			})
 			if err != nil {
 				return err

@@ -38,7 +38,7 @@ type Segment struct {
 	SpeakerFit *float64 `json:"speaker_fit,omitempty"`
 }
 
-// Transcriber handles the conversion of audio data to text using whisper.cpp.
+// Transcriber handles the conversion of audio data to text.
 //
 // Implementations MUST be safe to call from a single goroutine but are NOT
 // required to be safe for concurrent use; the caller is responsible for
@@ -79,7 +79,7 @@ var (
 )
 
 // RegisterBackend registers a named transcription backend.
-// Called from init() in backend packages (e.g. whisper, onnx).
+// Called from init() in backend packages (tcasr, remote).
 func RegisterBackend(name string, factory BackendFactory) {
 	backendsMu.Lock()
 	defer backendsMu.Unlock()

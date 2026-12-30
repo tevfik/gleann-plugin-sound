@@ -65,7 +65,7 @@ jobs:
           "$(go env GOPATH)/bin/govulncheck" ./...
           "$(go env GOPATH)/bin/govulncheck" -tags onnx ./...
 
-  # ── Unit tests (stub mode, no CGO backends) ──────────────────
+  # ── Unit tests ───────────────────────────────────────────────
   test:
     name: Test (Go 1.27)
     runs-on: ubuntu-latest
@@ -118,7 +118,7 @@ jobs:
       - name: Test
         run: go test -count=1 -timeout 300s ./...
 
-      - name: Build (stub)
+      - name: Build (plain)
         run: go build -o /dev/null ./cmd/gleann-plugin-sound/
 
       - name: Build (onnx)
@@ -134,9 +134,9 @@ jobs:
           echo "$msg"
           [ "$rc" -eq 2 ] && grep -q '^usage:' <<<"$msg"
 
-  # ── Cross-platform stub build check ──────────────────────────
-  build-stub:
-    name: Build Stub (${{ matrix.os-label }})
+  # ── Cross-platform build check ───────────────────────────────
+  build-plain:
+    name: Build (${{ matrix.os-label }})
     runs-on: ${{ matrix.runner }}
     strategy:
       matrix:
@@ -162,9 +162,9 @@ jobs:
         if: matrix.goos == 'darwin'
         run: brew install libx11 || true
 
-      - name: Build (stub, no whisper.cpp)
+      - name: Build
         shell: bash
-        run: CGO_ENABLED=1 go build -trimpath -o gleann-plugin-sound-stub ./cmd/gleann-plugin-sound/
+        run: CGO_ENABLED=1 go build -trimpath -o gleann-plugin-sound-plain ./cmd/gleann-plugin-sound/
 
   # ── ONNX Runtime build + test ────────────────────────────────
   build-onnx:
@@ -196,62 +196,23 @@ jobs:
         run: make build-onnx
 
       - name: Test (ONNX-tagged packages)
-        run: go test -v -tags onnx -count=1 -timeout 120s ./internal/onnx/... ./internal/audio/...
+        run: go test -v -tags onnx -count=1 -timeout 120s ./internal/audio/... ./internal/speaker/... ./cmd/...
 
-  # ── Whisper.cpp build ────────────────────────────────────────
-  build-whisper:
-    name: Build Whisper (linux-amd64)
+  # ── gleann-asr-helper: the sidecar that runs the models ──────
+  # (The arm64 job above builds it too.)
+  asr-helper:
+    name: ASR helper (linux-amd64)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
-      - name: Set up Go
-        uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-
-      - name: Install system dependencies
+      - name: Build and smoke-test gleann-asr-helper
         run: |
           sudo apt-get update
-          sudo apt-get install -y libx11-dev libxtst-dev libxinerama-dev cmake build-essential
-
-      - name: Build whisper.cpp (CPU-only)
-        run: make whisper-setup
-
-      - name: Build (with whisper.cpp)
-        run: make build
-
-      - name: Test the whisper.cpp binding
-        run: make test-whisper
-
-  # ── Combined build (whisper + onnx) ──────────────────────────
-  build-all:
-    name: Build All (linux-amd64)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Set up Go
-        uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-
-      - name: Install system dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libx11-dev libxtst-dev libxinerama-dev cmake build-essential
-
-      - name: Install ONNX Runtime
-        run: |
-          ORT_VERSION="1.22.0"
-          .github/scripts/fetch-onnxruntime.sh "$ORT_VERSION" x64 "$RUNNER_TEMP/ort"
-          ORT_DIR="$RUNNER_TEMP/ort/onnxruntime-linux-x64-$ORT_VERSION"
-          sudo cp -a "$ORT_DIR/include/." /usr/local/include/
-          sudo cp -a "$ORT_DIR/lib/." /usr/local/lib/
-          sudo ldconfig
-
-      - name: Build whisper.cpp (CPU-only)
-        run: make whisper-setup
-
-      - name: Build (whisper + onnx combined)
-        run: make build-all
+          sudo apt-get install -y cmake build-essential libopenblas-dev
+          GGML_NATIVE=OFF native/asr-helper/build.sh "$PWD/out"
+          file out/gleann-asr-helper
+          # Without arguments it prints its usage and exits with 2.
+          rc=0; msg="$(out/gleann-asr-helper 2>&1)" || rc=$?
+          echo "$msg"
+          [ "$rc" -eq 2 ] && grep -q '^usage:' <<<"$msg"

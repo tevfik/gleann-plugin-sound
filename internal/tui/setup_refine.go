@@ -28,8 +28,8 @@ var setupPresets = []setupPreset{
 			"Measured on conversational Turkish: 17 % word errors vs 39 % live only. ~3 GB download, needs gleann-asr-helper.",
 	},
 	{
-		title: "Lightweight — Whisper Small Q5 (181 MB)",
-		desc:  "Small download, no sidecar needed. Text appears after you release the key; less accurate on Turkish.",
+		title: "Lightweight — Whisper Small Q8 (270 MB)",
+		desc:  "Small download. Text appears phrase by phrase, after each pause; less accurate on Turkish. Needs gleann-asr-helper.",
 	},
 	{
 		title: "Custom — choose every setting yourself",
@@ -101,9 +101,10 @@ func (m *SetupModel) applyPreset(i int) {
 		}
 	case 1:
 		m.selectAvailable("silero-vad")
-		m.selectAvailable("small-q5_1")
-		m.setBackend("whisper")
-		m.defaultPath = config.ModelPath("ggml-small-q5_1.bin")
+		m.selectAvailable("silero-vad-gguf")
+		m.selectAvailable("whisper-small-q8-gguf")
+		m.setBackend("tc")
+		m.defaultPath = config.ModelPath("whisper-small-Q8_0.gguf")
 		m.refinePath = ""
 		m.setLanguage(systemLanguage())
 	}
@@ -175,11 +176,10 @@ func (m SetupModel) refineOptions() []refineOption {
 	return opts
 }
 
-// refineApplies reports whether the backend uses a refiner: only the live
-// (streaming) backends do.
+// refineApplies reports whether the backend uses a refiner: the local one
+// does, a server does not.
 func (m SetupModel) refineApplies() bool {
-	b := m.backendOptions[m.backendCursor]
-	return b == "tc" || b == "nemotron"
+	return m.backendOptions[m.backendCursor] == "tc"
 }
 
 // prefillRefineCursor points the cursor at the current refine_model.

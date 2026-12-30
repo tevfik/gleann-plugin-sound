@@ -40,7 +40,8 @@ backend and returns the transcribed text as markdown.
 
 It also serves GET /live, a WebSocket that streams audio from a phone, browser
 or meeting recorder (16 kHz mono PCM) and returns words in real time; see the
-README for the protocol. /live needs a streaming backend (tc or nemotron).
+README for the protocol. /live works with every backend; a streaming model
+(Nemotron) returns words as they are spoken, the others phrase by phrase.
 Off loopback (--host 0.0.0.0) a --token is mandatory.
 
 The model is loaded lazily on the first request to keep startup fast.
@@ -58,10 +59,10 @@ Register this plugin with 'gleann-plugin-sound install' before use.`,
 
 			// --model is not a file for a remote server.
 			if !isRemoteBackend(backend) {
-				if resolved, err := resolveModelPath(modelPath); err == nil {
-					modelPath = resolved
+				if resolved, name, err := localEngine(modelPath, backend); err == nil {
+					modelPath, backend = resolved, name
 				} else {
-					log.Printf("[plugin-serve] warning: model %q not found at startup: %v (daemon will retry on first request)", modelPath, err)
+					log.Printf("[plugin-serve] warning: model %q cannot be used at startup: %v (the server will try again on the first request)", modelPath, err)
 				}
 			}
 
@@ -78,12 +79,12 @@ Register this plugin with 'gleann-plugin-sound install' before use.`,
 					log.Printf("[plugin-serve] creating transcriber: backend=%s %s", backend, engineDescription(cmd, backend, ""))
 					return newEngine(cmd, backend, "")
 				}
-				resolved, err := resolveModelPath(modelPath)
+				resolved, name, err := localEngine(modelPath, backend)
 				if err != nil {
-					return nil, fmt.Errorf("model %q not found: %w (check ~/.gleann/models or run 'gleann-plugin-sound setup')", modelPath, err)
+					return nil, err
 				}
-				log.Printf("[plugin-serve] creating transcriber: backend=%s model=%s", backend, resolved)
-				return core.NewTranscriber(backend, resolved)
+				log.Printf("[plugin-serve] creating transcriber: backend=%s model=%s", name, resolved)
+				return core.NewTranscriber(name, resolved)
 			}
 
 			host, _ := cmd.Flags().GetString("host")

@@ -1,10 +1,10 @@
 // Package tcasr runs transcribe.cpp (ggml GGUF models) as a sidecar process.
 //
-// It provides the "tc" backend: Nemotron 3.5 streaming with Q8 weights (more
-// accurate than the int4 ONNX engine), and a Refiner that re-transcribes
-// finished utterances with Qwen3-ASR. The sidecar is native/asr-helper; it
-// is a separate process because whisper.cpp and transcribe.cpp each bring
-// their own statically linked ggml.
+// It provides the "tc" backend, which runs every local model (Nemotron 3.5
+// streaming, Whisper, ...), and a Refiner that re-transcribes finished
+// utterances with Qwen3-ASR. The sidecar is native/asr-helper; it is a
+// separate process so that the plugin links no model runtime, a crash in a
+// model does not take the plugin down, and stopping it frees a model's memory.
 package tcasr
 
 import (

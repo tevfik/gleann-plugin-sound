@@ -47,7 +47,7 @@ func TestSettingsMenuShowsEveryVisibleField(t *testing.T) {
 		}
 	}
 	v := m.View()
-	for _, want := range []string{"RECOGNITION", "Backend", "whisper.cpp", "(default)", "Speaker match threshold"} {
+	for _, want := range []string{"RECOGNITION", "Backend", "On this machine", "(default)", "Speaker match threshold"} {
 		if !strings.Contains(v, want) {
 			t.Errorf("view lacks %q", want)
 		}
@@ -57,7 +57,7 @@ func TestSettingsMenuShowsEveryVisibleField(t *testing.T) {
 func TestSettingsMenuArrowsChangeAndSave(t *testing.T) {
 	m := settingsAt(t, &config.Config{Completed: true, InstallPath: "/keep"}, "backend")
 	m = pressSettings(m, keyRight)
-	if c := config.Load(); c.Backend != "onnx" || c.InstallPath != "/keep" {
+	if c := config.Load(); c.Backend != "openai" || c.InstallPath != "/keep" {
 		t.Fatalf("→ on backend saved %+v", c)
 	}
 	if m.notice == "" || m.err != nil {

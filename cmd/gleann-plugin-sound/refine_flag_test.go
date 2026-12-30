@@ -21,10 +21,9 @@ func TestResolveRefineModelFor(t *testing.T) {
 		{"openai", "", ""},             // explicit openai: the configured refine model is not used
 		{"openai", "x.gguf", "x.gguf"}, // an explicit flag still wins
 		{"openai", "off", ""},          // off stays off
-		{"whisper", "", "cfg.gguf"},    // other backends unchanged
-		{"tc", "", "cfg.gguf"},
-		{"whisper", "off", ""},
-		{"whisper", "y.gguf", "y.gguf"},
+		{"tc", "", "cfg.gguf"},         // the local backend unchanged
+		{"tc", "off", ""},
+		{"tc", "y.gguf", "y.gguf"},
 	}
 	for _, c := range cases {
 		if got := resolveRefineModelFor(c.backend, c.flag); got != c.want {

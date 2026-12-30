@@ -22,7 +22,7 @@ func TestDamagedConfigIsNeverOverwritten(t *testing.T) {
 	if err := os.WriteFile(ConfigPath(), []byte(damaged), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := RegisterModel(AvailableModels()[0]); err == nil || !strings.Contains(err.Error(), "not valid") {
+	if err := RegisterModel(AvailableGGUFModels()[0]); err == nil || !strings.Contains(err.Error(), "not valid") {
 		t.Errorf("RegisterModel: %v, want an error naming the invalid file", err)
 	}
 	h := Settings().Handler(nil)

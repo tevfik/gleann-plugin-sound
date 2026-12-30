@@ -32,22 +32,25 @@ type DownloadProgress struct {
 func AllAvailableModels() []WhisperModel {
 	var all []WhisperModel
 	all = append(all, SileroVADModel(), SileroVADGGUFModel())
-	all = append(all, AvailableModels()...)
-	all = append(all, AvailableONNXModels()...)
-	all = append(all, AvailableNemotronModels()...)
 	all = append(all, AvailableGGUFModels()...)
+	all = append(all, AvailableNemotronModels()...)
 	all = append(all, AvailableRefineModels()...)
 	return all
 }
 
-// FindModel looks up an available model by name or filename (case-insensitive).
+// FindModel looks up an available model by name or filename
+// (case-insensitive). An id of the catalog of the engines that no longer exist
+// ("base", "small-q5_1", "onnx-base", "nemotron-3.5-asr-int4") names its
+// successor, so that "models download base" keeps working.
 func FindModel(name string) *WhisperModel {
 	name = strings.TrimSpace(strings.ToLower(name))
 	for _, m := range AllAvailableModels() {
-		if strings.ToLower(m.Name) == name ||
-			strings.ToLower(m.FileName) == name ||
-			strings.ToLower(strings.TrimSuffix(m.FileName, ".bin")) == name ||
-			strings.ToLower(strings.TrimPrefix(m.FileName, "ggml-")) == name {
+		if strings.ToLower(m.Name) == name || strings.ToLower(m.FileName) == name {
+			return &m
+		}
+	}
+	for _, file := range []string{name, "ggml-" + name + ".bin", "whisper-" + strings.TrimPrefix(name, "onnx-") + "-onnx", name + "-onnx"} {
+		if m, ok := Successor(file); ok {
 			return &m
 		}
 	}
@@ -64,72 +67,6 @@ func DownloadModelContext(ctx context.Context, model WhisperModel, cb func(Downl
 	dir := ModelsDir()
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return fmt.Errorf("create models dir: %w", err)
-	}
-
-	if model.Retired != "" {
-		if missing := retiredMissing(model); len(missing) > 0 {
-			return fmt.Errorf("%s: upstream repository is no longer available (HTTP 401); missing %s",
-				model.Name, strings.Join(missing, ", "))
-		}
-	}
-
-	if model.IsBundle() {
-		bundleDir := ModelPath(model.FileName)
-		if err := os.MkdirAll(bundleDir, 0o755); err != nil {
-			return fmt.Errorf("create bundle dir: %w", err)
-		}
-
-		totalFiles := len(model.BundleFiles)
-		for idx, bf := range model.BundleFiles {
-			fileIndex := idx + 1
-			dest := filepath.Join(bundleDir, bf.Name)
-			if _, err := os.Stat(dest); err == nil {
-				if cb != nil {
-					cb(DownloadProgress{
-						ModelName:  model.DisplayName,
-						FileName:   bf.Name,
-						FileIndex:  fileIndex,
-						TotalFiles: totalFiles,
-						Done:       true,
-						Message:    fmt.Sprintf("[%d/%d] %s already exists, skipping", fileIndex, totalFiles, bf.Name),
-					})
-				}
-				continue
-			}
-
-			if cb != nil {
-				cb(DownloadProgress{
-					ModelName:  model.DisplayName,
-					FileName:   bf.Name,
-					FileIndex:  fileIndex,
-					TotalFiles: totalFiles,
-					Message:    fmt.Sprintf("[%d/%d] Downloading %s...", fileIndex, totalFiles, bf.Name),
-				})
-			}
-
-			err := httpDownload(ctx, bf.URL, dest, bf.SHA256, func(read, total int64, speed float64) {
-				if cb != nil {
-					pct := 0.0
-					if total > 0 {
-						pct = float64(read) / float64(total) * 100
-					}
-					cb(DownloadProgress{
-						ModelName:  model.DisplayName,
-						FileName:   bf.Name,
-						FileIndex:  fileIndex,
-						TotalFiles: totalFiles,
-						BytesRead:  read,
-						TotalBytes: total,
-						Percent:    pct,
-						SpeedBPS:   speed,
-					})
-				}
-			})
-			if err != nil {
-				return fmt.Errorf("%s: %w", bf.Name, err)
-			}
-		}
-		return nil
 	}
 
 	dest := ModelPath(model.FileName)
@@ -294,23 +231,4 @@ func cleanStaleTemps(dest string, maxAge time.Duration) {
 // globEscape quotes the glob metacharacters of a file name.
 func globEscape(s string) string {
 	return strings.NewReplacer("*", "[*]", "?", "[?]", "[", "[[]").Replace(s)
-}
-
-// retiredMissing lists the files of a retired model that are not on disk (the
-// model is not downloadable, so a complete copy is a no-op and anything less
-// is an error).
-func retiredMissing(m WhisperModel) []string {
-	if !m.IsBundle() {
-		if _, err := os.Stat(ModelPath(m.FileName)); err != nil {
-			return []string{m.FileName}
-		}
-		return nil
-	}
-	var missing []string
-	for _, bf := range m.BundleFiles {
-		if _, err := os.Stat(filepath.Join(ModelPath(m.FileName), bf.Name)); err != nil {
-			missing = append(missing, bf.Name)
-		}
-	}
-	return missing
 }

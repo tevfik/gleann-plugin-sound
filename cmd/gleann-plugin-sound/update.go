@@ -27,9 +27,9 @@ func newUpdateCmd() *cobra.Command {
 		Aliases: []string{"upgrade"},
 		Short:   "Update this binary from the latest GitHub release",
 		Long: `Replaces this binary with the latest GitHub release of the same build
-flavour (stub, whisper, onnx or whisper-onnx), verified against the release's
+flavour (plain, or onnx: with speaker names), verified against the release's
 checksums.txt; a release without a checksum for the archive is not installed. A flavour with no published build is never swapped for another one:
-rebuild it instead (make build-all).
+rebuild it instead (make build-onnx).
 
 Models, ~/.gleann/sound.json, enrolled voices and the gleann-asr-helper sidecar are
 not touched. Restart running servers afterwards.`,

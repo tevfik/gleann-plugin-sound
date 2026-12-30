@@ -24,7 +24,7 @@ import (
 // Config holds the persisted gleann-plugin-sound configuration.
 type Config struct {
 	// Model settings.
-	DefaultModel string `json:"default_model"`      // e.g. "~/.gleann/models/ggml-small.bin"
+	DefaultModel string `json:"default_model"`      // e.g. "~/.gleann/models/whisper-small-Q8_0.gguf"
 	Language     string `json:"language,omitempty"` // e.g. "tr", "" = auto-detect
 
 	// Hotkey settings (dictate mode).
@@ -34,7 +34,7 @@ type Config struct {
 	Models []ModelEntry `json:"models,omitempty"`
 
 	// Backend selection.
-	Backend string `json:"backend,omitempty"` // "whisper" (default), "onnx", "nemotron", "tc" or "openai"
+	Backend string `json:"backend,omitempty"` // "tc" (default: a GGUF model in the helper) or "openai"
 
 	// Remote engine (Backend "openai"): any server implementing OpenAI's
 	// POST /v1/audio/transcriptions. Environment variables GLEANN_SOUND_REMOTE_URL,
@@ -43,8 +43,9 @@ type Config struct {
 	RemoteModel  string `json:"remote_model,omitempty"`   // model name on that server
 	RemoteAPIKey string `json:"remote_api_key,omitempty"` // optional bearer token
 
-	// Execution provider for ONNX backend: "auto" (default), "cuda", "cpu".
-	// "auto" tries CUDA first, falls back to CPU.
+	// ExecutionProvider was the ONNX Runtime provider of the onnx and nemotron
+	// backends, which no longer exist. It is kept so that an existing
+	// sound.json is read and written back unchanged; nothing uses it.
 	ExecutionProvider string `json:"execution_provider,omitempty"`
 
 	// Audio source: "mic" (default), "speaker" (loopback), "both".
@@ -105,25 +106,16 @@ type Config struct {
 	Completed bool `json:"completed"`
 }
 
-// ModelEntry describes a downloaded Whisper model.
-// BackendForModel returns the backend that loads model e: whisper takes GGML
-// files, onnx the "onnx-" bundles, nemotron the int4 ONNX bundle and tc
-// (transcribe.cpp) every GGUF that is not a refine model. A refine model gives
-// "": it is chosen as refine_model, and is the primary model only when a user
-// names it with --backend tc.
+// BackendForModel returns the backend that loads model e: tc (transcribe.cpp
+// in the helper) for every GGUF that is not a refine model. A refine model
+// gives "": it is chosen as refine_model, and is the primary model only when
+// a user names it with --backend tc. A file of an engine that was removed
+// (see Successor) gives "" too: nothing loads it any more.
 func BackendForModel(e ModelEntry) string {
-	gguf := strings.HasSuffix(e.Path, ".gguf")
-	switch {
-	case strings.HasPrefix(e.Name, "onnx-"):
-		return "onnx"
-	case gguf && isRefineModel(e):
-		return ""
-	case gguf:
+	if strings.HasSuffix(e.Path, ".gguf") && !isRefineModel(e) {
 		return "tc"
-	case strings.HasPrefix(e.Name, "nemotron-"):
-		return "nemotron"
 	}
-	return "whisper"
+	return ""
 }
 
 // isRefineModel reports whether e is one of the catalog's refine models, by
@@ -137,174 +129,35 @@ func isRefineModel(e ModelEntry) bool {
 	return false
 }
 
+// ModelEntry describes a downloaded model.
 type ModelEntry struct {
-	Name     string `json:"name"`     // e.g. "small"
+	Name     string `json:"name"`     // e.g. "whisper-small-q8-gguf"
 	Path     string `json:"path"`     // absolute path
 	Size     string `json:"size"`     // human-readable
 	Language string `json:"language"` // "multilingual" or "en"
 }
 
-// WhisperModel describes an available model for download.
-// For single-file models (GGML, Silero VAD), URL and FileName are used.
-// For multi-file bundles (ONNX), BundleFiles lists relative paths and URLs,
-// and FileName is the subdirectory name (e.g. "whisper-base.en-onnx").
+// WhisperModel describes a model of the catalog (the name is from the time
+// when every model was a Whisper): one file, pinned to a revision and a hash.
 type WhisperModel struct {
-	Name         string // e.g. "tiny", "base", "small"
-	DisplayName  string // e.g. "Tiny (75 MB)"
-	FileName     string // e.g. "ggml-tiny.bin" or "whisper-base.en-onnx" (directory)
-	Size         string // e.g. "75 MB"
+	Name         string // catalog id, e.g. "whisper-base-q8-gguf"
+	DisplayName  string // e.g. "[Whisper] base Q8 — 85 MB"
+	FileName     string // e.g. "whisper-base-Q8_0.gguf"
+	Size         string // e.g. "85 MB"
 	Multilingual bool
-	URL          string // single-file download URL (empty for bundles)
-	// Retired, when not empty, says why the model can no longer be downloaded
-	// (its upstream repository is gone). A retired model stays in the catalog
-	// with its id, FileName and layout, so an installed copy keeps being
-	// listed and usable; only the download is refused.
-	Retired string `json:"-"`
-	// SHA256 is the hex sha256 of the single file at URL. A download that does
-	// not hash to it is discarded. Empty means unpinned (no check).
+	URL          string // download URL, at an immutable revision
+	// SHA256 is the hex sha256 of the file at URL. A download that does not
+	// hash to it is discarded. Empty means unpinned (no check).
 	SHA256 string
-
-	// BundleFiles lists files to download into a subdirectory.
-	// Each entry maps a relative filename to its download URL.
-	// When non-nil, this is a multi-file model (e.g. ONNX encoder+decoder).
-	BundleFiles []BundleFile `json:"-"`
 }
 
-// BundleFile describes a single file within a multi-file model bundle.
-type BundleFile struct {
-	Name   string // relative filename, e.g. "encoder.onnx"
-	URL    string // download URL
-	SHA256 string // hex sha256 of the file; empty means unpinned (no check)
-}
-
-// IsBundle returns true if this model requires multi-file download.
-func (m WhisperModel) IsBundle() bool {
-	return len(m.BundleFiles) > 0
-}
-
-// AvailableModels returns the list of Whisper models available for download.
-// Includes both full-precision (f16) and quantized (q5, q8) variants.
-// Quantized models are significantly smaller and faster with minimal quality loss.
-func AvailableModels() []WhisperModel {
-	base := "https://huggingface.co/ggerganov/whisper.cpp/resolve/" + whisperCppRev
-	ms := []WhisperModel{
-		// ── Full-precision models ──────────────────────────────
-		{Name: "tiny", DisplayName: "Tiny — 75 MB, fastest", FileName: "ggml-tiny.bin", Size: "75 MB", Multilingual: true, URL: base + "/ggml-tiny.bin"},
-		{Name: "tiny.en", DisplayName: "Tiny English — 75 MB, fastest (EN only)", FileName: "ggml-tiny.en.bin", Size: "75 MB", Multilingual: false, URL: base + "/ggml-tiny.en.bin"},
-		{Name: "base", DisplayName: "Base — 142 MB, fast", FileName: "ggml-base.bin", Size: "142 MB", Multilingual: true, URL: base + "/ggml-base.bin"},
-		{Name: "base.en", DisplayName: "Base English — 142 MB, fast (EN only)", FileName: "ggml-base.en.bin", Size: "142 MB", Multilingual: false, URL: base + "/ggml-base.en.bin"},
-		{Name: "small", DisplayName: "Small — 466 MB, good balance ★", FileName: "ggml-small.bin", Size: "466 MB", Multilingual: true, URL: base + "/ggml-small.bin"},
-		{Name: "small.en", DisplayName: "Small English — 466 MB (EN only)", FileName: "ggml-small.en.bin", Size: "466 MB", Multilingual: false, URL: base + "/ggml-small.en.bin"},
-		{Name: "medium", DisplayName: "Medium — 1.5 GB, high quality", FileName: "ggml-medium.bin", Size: "1.5 GB", Multilingual: true, URL: base + "/ggml-medium.bin"},
-		{Name: "medium.en", DisplayName: "Medium English — 1.5 GB (EN only)", FileName: "ggml-medium.en.bin", Size: "1.5 GB", Multilingual: false, URL: base + "/ggml-medium.en.bin"},
-		{Name: "large-v3-turbo", DisplayName: "Large V3 Turbo — 1.6 GB, best quality", FileName: "ggml-large-v3-turbo.bin", Size: "1.6 GB", Multilingual: true, URL: base + "/ggml-large-v3-turbo.bin"},
-
-		// ── Quantized models (smaller & faster) ─────────────
-		{Name: "tiny-q5_1", DisplayName: "Tiny Q5 — 31 MB, fastest quantized", FileName: "ggml-tiny-q5_1.bin", Size: "31 MB", Multilingual: true, URL: base + "/ggml-tiny-q5_1.bin"},
-		{Name: "tiny.en-q5_1", DisplayName: "Tiny English Q5 — 31 MB (EN only)", FileName: "ggml-tiny.en-q5_1.bin", Size: "31 MB", Multilingual: false, URL: base + "/ggml-tiny.en-q5_1.bin"},
-		{Name: "base-q5_1", DisplayName: "Base Q5 — 57 MB, fast quantized", FileName: "ggml-base-q5_1.bin", Size: "57 MB", Multilingual: true, URL: base + "/ggml-base-q5_1.bin"},
-		{Name: "base.en-q5_1", DisplayName: "Base English Q5 — 57 MB (EN only)", FileName: "ggml-base.en-q5_1.bin", Size: "57 MB", Multilingual: false, URL: base + "/ggml-base.en-q5_1.bin"},
-		{Name: "small-q5_1", DisplayName: "Small Q5 — 181 MB, great balance ★★", FileName: "ggml-small-q5_1.bin", Size: "181 MB", Multilingual: true, URL: base + "/ggml-small-q5_1.bin"},
-		{Name: "small.en-q5_1", DisplayName: "Small English Q5 — 181 MB (EN only)", FileName: "ggml-small.en-q5_1.bin", Size: "181 MB", Multilingual: false, URL: base + "/ggml-small.en-q5_1.bin"},
-		{Name: "medium-q5_0", DisplayName: "Medium Q5 — 514 MB, quality quantized", FileName: "ggml-medium-q5_0.bin", Size: "514 MB", Multilingual: true, URL: base + "/ggml-medium-q5_0.bin"},
-		{Name: "medium.en-q5_0", DisplayName: "Medium English Q5 — 514 MB (EN only)", FileName: "ggml-medium.en-q5_0.bin", Size: "514 MB", Multilingual: false, URL: base + "/ggml-medium.en-q5_0.bin"},
-		{Name: "large-v3-turbo-q5_0", DisplayName: "Large V3 Turbo Q5 — 547 MB, best quantized ★★★", FileName: "ggml-large-v3-turbo-q5_0.bin", Size: "547 MB", Multilingual: true, URL: base + "/ggml-large-v3-turbo-q5_0.bin"},
-		{Name: "large-v3-turbo-q8_0", DisplayName: "Large V3 Turbo Q8 — 834 MB, near-lossless", FileName: "ggml-large-v3-turbo-q8_0.bin", Size: "834 MB", Multilingual: true, URL: base + "/ggml-large-v3-turbo-q8_0.bin"},
-	}
-	for i := range ms {
-		ms[i].SHA256 = ggmlSHA256[ms[i].FileName]
-	}
-	return ms
-}
-
-// AvailableONNXModels returns ONNX Runtime whisper models available for download.
-// Each model is a bundle of encoder.onnx, decoder.onnx, and tokenizer.json.
-//
-// Source: onnx-community on HuggingFace (pre-exported ONNX models).
-// Files are renamed during download to match what the engine expects:
-//
-//	encoder_model.onnx → encoder.onnx
-//	decoder_model.onnx → decoder.onnx  (non-merged, no KV cache)
-//	tokenizer.json     → tokenizer.json
-//
-// We use decoder_model.onnx (NOT decoder_model_merged.onnx) because the
-// merged model requires a use_cache_branch boolean + past_key_values tensors
-// which adds complexity. The non-merged model is simpler: just input_ids +
-// encoder_hidden_states → logits.
-func AvailableONNXModels() []WhisperModel {
-	makeBundle := func(slug, name, display, size string, multi bool) WhisperModel {
-		pin := onnxPins[slug]
-		repo := fmt.Sprintf("https://huggingface.co/onnx-community/whisper-%s/resolve/%s", slug, pin.rev)
-		return WhisperModel{
-			Name:         name,
-			DisplayName:  display,
-			FileName:     "whisper-" + slug + "-onnx",
-			Size:         size,
-			Multilingual: multi,
-			BundleFiles: []BundleFile{
-				{Name: "encoder.onnx", URL: repo + "/onnx/encoder_model.onnx", SHA256: pin.encoder},
-				{Name: "decoder.onnx", URL: repo + "/onnx/decoder_model.onnx", SHA256: pin.decoder},
-				{Name: "tokenizer.json", URL: repo + "/tokenizer.json", SHA256: pin.tokenizer},
-			},
-		}
-	}
-
-	// retiredBundle keeps the entry of a model whose upstream repository
-	// (onnx-community/whisper-<slug>) answers HTTP 401 today: nothing can be
-	// downloaded or pinned, but an installed copy keeps its catalog entry.
-	retiredBundle := func(slug, name, display, size string, multi bool) WhisperModel {
-		return WhisperModel{
-			Name:         name,
-			DisplayName:  display,
-			FileName:     "whisper-" + slug + "-onnx",
-			Size:         size,
-			Multilingual: multi,
-			Retired:      "upstream repository is no longer available (HTTP 401); an installed copy keeps working",
-			BundleFiles: []BundleFile{
-				{Name: "encoder.onnx"}, {Name: "decoder.onnx"}, {Name: "tokenizer.json"},
-			},
-		}
-	}
-
-	return []WhisperModel{
-		makeBundle("tiny.en", "onnx-tiny.en", "[ONNX] Tiny English — ~150 MB", "150 MB", false),
-		makeBundle("tiny", "onnx-tiny", "[ONNX] Tiny — ~150 MB", "150 MB", true),
-		makeBundle("base.en", "onnx-base.en", "[ONNX] Base English — ~290 MB", "290 MB", false),
-		makeBundle("base", "onnx-base", "[ONNX] Base — ~290 MB", "290 MB", true),
-		makeBundle("small.en", "onnx-small.en", "[ONNX] Small English — ~950 MB", "950 MB", false),
-		makeBundle("small", "onnx-small", "[ONNX] Small — ~950 MB", "950 MB", true),
-		retiredBundle("medium.en", "onnx-medium.en", "[ONNX] Medium English — ~3 GB", "3 GB", false),
-		retiredBundle("medium", "onnx-medium", "[ONNX] Medium — ~3 GB", "3 GB", true),
-	}
-}
-
-// AvailableNemotronModels returns the Nemotron ASR models available for download.
+// AvailableNemotronModels returns the Nemotron ASR models available for
+// download: the streaming model, which types words as they are spoken.
 func AvailableNemotronModels() []WhisperModel {
-	repo := "https://huggingface.co/onnx-community/nemotron-3.5-asr-streaming-0.6b-onnx-int4/resolve/" + nemotronONNXRev
-	bf := func(name string) BundleFile {
-		return BundleFile{Name: name, URL: repo + "/" + name, SHA256: nemotronONNXSHA256[name]}
-	}
 	return []WhisperModel{
-		{
-			Name:         "nemotron-3.5-asr-int4",
-			DisplayName:  "[Nemotron ASR] Causal Streaming ASR tr/en (INT4 ONNX) — ~450 MB",
-			FileName:     "nemotron-3.5-asr-int4-onnx",
-			Size:         "450 MB",
-			Multilingual: true,
-			BundleFiles: []BundleFile{
-				bf("encoder.onnx"),
-				bf("encoder.onnx.data"),
-				bf("decoder.onnx"),
-				bf("decoder.onnx.data"),
-				bf("joint.onnx"),
-				bf("joint.onnx.data"),
-				bf("vocab.txt"),
-				bf("tokenizer.json"),
-			},
-		},
 		{
 			Name:         "nemotron-3.5-asr-q8-gguf",
-			DisplayName:  "[Nemotron TC] Streaming ASR Q8 GGUF (tc backend) — ~716 MB",
+			DisplayName:  "[Nemotron] Streaming ASR Q8 GGUF (live text) — ~716 MB",
 			FileName:     "nemotron-3.5-asr-streaming-0.6b-Q8_0.gguf",
 			Size:         "716 MB",
 			Multilingual: true,
@@ -314,7 +167,7 @@ func AvailableNemotronModels() []WhisperModel {
 	}
 }
 
-// AvailableGGUFModels returns the Whisper models as GGUF, which the tc backend
+// AvailableGGUFModels returns the Whisper models (GGUF), which the tc backend
 // runs in the gleann-asr-helper sidecar (transcribe.cpp): the plugin cuts the
 // audio at pauses and the helper transcribes each piece.
 func AvailableGGUFModels() []WhisperModel {
@@ -323,7 +176,7 @@ func AvailableGGUFModels() []WhisperModel {
 		file := w.name + "-Q8_0.gguf"
 		out = append(out, WhisperModel{
 			Name:         w.name + "-q8-gguf",
-			DisplayName:  "[Whisper GGUF] " + strings.TrimPrefix(w.name, "whisper-") + " Q8 (tc backend) — " + w.size,
+			DisplayName:  "[Whisper] " + strings.TrimPrefix(w.name, "whisper-") + " Q8 — " + w.size,
 			FileName:     file,
 			Size:         w.size,
 			Multilingual: true,
@@ -433,6 +286,11 @@ func readFile() (*Config, error) {
 		return nil, fmt.Errorf("%s is not valid: %w", ConfigPath(), err)
 	}
 	cfg.SpeakerMethod = strings.ToLower(strings.TrimSpace(cfg.SpeakerMethod))
+	if RemovedBackend(cfg.Backend) {
+		// The default backend runs what that engine ran (see Resolve for the
+		// model); the file itself changes only when the user saves settings.
+		cfg.Backend = ""
+	}
 	return &cfg, nil
 }
 
@@ -525,31 +383,21 @@ func ModelPath(filename string) string {
 // DefaultModelName is the speech model a new installation downloads. It is
 // multilingual: an English-only model turns other languages into invented
 // English text instead of failing.
-const DefaultModelName = "base"
+const DefaultModelName = "whisper-base-q8-gguf"
+
+// DefaultBackend runs a local GGUF model in the gleann-asr-helper sidecar.
+const DefaultBackend = "tc"
 
 // FallbackModelPath is the model used when nothing names one: the default
-// model or, in installations made before it was the default, base.en while that
-// is the only one of the two.
+// model.
 func FallbackModelPath() string {
-	const file, old = "ggml-base.bin", "ggml-base.en.bin"
-	if !IsModelDownloaded(file) && IsModelDownloaded(old) {
-		return ModelPath(old)
-	}
-	return ModelPath(file)
+	return ModelPath("whisper-base-Q8_0.gguf")
 }
 
-// IsModelDownloaded checks if a model file (or bundle directory) exists in the models directory.
+// IsModelDownloaded checks if a model file exists in the models directory.
 func IsModelDownloaded(filename string) bool {
 	info, err := os.Stat(ModelPath(filename))
-	if err != nil {
-		return false
-	}
-	// For bundle directories, check that at least encoder.onnx exists inside.
-	if info.IsDir() {
-		_, err := os.Stat(filepath.Join(ModelPath(filename), "encoder.onnx"))
-		return err == nil
-	}
-	return true
+	return err == nil && !info.IsDir()
 }
 
 // SileroVADModel returns the Silero VAD model metadata for download.

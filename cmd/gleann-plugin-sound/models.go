@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"os"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -14,11 +15,14 @@ func newModelsCmd() *cobra.Command {
 		Short: "Manage local speech recognition and VAD models",
 		Long: `Inspect, download, and verify local models for gleann-plugin-sound.
 
-Supported model families:
-  Whisper GGML (whisper.cpp): tiny, base, small, medium, large-v3-turbo (+ quantized q5/q8)
-  Whisper ONNX (ONNX Runtime): onnx-tiny, onnx-base, onnx-small (+ .en variants)
-  Nemotron ASR (streaming causal INT4): nemotron-3.5-asr-int4
-  Neural VAD (Silero): silero-vad`,
+Every transcription model is one GGUF file, run by gleann-asr-helper:
+  Whisper:            whisper-tiny-q8-gguf, -base-, -small-, -medium-, -large-v3-turbo-
+  Nemotron (live):    nemotron-3.5-asr-q8-gguf
+  Refiner (Qwen3-ASR): qwen3-asr-1.7b-q8-gguf
+  Neural VAD (Silero): silero-vad-gguf (helper), silero-vad (ONNX build)
+
+The old short names (base, small, onnx-base, nemotron-3.5-asr-int4, ...) of
+the whisper.cpp and ONNX models name the GGUF model that replaced them.`,
 	}
 
 	cmd.AddCommand(
@@ -36,8 +40,8 @@ func newModelsListCmd() *cobra.Command {
 		Short: "List all available and downloaded models",
 		Run: func(cmd *cobra.Command, args []string) {
 			models := config.AllAvailableModels()
-			fmt.Printf("%-24s  %-10s  %-12s  %s\n", "NAME", "SIZE", "STATUS", "FILE / BUNDLE")
-			fmt.Println(strings.Repeat("─", 80))
+			fmt.Printf("%-32s  %-10s  %-12s  %s\n", "NAME", "SIZE", "STATUS", "FILE")
+			fmt.Println(strings.Repeat("─", 88))
 
 			installedCount := 0
 			for _, m := range models {
@@ -45,14 +49,28 @@ func newModelsListCmd() *cobra.Command {
 				if config.IsModelDownloaded(m.FileName) {
 					status = "✓ downloaded"
 					installedCount++
-				} else if m.Retired != "" {
-					status = "retired"
 				}
-				fmt.Printf("%-24s  %-10s  %-12s  %s\n", m.Name, m.Size, status, m.FileName)
+				fmt.Printf("%-32s  %-10s  %-12s  %s\n", m.Name, m.Size, status, m.FileName)
 			}
 
-			fmt.Println(strings.Repeat("─", 80))
+			fmt.Println(strings.Repeat("─", 88))
 			fmt.Printf("Total: %d models (%d installed in %s)\n", len(models), installedCount, config.ModelsDir())
+
+			// What older versions left behind: listed, never deleted.
+			if ents, err := os.ReadDir(config.ModelsDir()); err == nil {
+				first := true
+				for _, e := range ents {
+					succ, ok := config.Successor(e.Name())
+					if !ok {
+						continue
+					}
+					if first {
+						fmt.Println("\nModels of engines that no longer exist (whisper.cpp, ONNX); this version does not load them and they may be deleted:")
+						first = false
+					}
+					fmt.Printf("  %-36s replaced by %s\n", e.Name(), succ.Name)
+				}
+			}
 		},
 	}
 }
@@ -70,20 +88,14 @@ func newModelsDownloadCmd() *cobra.Command {
 		Long: `Download speech recognition or VAD models into ~/.gleann/models.
 
 Examples:
-  gleann-plugin-sound models download --default             # Downloads base + silero-vad
-  gleann-plugin-sound models download small silero-vad
-  gleann-plugin-sound models download small-q5_1
-  gleann-plugin-sound models download onnx-base
-  gleann-plugin-sound models download nemotron-3.5-asr-int4`,
+  gleann-plugin-sound models download --default             # Whisper base + Silero VAD
+  gleann-plugin-sound models download whisper-small-q8-gguf
+  gleann-plugin-sound models download nemotron-3.5-asr-q8-gguf qwen3-asr-1.7b-q8-gguf`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			var targets []config.WhisperModel
 
 			if flagAll {
-				for _, m := range config.AllAvailableModels() {
-					if m.Retired == "" {
-						targets = append(targets, m)
-					}
-				}
+				targets = config.AllAvailableModels()
 			} else if flagDefault || (len(args) == 0 && !flagVAD) {
 				// Default profile: base (multilingual) + Silero VAD
 				if m := config.FindModel(config.DefaultModelName); m != nil {
@@ -119,8 +131,8 @@ Examples:
 						readMB := float64(p.BytesRead) / (1024 * 1024)
 						totalMB := float64(p.TotalBytes) / (1024 * 1024)
 						speedMB := p.SpeedBPS / (1024 * 1024)
-						fmt.Printf("\r    [%d/%d] %s: %.1f%% (%.1f / %.1f MB) %.1f MB/s   ",
-							p.FileIndex, p.TotalFiles, p.FileName, p.Percent, readMB, totalMB, speedMB)
+						fmt.Printf("\r    %s: %.1f%% (%.1f / %.1f MB) %.1f MB/s   ",
+							p.FileName, p.Percent, readMB, totalMB, speedMB)
 					}
 				})
 				fmt.Println()
@@ -154,7 +166,7 @@ catalog. Per file the result is ok, mismatch (got and want), missing or
 unpinned; "older" means the file is a version the catalog pinned before.
 
 It never deletes, repairs or downloads anything. Without arguments every
-catalog model that has at least one file on disk is checked; with model
+catalog model that is on disk is checked; with model
 names those models are checked and missing files are listed. The exit
 status is 1 if any file mismatches.`,
 		Args: cobra.ArbitraryArgs,

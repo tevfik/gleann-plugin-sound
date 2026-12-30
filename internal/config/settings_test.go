@@ -108,12 +108,13 @@ func TestDictateThresholdStepsThroughTheRegistry(t *testing.T) {
 
 func TestModelFieldsOfferDownloadedModels(t *testing.T) {
 	dir := t.TempDir()
-	small, qwen := filepath.Join(dir, "ggml-small.bin"), filepath.Join(dir, "qwen.gguf")
-	for _, p := range []string{small, qwen} {
+	small, qwen, old := filepath.Join(dir, "whisper-small-Q8_0.gguf"), filepath.Join(dir, "qwen.gguf"), filepath.Join(dir, "ggml-small.bin")
+	for _, p := range []string{small, qwen, old} {
 		_ = os.WriteFile(p, []byte("x"), 0o644)
 	}
 	c := &config.Config{DefaultModel: small, Models: []config.ModelEntry{
-		{Name: "small", Path: small, Size: "466 MB"},
+		{Name: "small", Path: old, Size: "466 MB"}, // of an engine that no longer exists: not offered
+		{Name: "whisper-small-q8-gguf", Path: small, Size: "270 MB"},
 		{Name: config.RecommendedRefineModel, Path: qwen, Size: "2.2 GB"},
 	}}
 	form := config.Settings().Describe(c)
@@ -154,7 +155,7 @@ func TestRemoteAPIKeyNeverLeavesTheSettingsForm(t *testing.T) {
 	if strings.Contains(rec.Body.String(), "sekret-key") {
 		t.Errorf("GET /settings shows the key: %s", rec.Body)
 	}
-	if r.Visible(&config.Config{Backend: "whisper"}, "remote_url") || !r.Visible(c, "remote_url") {
+	if r.Visible(&config.Config{Backend: "tc"}, "remote_url") || !r.Visible(c, "remote_url") {
 		t.Error("remote fields must show only for the openai backend")
 	}
 	if err := r.Set(c, "remote_url", "http://user:pw@h"); err == nil {

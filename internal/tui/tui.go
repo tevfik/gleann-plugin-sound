@@ -162,7 +162,7 @@ func runCLIMode(cfg *config.Config, mode string) {
 		if cfg.Language != "" {
 			args = append(args, "--language", cfg.Language)
 		}
-		if cfg.Backend != "" && cfg.Backend != "whisper" {
+		if cfg.Backend != "" {
 			args = append(args, "--backend", cfg.Backend)
 		}
 		if mode == "dictate" && cfg.Hotkey != "" {
@@ -176,9 +176,6 @@ func runCLIMode(cfg *config.Config, mode string) {
 		}
 		if mode == "test" && cfg.Hotkey != "" {
 			args = append(args, "--key", cfg.Hotkey)
-		}
-		if cfg.ExecutionProvider != "" && cfg.ExecutionProvider != "auto" {
-			args = append(args, "--provider", cfg.ExecutionProvider)
 		}
 	}
 

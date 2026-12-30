@@ -64,6 +64,8 @@ func Settings() *settings.Registry[Config] {
 			"onnx_runtime_system_wide", "daemon_enabled", "completed",
 			// a word map, edited in sound.json (README, "Corrections")
 			"corrections",
+			// of the ONNX engines that no longer exist; kept in the file, unused
+			"execution_provider",
 		},
 		Fields: []settings.Field[Config]{
 			{Key: "language", Label: "Language", Type: settings.Select, Group: "Recognition", AllowCustom: true,
@@ -78,13 +80,12 @@ func Settings() *settings.Registry[Config] {
 					}
 					return v, nil
 				}},
-			{Key: "backend", Label: "Backend", Type: settings.Select, Group: "Recognition", Default: "whisper",
-				Help: "tc is the most accurate live backend (needs gleann-asr-helper); whisper and onnx are offline; openai sends audio to a server you run (see Remote server).",
-				Options: settings.Opts("whisper", "whisper.cpp", "onnx", "Whisper on ONNX Runtime", "nemotron", "Nemotron int4 (ONNX)", "tc", "Nemotron Q8 (GGUF, via helper)",
-					"openai", "OpenAI-compatible server (remote)"),
-				Bind: func(c *Config) any { return &c.Backend }},
+			{Key: "backend", Label: "Backend", Type: settings.Select, Group: "Recognition", Default: DefaultBackend,
+				Help:    "tc runs a GGUF model on this machine (needs gleann-asr-helper); openai sends audio to a server you run (see Remote server).",
+				Options: settings.Opts("tc", "On this machine (GGUF, via helper)", "openai", "OpenAI-compatible server (remote)"),
+				Bind:    func(c *Config) any { return &c.Backend }},
 			{Key: "default_model", Label: "Model", Type: settings.Select, Group: "Recognition", AllowCustom: true,
-				Help:        "A downloaded model, or Custom… for a file or directory elsewhere. Download more from Setup -> Models & Downloads.",
+				Help:        "A downloaded model, or Custom… for a GGUF file elsewhere. Download more from Setup -> Models & Downloads.",
 				OptionsFrom: func(c *Config) ([]settings.Option, error) { return installedModels(c, false), nil },
 				Bind:        func(c *Config) any { return &c.DefaultModel },
 				Check: func(_ *Config, v any) (any, error) {
@@ -109,9 +110,6 @@ func Settings() *settings.Registry[Config] {
 					}
 					return s, nil
 				}},
-			{Key: "execution_provider", Label: "ONNX execution provider", Type: settings.Select, Group: "Recognition", Default: "auto",
-				Options: settings.Opts("auto", "Auto (CUDA when available)", "cuda", "CUDA", "cpu", "CPU"),
-				Bind:    func(c *Config) any { return &c.ExecutionProvider }},
 			{Key: "remote_url", Label: "Server URL", Type: settings.Text, Group: "Remote server",
 				Help:      "Base URL of a server with POST /v1/audio/transcriptions, e.g. http://localhost:8000. Audio leaves this machine.",
 				VisibleIf: &settings.Cond{Key: "backend", Equals: "openai"},
@@ -214,9 +212,13 @@ func ParseIdleExit(v string) (time.Duration, error) {
 }
 
 // installedModels lists the downloaded models: the refiners, or the others.
+// Files of the engines that no longer exist are not offered.
 func installedModels(c *Config, refiners bool) []settings.Option {
 	var opts []settings.Option
 	for _, m := range c.Models {
+		if _, gone := Successor(m.Path); gone {
+			continue
+		}
 		if IsRefineModel(m.Name) == refiners {
 			opts = append(opts, settings.Option{Value: m.Path, Label: fmt.Sprintf("%s (%s)", m.Name, m.Size)})
 		}

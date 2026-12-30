@@ -34,13 +34,13 @@ func newListenCmd() *cobra.Command {
 		Long: `Live CLI streaming.
 
 Captures audio from the selected source (microphone, speaker/loopback, or both)
-and prints one JSON line per utterance. With a streaming backend (tc or nemotron) the model is
-fed audio continuously (cache-aware streaming, ~0.6 s chunks), so text follows
+and prints one JSON line per utterance. A streaming model (Nemotron) is fed
+audio continuously (cache-aware streaming, ~0.6 s chunks), so text follows
 speech with sub-second latency; an utterance ends after a pause. --partials also
 prints provisional lines as words arrive.
 
-The whisper and onnx backends use a sliding-window pipeline (3-10 s windows, with VAD and
-deduplication).
+Any other model, and a server (openai backend), transcribes each utterance
+when the pause that ends it is heard.
 
 Audio sources:
   mic      — Default microphone input (default)
@@ -61,11 +61,11 @@ Press Ctrl+C to stop.`,
 
 			backend, _ := cmd.Flags().GetString("backend")
 			if !isRemoteBackend(backend) {
-				resolved, err := resolveModelPath(modelPath)
+				resolved, name, err := localEngine(modelPath, backend)
 				if err != nil {
-					return fmt.Errorf("model not found: %w (check ~/.gleann/models or run 'gleann-plugin-sound setup')", err)
+					return err
 				}
-				modelPath = resolved
+				modelPath, backend = resolved, name
 			}
 
 			log.Println("[listen] initialising...")
@@ -293,12 +293,7 @@ Press Ctrl+C to stop.`,
 					writeResult(core.StreamResult{Text: ev.Text, Start: ev.Start, End: ev.End, IsFinal: true, WindowSeq: ev.Seq + 1}, ev.Speaker, ev.Score, ev.Best)
 				})
 			} else {
-				// ONNX CPU inference is much slower — use larger windows.
-				pipeCfg := pipeline.DefaultConfig()
-				if backend == "onnx" {
-					pipeCfg = pipeline.ONNXConfig()
-				}
-				pipe := pipeline.NewStreamingPipeline(streamEngine, vad, pipeCfg)
+				pipe := pipeline.NewStreamingPipeline(streamEngine, vad, pipeline.DefaultConfig())
 				err = pipe.Run(ctx, audioCh, func(result core.StreamResult) {
 					writeResult(result, "", 0, "")
 				})

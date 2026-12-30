@@ -1,8 +1,8 @@
 // gleann-asr-helper: a small sidecar around transcribe.cpp (https://github.com/handy-computer/transcribe.cpp).
 //
-// gleann-plugin-sound already links whisper.cpp, and two statically linked copies
-// of ggml cannot live in one binary, so transcribe.cpp runs as a separate process.
-// That also isolates crashes and lets the model be loaded once and shared.
+// It runs every local model of gleann-plugin-sound. It is a separate process so
+// that the plugin links no model runtime, a crash in a model does not take the
+// plugin down, and stopping the process gives all of a model's memory back.
 //
 //   gleann-asr-helper stream  <model.gguf> <language> [att_right]   cache-aware streaming (Nemotron)
 //   gleann-asr-helper offline <model.gguf> <language>               whole-utterance transcription (Whisper, Qwen3-ASR, ...)

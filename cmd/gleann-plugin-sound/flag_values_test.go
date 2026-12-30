@@ -79,7 +79,8 @@ func TestHotkeyFlagBeatsTheConfig(t *testing.T) {
 func TestEvaluateResolvesTheModel(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
-	path := filepath.Join(home, ".gleann", "models", "my.bin")
+	t.Setenv("GLEANN_ASR_HELPER", filepath.Join(home, "no-helper")) // the engine itself must not start
+	path := filepath.Join(home, ".gleann", "models", "my.gguf")
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -89,15 +90,15 @@ func TestEvaluateResolvesTheModel(t *testing.T) {
 	run := func(model string) error {
 		root := &cobra.Command{Use: "x", SilenceUsage: true, SilenceErrors: true}
 		root.PersistentFlags().String("model", "", "")
-		root.PersistentFlags().String("backend", "whisper", "")
+		root.PersistentFlags().String("backend", "tc", "")
 		root.AddCommand(newEvaluateCmd())
 		root.SetArgs([]string{"evaluate", "--model", model})
 		return root.Execute()
 	}
-	if err := run("missing.bin"); err == nil || !strings.Contains(err.Error(), "not found on disk") {
+	if err := run("missing.gguf"); err == nil || !strings.Contains(err.Error(), "not found on disk") {
 		t.Errorf("missing model: %v", err)
 	}
-	if err := run("my.bin"); err != nil && strings.Contains(err.Error(), "not found") {
+	if err := run("my.gguf"); err != nil && strings.Contains(err.Error(), "not found") {
 		t.Errorf("model in the models directory: %v", err)
 	}
 }

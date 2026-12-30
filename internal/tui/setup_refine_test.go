@@ -50,7 +50,31 @@ func TestBuildConfigKeepsUneditedSettings(t *testing.T) {
 	}
 }
 
-func TestRefineStepOffAndSkippedForBatchBackends(t *testing.T) {
+func TestLightweightPresetPrefillsWizard(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	m := NewSetupModel(nil)
+	m.presetCursor = 1
+	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	sm := updated.(SetupModel)
+	if got := sm.backendOptions[sm.backendCursor]; got != "tc" {
+		t.Errorf("backend = %q, want tc", got)
+	}
+	want := map[string]bool{"whisper-small-q8-gguf": true, "silero-vad-gguf": true}
+	for i, a := range sm.available {
+		if want[a.Name] && !sm.selected[i] {
+			t.Errorf("%s should be preselected", a.Name)
+		}
+		delete(want, a.Name)
+	}
+	if len(want) > 0 {
+		t.Errorf("the preset names models the catalog lacks: %v", want)
+	}
+	if m := config.FindModel("whisper-small-q8-gguf"); m == nil || sm.defaultPath != config.ModelPath(m.FileName) || sm.refinePath != "" {
+		t.Errorf("default model %q, refine model %q", sm.defaultPath, sm.refinePath)
+	}
+}
+
+func TestRefineStepOffAndSkippedForAServer(t *testing.T) {
 	m := NewSetupModel(&config.Config{Completed: true, Backend: "tc", RefineModel: "/x.gguf"})
 	m.phase = phaseRefine
 	m.refineCursor = len(m.refineOptions()) - 1 // "Off"
@@ -59,11 +83,10 @@ func TestRefineStepOffAndSkippedForBatchBackends(t *testing.T) {
 		t.Errorf("Off left refinePath = %q", sm.refinePath)
 	}
 
-	w := NewSetupModel(nil)
-	w.setBackend("whisper")
+	w := NewSetupModel(&config.Config{Backend: "openai"})
 	w.phase = phaseLanguage
 	w.advanceOnboarding()
 	if w.phase != phaseHotkey {
-		t.Errorf("whisper backend: after language phase = %v, want hotkey (refine skipped)", w.phase)
+		t.Errorf("openai backend: after language phase = %v, want hotkey (refine skipped)", w.phase)
 	}
 }
