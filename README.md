@@ -303,7 +303,7 @@ refiner re-transcribes it in the background and the better text arrives as a
 
 ```bash
 # 1. Build the sidecar both models run in (transcribe.cpp; needs cmake, libopenblas-dev; OpenBLAS is linked statically)
-make asr-helper                      # installs ~/.local/bin/gleann-asr-helper
+make asr-helper                      # installs ~/.local/bin/gleann-asr-helper (TinyASR needs cargo and zlib1g-dev; WITH_TINYASR=0 leaves it out)
 
 # 2. Models (pinned and verified; from Hugging Face handy-computer/*-gguf)
 gleann-plugin-sound models download nemotron-3.5-asr-q8-gguf qwen3-asr-1.7b-q8-gguf silero-vad-gguf
@@ -1148,23 +1148,53 @@ CUDA-capable builds (with `libonnxruntime_providers_cuda.so` alongside) are pref
 
 ## Available models
 
-Every transcription model is one GGUF file, run by the `gleann-asr-helper` sidecar.
+Every transcription model is run by the `gleann-asr-helper` sidecar: one GGUF file, or the TinyASR language packs.
 `gleann-plugin-sound models list` shows what is installed; `models download <name>` fetches one.
 
 | Model (`models download …`) | Size | Notes |
 |-------|------|-------|
+| `tinyasr-tr-az`, `tinyasr-en-ru-uk`, … (38 packs) | 30–40 MB each | [TinyASR](#tinyasr-language-packs): a pack per group of languages; the fastest, and the most accurate on Turkish |
 | `whisper-tiny-q8-gguf` | 46 MB | Fastest, lowest accuracy |
 | `whisper-base-q8-gguf` | 85 MB | Default; fast, weak on Turkish |
 | `whisper-small-q8-gguf` | 270 MB | Good balance |
 | `whisper-medium-q8-gguf` | 832 MB | High quality |
 | `whisper-large-v3-turbo-q8-gguf` | 886 MB | Most accurate Whisper; offline use (slower than real time on a laptop CPU) |
 | `nemotron-3.5-asr-q8-gguf` | 716 MB | Streaming: words about a second after they are spoken |
-| `qwen3-asr-1.7b-q8-gguf` | 2.2 GB | Refiner: re-checks each finished utterance; the most accurate on Turkish |
+| `qwen3-asr-1.7b-q8-gguf` | 2.2 GB | Refiner: re-checks each finished utterance |
 | `silero-vad-gguf` | 1.2 MB | Speech detection in the sidecar |
 | `silero-vad` | 2 MB | Speech detection on ONNX Runtime (onnx build) |
 
-All of them are multilingual. Any other GGUF model that
+All but the TinyASR packs know every language at once. Any other GGUF model that
 [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp#readme) loads works too: give its path with `--model`.
+
+### TinyASR language packs
+
+[TinyASR](https://github.com/dkaraush/tinyasr) (Telegram, Apache-2.0) comes as 38 packs of 30–40 MB for 75 languages.
+Download the packs of the languages you need; together they are **one model**, the directory `~/.gleann/models/tinyasr`:
+
+```bash
+gleann-plugin-sound models list | grep tinyasr
+gleann-plugin-sound models download tinyasr-tr-az tinyasr-en-ru-uk
+gleann-plugin-sound transcribe -f meeting.mp3 --model ~/.gleann/models/tinyasr --language tr
+```
+
+- Nobody chooses a pack: the language of a recording picks the pack that has it, and with `--language auto` the
+  language is heard first, among those of the installed packs. A language without an installed pack is an error that
+  names the pack to download. A pack downloaded while the plugin runs is found by the next request.
+- The first pack also brings the two small files all packs need (`silero_vad.onnx.gz`, `tinylid.bin.gz`).
+- The Setup screen offers the packs of your language and English; `models list` and the model catalog in gleann's web
+  UI have all of them.
+- Turkish, on a laptop CPU, with speaker names (word errors on six 3-minute recordings / one of 14 minutes, both
+  FLEURS; time for the 14 minutes):
+
+  | Model | Word errors | Time |
+  |---|---|---|
+  | TinyASR `tr-az` | 11.9 % / 9.5 % | 38 s |
+  | Qwen3-ASR 1.7B | 13.0 % / 12.6 % | 503 s |
+  | Whisper small | 19.1 % / 17.9 % | 254 s |
+  | Whisper base | 33.9 % / 31.9 % | 115 s |
+
+- Live text comes after each pause, as with Whisper; Nemotron is the model that types while you speak.
 
 ### Coming from 1.5 or earlier
 

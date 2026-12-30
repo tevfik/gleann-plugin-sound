@@ -22,7 +22,7 @@ func TestCatalogListsEveryModelAndRegistersDownloads(t *testing.T) {
 	if !byID["whisper-tiny-q8-gguf"] || byID["whisper-small-q8-gguf"] {
 		t.Errorf("installed flags: tiny=%v small=%v", byID["whisper-tiny-q8-gguf"], byID["whisper-small-q8-gguf"])
 	}
-	for _, g := range []string{"Whisper", "Refiner (checks each utterance)", "Nemotron (live)", "Voice activity detection"} {
+	for _, g := range []string{"Whisper", "Refiner (checks each utterance)", "Nemotron (live)", "Voice activity detection", "TinyASR (language packs)"} {
 		if !groups[g] {
 			t.Errorf("no group %q in %v", g, groups)
 		}

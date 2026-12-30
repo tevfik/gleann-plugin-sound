@@ -104,6 +104,9 @@ type reply struct {
 	// until then: "truncated" (out of room) or "repetition" (the model began
 	// to repeat itself; the repeats are dropped).
 	Cut string `json:"cut"`
+	// Pieces are the timed words of a TinyASR answer, one list per stretch of
+	// speech; Text is empty then (see words).
+	Pieces [][]word `json:"pieces"`
 	// Probs answers 'V': the speech probability of every frame that became
 	// complete with the audio just fed.
 	Probs []float32 `json:"probs"`

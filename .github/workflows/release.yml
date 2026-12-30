@@ -228,11 +228,15 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y cmake build-essential libopenblas-dev
+          sudo apt-get install -y cmake build-essential libopenblas-dev zlib1g-dev
 
       - name: Determine version
         id: version
         run: echo "version=$TAG" >> "$GITHUB_OUTPUT"
+
+      # TinyASR is Rust (edition 2024, so 1.85 or newer).
+      - name: Set up Rust
+        run: rustup toolchain install stable --profile minimal && rustup default stable && cargo --version
 
       - name: Build gleann-asr-helper
         env:
@@ -245,6 +249,9 @@ jobs:
           HELPER_VERSION="${TAG#v}" native/asr-helper/build.sh "$PWD/out"
           file out/gleann-asr-helper
           [ "$(out/gleann-asr-helper version)" = "${TAG#v}" ] || { echo "::error::gleann-asr-helper does not report ${TAG#v}"; exit 1; }
+          # Without a pack it says so; a helper built without TinyASR would try to read a GGUF file.
+          mkdir -p empty; msg="$(out/gleann-asr-helper caps empty 2>&1)" || true
+          grep -q 'no language pack' <<<"$msg" || { echo "::error::gleann-asr-helper has no TinyASR: $msg"; exit 1; }
           # The helper must run where libopenblas is not installed.
           if readelf -d out/gleann-asr-helper | grep NEEDED | grep -qi blas; then
             readelf -d out/gleann-asr-helper | grep NEEDED

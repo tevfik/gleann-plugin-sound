@@ -30,9 +30,13 @@ func (e *verboseRejectedError) Error() string {
 type UnsupportedLanguageError struct {
 	Language string // the code that was sent
 	Detail   string // the server's message, shortened
+	Local    bool   // a model on this machine said so, not a server
 }
 
 func (e *UnsupportedLanguageError) Error() string {
+	if e.Local {
+		return fmt.Sprintf("the model does not support language %q: %s", e.Language, e.Detail)
+	}
 	return fmt.Sprintf("openai backend: the server does not support language %q (unsupported_language; use another code, a list such as tr,en, or auto): %s", e.Language, e.Detail)
 }
 

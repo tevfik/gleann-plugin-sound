@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/charmbracelet/bubbles/spinner"
@@ -212,8 +213,14 @@ func NewSetupModel(existingCfg *config.Config) SetupModel {
 	s.Spinner = spinner.Dot
 	s.Style = lipgloss.NewStyle().Foreground(ColorSecondary)
 
-	// The streaming model first, then Whisper.
+	// The streaming model first, then the TinyASR packs of the languages in use
+	// ("models list" and the model catalog have all 38), then Whisper.
 	available := config.AvailableNemotronModels()
+	langs := systemLanguage()
+	if existingCfg != nil && existingCfg.Language != "" {
+		langs = existingCfg.Language
+	}
+	available = append(available, config.TinyASRModelsFor(langs)...)
 	available = append(available, config.AvailableGGUFModels()...)
 	// Append the refine models (accuracy pass).
 	available = append(available, config.AvailableRefineModels()...)
@@ -472,17 +479,7 @@ func (m SetupModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.downloaded = append(m.downloaded, msg.model.Name)
 			// Only add transcription models to installedModels (not VAD or other utilities).
 			if !config.IsVADModel(msg.model.Name) {
-				entry := config.ModelEntry{
-					Name: msg.model.Name,
-					Path: config.ModelPath(msg.model.FileName),
-					Size: msg.model.Size,
-				}
-				if msg.model.Multilingual {
-					entry.Language = "multilingual"
-				} else {
-					entry.Language = "en"
-				}
-				m.installedModels = append(m.installedModels, entry)
+				m.addInstalled(config.Entry(msg.model))
 			}
 		}
 		// A download started from the refine step returns there.
@@ -728,11 +725,15 @@ func (m SetupModel) defaultModelName() string {
 	return path
 }
 
-func (m *SetupModel) addPreExistingModels() {
-	existing := make(map[string]bool)
-	for _, e := range m.installedModels {
-		existing[e.Name] = true
+// addInstalled lists a downloaded model once: every TinyASR language pack is
+// the same entry.
+func (m *SetupModel) addInstalled(e config.ModelEntry) {
+	if !slices.ContainsFunc(m.installedModels, func(o config.ModelEntry) bool { return o.Name == e.Name }) {
+		m.installedModels = append(m.installedModels, e)
 	}
+}
+
+func (m *SetupModel) addPreExistingModels() {
 	// Iterate in stable order (by available model index, not map order).
 	for i := 0; i < len(m.available); i++ {
 		if !m.selected[i] {
@@ -742,21 +743,8 @@ func (m *SetupModel) addPreExistingModels() {
 		if config.IsVADModel(m.available[i].Name) {
 			continue
 		}
-		if existing[m.available[i].Name] {
-			continue
-		}
 		if config.IsModelDownloaded(m.available[i].FileName) {
-			entry := config.ModelEntry{
-				Name: m.available[i].Name,
-				Path: config.ModelPath(m.available[i].FileName),
-				Size: m.available[i].Size,
-			}
-			if m.available[i].Multilingual {
-				entry.Language = "multilingual"
-			} else {
-				entry.Language = "en"
-			}
-			m.installedModels = append(m.installedModels, entry)
+			m.addInstalled(config.Entry(m.available[i]))
 		}
 	}
 }

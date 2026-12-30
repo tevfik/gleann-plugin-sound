@@ -39,6 +39,9 @@ func TestCatalogIsPinned(t *testing.T) {
 	for _, m := range AllAvailableModels() {
 		n++
 		check(m.Name, m.URL, m.SHA256)
+		for _, f := range supportFiles(m) {
+			check(f.FileName, f.URL, f.SHA256)
+		}
 	}
 	if n < 9 {
 		t.Errorf("only %d catalog models", n)
@@ -56,6 +59,12 @@ func TestCatalogIDsAndFileNamesStable(t *testing.T) {
 	}
 	for _, name := range []string{"whisper-tiny", "whisper-base", "whisper-small", "whisper-medium", "whisper-large-v3-turbo"} {
 		want[name+"-q8-gguf"] = name + "-Q8_0.gguf"
+	}
+	for _, p := range tinyASRPacks {
+		want["tinyasr-"+p.langs] = "tinyasr/tinyasr-" + p.langs + ".tzf.gz"
+	}
+	if len(tinyASRPacks) != 38 {
+		t.Errorf("%d language packs, want 38", len(tinyASRPacks))
 	}
 	got := map[string]WhisperModel{}
 	for _, m := range AllAvailableModels() {

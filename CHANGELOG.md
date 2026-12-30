@@ -25,6 +25,12 @@
     `make install-user` install the desktop build with speaker names, as before.
   - The capture code moved from `internal/audio` to `internal/capture`; `internal/audio` keeps voice activity
     detection.
+- **TinyASR.** Telegram's [TinyASR](https://github.com/dkaraush/tinyasr) runs in `gleann-asr-helper` as a model of the
+  `tc` backend. It comes as 38 language packs of 30-40 MB for 75 languages, all in the catalog
+  (`models download tinyasr-tr-az`, gleann's web UI, the Setup screen for your language). The installed packs are one
+  model, the directory `~/.gleann/models/tinyasr`: the language of a recording, given or heard, picks the pack. On
+  Turkish it made 9.5 % word errors on a 14 minute recording in 38 s on a laptop CPU, with speaker names; Whisper base
+  made 31.9 % in 115 s. The default model is still Whisper base.
 - **`tc` runs any transcribe.cpp model.** The backend asks `gleann-asr-helper` what a GGUF model can do: one that
   streams (Nemotron) works as before, every other one (Whisper, Qwen3-ASR, ...) gets the audio in pieces cut at pauses,
   the way the `openai` backend sends them to a server: files with speaker names and corrections, live text after each

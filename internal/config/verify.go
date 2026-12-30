@@ -59,10 +59,21 @@ func HashFile(path string) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
-// VerifyModel hashes the installed file of m under ModelsDir and compares it
-// with the catalog pin. It only reads: nothing is deleted, repaired or
+// VerifyModel hashes the installed file of m under ModelsDir, and those it
+// needs next to it, and compares them with the catalog pins. It only reads: nothing is deleted, repaired or
 // downloaded.
 func VerifyModel(m WhisperModel) []FileCheck {
+	out := []FileCheck{verifyFile(m)}
+	if out[0].Status == VerifyMissing {
+		return out // the others may belong to another pack
+	}
+	for _, f := range supportFiles(m) {
+		out = append(out, verifyFile(f))
+	}
+	return out
+}
+
+func verifyFile(m WhisperModel) FileCheck {
 	c := FileCheck{Model: m.Name, File: m.FileName, Path: ModelPath(m.FileName), Want: strings.ToLower(m.SHA256)}
 	got, err := HashFile(c.Path)
 	switch {
@@ -75,7 +86,7 @@ func VerifyModel(m WhisperModel) []FileCheck {
 		c.Got = got
 		c.Status = classify(m.FileName, got, c.Want)
 	}
-	return []FileCheck{c}
+	return c
 }
 
 func classify(rel, got, want string) string {

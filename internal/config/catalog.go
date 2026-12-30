@@ -20,6 +20,8 @@ func modelGroup(m WhisperModel) string {
 		return "Refiner (checks each utterance)"
 	case strings.HasPrefix(m.Name, "nemotron"):
 		return "Nemotron (live)"
+	case isTinyASRPack(m):
+		return "TinyASR (language packs)"
 	}
 	return "Whisper"
 }
@@ -34,6 +36,7 @@ func Catalog() *settings.Catalog {
 			var out []settings.Model
 			// Transcription models first, helpers last.
 			var models []WhisperModel
+			models = append(models, tinyASRForCatalog()...)
 			models = append(models, AvailableGGUFModels()...)
 			models = append(models, AvailableNemotronModels()...)
 			models = append(models, AvailableRefineModels()...)
@@ -45,7 +48,7 @@ func Catalog() *settings.Catalog {
 				}
 				out = append(out, settings.Model{
 					ID: m.Name, Name: m.DisplayName, Group: modelGroup(m), Size: size,
-					Value: ModelPath(m.FileName), Installed: IsModelDownloaded(m.FileName),
+					Value: Entry(m).Path, Installed: IsModelDownloaded(m.FileName),
 				})
 			}
 			if info := GetONNXRuntimeInfo(); info != nil {
@@ -89,16 +92,12 @@ func RegisterModel(m WhisperModel) error {
 	if cfg == nil {
 		cfg = &Config{}
 	}
-	path := ModelPath(m.FileName)
+	entry := Entry(m)
 	for _, e := range cfg.Models {
-		if e.Name == m.Name || e.Path == path {
+		if e.Name == entry.Name || e.Path == entry.Path {
 			return nil
 		}
 	}
-	lang := "en"
-	if m.Multilingual {
-		lang = "multilingual"
-	}
-	cfg.Models = append(cfg.Models, ModelEntry{Name: m.Name, Path: path, Size: m.Size, Language: lang})
+	cfg.Models = append(cfg.Models, entry)
 	return Save(cfg)
 }

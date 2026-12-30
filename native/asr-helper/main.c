@@ -1,4 +1,5 @@
-// gleann-asr-helper: a small sidecar around transcribe.cpp (https://github.com/handy-computer/transcribe.cpp).
+// gleann-asr-helper: a small sidecar around transcribe.cpp (https://github.com/handy-computer/transcribe.cpp) and
+// TinyASR (tinyasr.c).
 //
 // It runs every local model of gleann-plugin-sound. It is a separate process so
 // that the plugin links no model runtime, a crash in a model does not take the
@@ -6,6 +7,7 @@
 //
 //   gleann-asr-helper stream  <model.gguf> <language> [att_right]   cache-aware streaming (Nemotron)
 //   gleann-asr-helper offline <model.gguf> <language>               whole-utterance transcription (Whisper, Qwen3-ASR, ...)
+//                                                                   (or a directory of TinyASR language packs)
 //   gleann-asr-helper vad     <model.gguf>                          voice activity detection (Silero VAD)
 //   gleann-asr-helper caps    <model.gguf>                          what the model can do, as one JSON line, then exit:
 //                                                                   {"caps":true,"proto":2,"arch":"..","streaming":bool,
@@ -23,6 +25,8 @@
 //                                                        plus "cut":"truncated"|"repetition" when the decode stopped
 //                                                        early (out of room, or repeating itself): the text is what
 //                                                        it had until then
+//                                                        TinyASR: "text" is empty and "pieces" has the timed words
+//                                                        (tinyasr.c)
 //   'U' u8 l, l bytes, u32 n, n x int16 LE   offline: transcribe in the language given ("" or "auto": the model decides)
 //   'V' u32 n, n x int16 LE   vad: feed PCM           -> {"probs":[p,..]} one speech probability per finished frame
 //                                                        (512 samples); samples short of a frame wait for the next call
@@ -30,6 +34,8 @@
 //   'Q'                       quit
 //
 // PCM is 16 kHz mono. Errors are reported as {"error":".."}; the process keeps running.
+
+#include "helper.h"
 
 #include "transcribe.h"
 #include "transcribe/parakeet.h"
@@ -43,7 +49,7 @@
 #include <sys/mman.h>
 #endif
 
-static void json_str(const char * s) {
+void json_str(const char * s) {
     putchar('"');
     for (; s && *s; ++s) {
         unsigned char c = (unsigned char) *s;
@@ -57,7 +63,7 @@ static void json_str(const char * s) {
     putchar('"');
 }
 
-static void reply_error(const char * msg) {
+void reply_error(const char * msg) {
     fputs("{\"error\":", stdout); json_str(msg); fputs("}\n", stdout); fflush(stdout);
 }
 
@@ -70,6 +76,15 @@ static float * read_pcm(uint32_t n) {
     for (uint32_t i = 0; i < n; ++i) out[i] = (float) raw[i] / 32768.0f;
     free(raw);
     return out;
+}
+
+int read_request(int op, char * lang, size_t lang_len, uint32_t * n, float ** pcm) {
+    uint8_t l = 0;
+    if (op == 'U' && (!read_exact(&l, 1) || l >= lang_len || !read_exact(lang, l))) return 0;
+    lang[l] = 0;
+    if (!read_exact(n, 4)) return 0;
+    if ((*pcm = read_pcm(*n)) == NULL) { reply_error("short read"); return 0; }
+    return 1;
 }
 
 static void reply_stream(struct transcribe_session * s, long long ms, int final_) {
@@ -90,8 +105,7 @@ static void reply_stream(struct transcribe_session * s, long long ms, int final_
     fflush(stdout);
 }
 
-// A language the library should be told: not empty, not "auto", not "none".
-static const char * lang_or_null(const char * lang) {
+const char * lang_or_null(const char * lang) {
     return (lang && *lang && strcmp(lang, "auto") != 0 && strcmp(lang, "none") != 0) ? lang : NULL;
 }
 
@@ -178,11 +192,16 @@ static int begin_stream(struct transcribe_session * s, const char * lang, int at
 
 int main(int argc, char ** argv) {
     if (argc == 2 && strcmp(argv[1], "version") == 0) { puts(HELPER_VERSION); return 0; }
-    if (argc == 3 && strcmp(argv[1], "caps") == 0) return print_caps(argv[2]);
+    if (argc == 3 && strcmp(argv[1], "caps") == 0) return is_tinyasr(argv[2]) ? tinyasr_caps(argv[2]) : print_caps(argv[2]);
     if (argc >= 3 && strcmp(argv[1], "vad") == 0) return run_vad(argv[2]);
     if (argc < 4) { fprintf(stderr, "usage: %s stream|offline model.gguf language [att_right]\n       %s caps|vad model.gguf\n       %s version\n", argv[0], argv[0], argv[0]); return 2; }
     const int stream_mode = strcmp(argv[1], "stream") == 0;
     const char * lang = argv[3];
+    if (is_tinyasr(argv[2])) {
+        if (!stream_mode) return tinyasr_serve(argv[2], lang_or_null(lang));
+        fprintf(stderr, "a TinyASR language pack has no stream mode here\n");
+        return 1;
+    }
     const int att_right = argc > 4 ? atoi(argv[4]) : -1;
 
     struct transcribe_session * s = NULL;
@@ -206,14 +225,10 @@ int main(int argc, char ** argv) {
     int op;
     while ((op = getchar()) != EOF && op != 'Q') {
         if (op == 'A' || op == 'T' || op == 'U') {
-            char    call_lang[64] = "";
-            uint8_t l = 0;
-            if (op == 'U' && (!read_exact(&l, 1) || l >= sizeof call_lang || !read_exact(call_lang, l))) break;
-            call_lang[l] = 0;
-            uint32_t n = 0;
-            if (!read_exact(&n, 4)) break;
-            float * pcm = read_pcm(n);
-            if (!pcm) { reply_error("short read"); break; }
+            char     call_lang[64];
+            uint32_t n;
+            float *  pcm;
+            if (!read_request(op, call_lang, sizeof call_lang, &n, &pcm)) break;
             if (op == 'A' && stream_mode) {
                 struct transcribe_stream_update upd;
                 transcribe_stream_update_init(&upd);

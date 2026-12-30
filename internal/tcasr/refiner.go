@@ -80,7 +80,7 @@ func (r *Refiner) Refine(ctx context.Context, pcm []int16) (string, error) {
 		return "", err
 	}
 	noteCut(rep, pcm)
-	return strings.TrimSpace(rep.Text), nil
+	return rep.text(), nil
 }
 
 // noteCut logs a decode that stopped early (reply.Cut). The piece keeps the
@@ -106,7 +106,7 @@ func (r *Refiner) RefineLang(ctx context.Context, pcm []int16, lang string) (tex
 		return "", "", err
 	}
 	noteCut(rep, pcm)
-	return strings.TrimSpace(rep.Text), rep.Language, nil
+	return rep.text(), rep.Language, nil
 }
 
 // SetIdleExit stops the helper after d without a Refine call and starts it

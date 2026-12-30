@@ -33,6 +33,7 @@ func AllAvailableModels() []WhisperModel {
 	all = append(all, AvailableGGUFModels()...)
 	all = append(all, AvailableNemotronModels()...)
 	all = append(all, AvailableRefineModels()...)
+	all = append(all, AvailableTinyASRModels()...)
 	return all
 }
 
@@ -62,12 +63,16 @@ func DownloadModelWithProgress(model WhisperModel, cb func(DownloadProgress)) er
 
 // DownloadModelContext is DownloadModelWithProgress that stops when ctx ends.
 func DownloadModelContext(ctx context.Context, model WhisperModel, cb func(DownloadProgress)) error {
-	dir := ModelsDir()
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	// The files it needs come first: a model whose own file is there is complete.
+	for _, f := range supportFiles(model) {
+		if err := DownloadModelContext(ctx, f, cb); err != nil {
+			return err
+		}
+	}
+	dest := ModelPath(model.FileName)
+	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
 		return fmt.Errorf("create models dir: %w", err)
 	}
-
-	dest := ModelPath(model.FileName)
 	if _, err := os.Stat(dest); err == nil {
 		if cb != nil {
 			cb(DownloadProgress{

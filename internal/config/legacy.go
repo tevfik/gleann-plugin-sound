@@ -91,9 +91,9 @@ func Resolve(model, backend string) (Engine, error) {
 	case legacy:
 		e.Model, e.Backend = ModelPath(succ.FileName), DefaultBackend
 		e.Note = fmt.Sprintf("%s belongs to an engine that no longer exists; using %s instead", filepath.Base(model), succ.FileName)
-	case model != "" && !strings.HasSuffix(strings.ToLower(model), ".gguf"):
+	case model != "" && !strings.HasSuffix(strings.ToLower(model), ".gguf") && !IsTinyASR(model):
 		return Engine{}, fmt.Errorf("%s is not a GGUF file: local models run in gleann-asr-helper, which loads GGUF "+
-			"(see 'gleann-plugin-sound models list')", model)
+			"and TinyASR language packs (see 'gleann-plugin-sound models list')", model)
 	}
 	return e, nil
 }

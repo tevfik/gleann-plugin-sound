@@ -10,8 +10,10 @@ import (
 	"os/exec"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/tevfik/gleann-plugin-sound/internal/config"
 	"github.com/tevfik/gleann-plugin-sound/internal/core"
 	"github.com/tevfik/gleann-plugin-sound/internal/remote"
 )
@@ -74,11 +76,14 @@ func (l *limitedTail) Write(p []byte) (int, error) {
 
 func (l *limitedTail) String() string { return strings.TrimSpace(string(l.b)) }
 
-// Open loads a GGUF model behind the helper and returns the engine that suits
+// archTinyASR is what the helper calls a directory of TinyASR language packs.
+const archTinyASR = "tinyasr"
+
+// Open loads a GGUF model or the TinyASR packs behind the helper and returns the engine that suits
 // it: the streaming Engine for a model that streams (text while the speaker
 // talks), otherwise an engine that cuts audio into pieces at pauses and has
 // the helper transcribe each piece - Whisper, Qwen3-ASR and every other
-// transcribe.cpp model that takes a whole utterance.
+// transcribe.cpp model that takes a whole utterance, and TinyASR.
 func Open(model string) (core.Transcriber, error) {
 	if _, err := os.Stat(model); err != nil {
 		return nil, fmt.Errorf("tc backend: model %s: %w", model, err)
@@ -95,9 +100,28 @@ func Open(model string) (core.Transcriber, error) {
 	if err != nil {
 		return nil, err
 	}
+	var mu sync.Mutex
+	knows := func(lang string) (bool, []string) {
+		mu.Lock()
+		defer mu.Unlock()
+		if lang == "" || len(caps.Languages) == 0 || slices.Contains(caps.Languages, lang) {
+			return true, nil
+		}
+		// A language pack may have been added since.
+		if caps.Arch == archTinyASR {
+			if now, ok, err := Probe(context.Background(), model); err == nil && ok {
+				caps = now
+			}
+		}
+		return slices.Contains(caps.Languages, lang), caps.Languages
+	}
 	piece := func(ctx context.Context, pcm []int16, lang string) (string, string, error) {
-		if lang != "" && len(caps.Languages) > 0 && !slices.Contains(caps.Languages, lang) {
-			return "", "", &remote.UnsupportedLanguageError{Language: lang, Detail: "the model knows " + strings.Join(caps.Languages, ", ")}
+		if ok, known := knows(lang); !ok {
+			detail := "the model knows " + strings.Join(known, ", ")
+			if m, found := config.TinyASRPackFor(lang); found && caps.Arch == archTinyASR {
+				detail = "no installed language pack has it; get it with: gleann-plugin-sound models download " + m.Name
+			}
+			return "", "", &remote.UnsupportedLanguageError{Language: lang, Detail: detail, Local: true}
 		}
 		return ref.RefineLang(ctx, pcm, lang)
 	}

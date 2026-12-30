@@ -12,7 +12,7 @@
   (`cmd/gleann-plugin-sound/desktop_on.go` lists the commands, `desktop_off.go` their stand-ins in the server build).
   A test of desktop code needs the tag too. `internal/buildinfo` says which build is running.
   - No speech engine is linked in: a local model runs in the `gleann-asr-helper` sidecar (`native/asr-helper`, C on
-    transcribe.cpp; `make asr-helper`), the `openai` backend asks a server. A release build fetches the helper of its
+    transcribe.cpp and TinyASR; `make asr-helper`), the `openai` backend asks a server. A release build fetches the helper of its
     own release (`cmd/gleann-plugin-sound/helper.go`); a build from the source tree (`gleann-asr-helper version` says
     `dev`) fetches nothing, so tests and development never reach the network for it.
   - `-tags onnx` adds ONNX Runtime for speaker embeddings and the ONNX Silero VAD (the files without it are the
@@ -68,6 +68,8 @@ never deleted, re-downloaded or rejected; `models verify` only reads.
    - Check the format is what the code expects: Silero v5 interface (inputs `input`, `state`, `sr`; 512-sample chunks,
      64 samples of context, state of 128), the GGUF names, and that the helper loads the file
      (`gleann-asr-helper caps <file>`).
+   - TinyASR: the packs (`tinyASRRev`, `tinyASRPacks`) and the library (`native/asr-helper/tinyasr.version`) move
+     together, because a library refuses packs of another format version.
    - Run the model-backed tests against the new files and compare with the currently pinned file on the same audio
      (`test/testdata`). The tests read models from `$HOME/.gleann/models`, so build a scratch HOME that holds the
      file under test and run with that HOME:
@@ -76,6 +78,7 @@ never deleted, re-downloaded or rejected; `models verify` only reads.
      |---|---|---|
      | Silero VAD | `go test -tags onnx -run TestSileroV5 ./internal/audio` | `$HOME/.gleann/models/silero_vad.onnx` (`GLEANN_SILERO_VAD` overrides it for the program, not for the test) |
      | Whisper / Nemotron / Qwen3-ASR GGUF | `go test ./internal/tcasr` | `$HOME/.gleann/models/*.gguf`; needs the `gleann-asr-helper` sidecar |
+     | TinyASR packs | `GLEANN_TEST_TINYASR=<directory of packs> go test ./internal/tcasr` | needs a helper built with TinyASR |
      | Speaker embeddings | `go test -tags onnx ./internal/speaker` | `$HOME/.gleann/models/nemo_en_titanet_small.onnx` |
 
      `ORT_LIB_PATH` points the onnx tests at an ONNX Runtime library. Write the comparison (transcript or speech

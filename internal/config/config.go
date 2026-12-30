@@ -107,12 +107,13 @@ type Config struct {
 }
 
 // BackendForModel returns the backend that loads model e: tc (transcribe.cpp
-// in the helper) for every GGUF that is not a refine model. A refine model
+// in the helper) for every GGUF that is not a refine model, and for the TinyASR language
+// packs. A refine model
 // gives "": it is chosen as refine_model, and is the primary model only when
 // a user names it with --backend tc. A file of an engine that was removed
 // (see Successor) gives "" too: nothing loads it any more.
 func BackendForModel(e ModelEntry) string {
-	if strings.HasSuffix(e.Path, ".gguf") && !isRefineModel(e) {
+	if IsTinyASR(e.Path) || (strings.HasSuffix(e.Path, ".gguf") && !isRefineModel(e)) {
 		return "tc"
 	}
 	return ""
@@ -394,10 +395,11 @@ func FallbackModelPath() string {
 	return ModelPath("whisper-base-Q8_0.gguf")
 }
 
-// IsModelDownloaded checks if a model file exists in the models directory.
+// IsModelDownloaded checks if a model file exists in the models directory, with
+// the files it needs next to it.
 func IsModelDownloaded(filename string) bool {
 	info, err := os.Stat(ModelPath(filename))
-	return err == nil && !info.IsDir()
+	return err == nil && !info.IsDir() && supportInstalled(filename)
 }
 
 // SileroVADModel returns the Silero VAD model metadata for download.

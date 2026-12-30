@@ -189,13 +189,17 @@ jobs:
 
       - name: Build and smoke-test gleann-asr-helper
         run: |
-          sudo apt-get install -y cmake build-essential libopenblas-dev
+          sudo apt-get install -y cmake build-essential libopenblas-dev zlib1g-dev
+          rustup toolchain install stable --profile minimal && rustup default stable
           GGML_NATIVE=OFF native/asr-helper/build.sh "$PWD/out"
           file out/gleann-asr-helper
           # Without arguments it prints its usage and exits with 2.
           rc=0; msg="$(out/gleann-asr-helper 2>&1)" || rc=$?
           echo "$msg"
           [ "$rc" -eq 2 ] && grep -q '^usage:' <<<"$msg"
+          # TinyASR is linked in: an empty directory is a directory without packs.
+          mkdir -p empty; msg="$(out/gleann-asr-helper caps empty 2>&1)" || true
+          grep -q 'no language pack' <<<"$msg"
 
   # ── Cross-platform build check (desktop build) ───────────────
   build-plain:
@@ -274,10 +278,14 @@ jobs:
       - name: Build and smoke-test gleann-asr-helper
         run: |
           sudo apt-get update
-          sudo apt-get install -y cmake build-essential libopenblas-dev
+          sudo apt-get install -y cmake build-essential libopenblas-dev zlib1g-dev
+          rustup toolchain install stable --profile minimal && rustup default stable
           GGML_NATIVE=OFF native/asr-helper/build.sh "$PWD/out"
           file out/gleann-asr-helper
           # Without arguments it prints its usage and exits with 2.
           rc=0; msg="$(out/gleann-asr-helper 2>&1)" || rc=$?
           echo "$msg"
           [ "$rc" -eq 2 ] && grep -q '^usage:' <<<"$msg"
+          # TinyASR is linked in: an empty directory is a directory without packs.
+          mkdir -p empty; msg="$(out/gleann-asr-helper caps empty 2>&1)" || true
+          grep -q 'no language pack' <<<"$msg"

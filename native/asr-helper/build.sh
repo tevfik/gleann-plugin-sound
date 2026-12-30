@@ -1,11 +1,15 @@
 #!/usr/bin/env bash
-# Builds gleann-asr-helper against transcribe.cpp and installs it.
+# Builds gleann-asr-helper against transcribe.cpp and TinyASR and installs it.
 #
 #   native/asr-helper/build.sh [install-dir]       (default install dir: ~/.local/bin)
 #
 # TRANSCRIBE_SRC may point at a transcribe.cpp checkout or unpacked sdist;
 # otherwise the sdist is fetched from PyPI (transcribe-cpp-native), which avoids
 # cloning the large git history. Needs cmake, a C/C++ compiler and libopenblas-dev.
+# TINYASR_SRC may point at a TinyASR checkout; otherwise the commit pinned in
+# tinyasr.version is fetched. It is a Rust library: cargo is needed (and
+# zlib1g-dev, for its gzipped language packs). WITH_TINYASR=0 leaves it out; such
+# a helper does not run language packs.
 # Works on x86_64 and aarch64 Linux. Set GGML_NATIVE=OFF for a build that runs on
 # other CPUs than the one it was built on (what the release workflow does);
 # CMAKE_EXTRA adds further cmake flags. HELPER_VERSION is what "gleann-asr-helper
@@ -38,6 +42,18 @@ PY
   rm -rf "$tmp"
 fi
 
+tiny=()
+if [ "${WITH_TINYASR:-1}" != 0 ]; then
+  command -v cargo >/dev/null || { echo "error: cargo not found; install Rust, or set WITH_TINYASR=0 to build without TinyASR" >&2; exit 1; }
+  ta="${TINYASR_SRC:-$cache/tinyasr}"
+  [ -n "${TINYASR_SRC:-}" ] || "$here/fetch-tinyasr.sh" "$ta"
+  echo "==> building TinyASR"
+  cargo build --quiet --release --offline --features c-api --manifest-path "$ta/Cargo.toml" --target-dir "$ta/target"
+  tiny=(-DWITH_TINYASR -I"$ta/include" "$here/tinyasr.c" "$ta/target/release/libtinyasr.a" -Wl,-Bstatic -lz -Wl,-Bdynamic)
+else
+  tiny=("$here/tinyasr.c")
+fi
+
 echo "==> building transcribe.cpp (CPU, native)"
 cmake -S "$src" -B "$src/build" -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE="${GGML_NATIVE:-ON}" -DGGML_BF16=OFF ${CMAKE_EXTRA:-} >/dev/null
 cmake --build "$src/build" -j"$(nproc)" --target transcribe >/dev/null
@@ -47,7 +63,7 @@ cmake --build "$src/build" -j"$(nproc)" --target transcribe >/dev/null
 echo "==> linking gleann-asr-helper"
 mkdir -p "$dest"
 b="$src/build"
-gcc -O2 -Wall -DHELPER_VERSION="\"${HELPER_VERSION:-dev}\"" -I"$src/include" "$here/main.c" -o "$dest/gleann-asr-helper" \
+gcc -O2 -Wall -DHELPER_VERSION="\"${HELPER_VERSION:-dev}\"" -I"$src/include" "$here/main.c" -o "$dest/gleann-asr-helper" "${tiny[@]}" \
   "$b/src/libtranscribe.a" "$b/ggml/src/libggml.a" "$b/ggml/src/libggml-cpu.a" "$b/ggml/src/libggml-base.a" \
   -Wl,-Bstatic -lopenblas -Wl,-Bdynamic -lstdc++ -lm -lpthread -fopenmp -ldl
 echo "==> installed $dest/gleann-asr-helper"
