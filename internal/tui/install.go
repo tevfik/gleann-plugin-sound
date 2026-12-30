@@ -100,7 +100,7 @@ func NewUninstallModel() InstallModel {
 	return InstallModel{uninstall: true, options: []installOpt{
 		// The first step needs the binary, so it is removed later.
 		{id: "register", label: "Remove from gleann", desc: "Takes the plugin out of plugins.json", selected: true,
-			run: did("Removed from plugins.json", func() error { return runSelf("uninstall") })},
+			run: func() ([]string, error) { return nil, runSelf("uninstall") }}, // it says itself what it did
 		{id: "serve", label: "Stop & remove the background plugin server", desc: "What Serve (Enable) started; it starts at login", selected: ServeEnabled(),
 			run: did("Stopped & removed the background plugin server", DisableServe)},
 		{id: "daemon", label: "Stop & remove dictate daemon", desc: "Push-to-talk in the background", selected: desktopBuild, hidden: !desktopBuild,
@@ -706,10 +706,10 @@ func (m InstallModel) View() string {
 	if m.uninstall {
 		title, verb = "Uninstall", "uninstall"
 	}
-	var b strings.Builder
-	b.WriteString(TitleStyle.Render(fmt.Sprintf(" gleann-plugin-sound %s ", title)))
-	b.WriteString("\n\n")
-	b.WriteString(fmt.Sprintf("  Select components to %s:\n\n", verb))
+	scr := screen{width: m.width, height: m.height,
+		head: TitleStyle.Render(fmt.Sprintf(" gleann-plugin-sound %s ", title)) + "\n\n" +
+			fmt.Sprintf("  Select components to %s:\n\n", verb),
+		foot: StatusBarStyle.Render("  ↑/↓ navigate • space toggle • enter proceed • esc cancel")}
 	for i, opt := range m.options {
 		if opt.hidden {
 			continue
@@ -718,16 +718,14 @@ func (m InstallModel) View() string {
 		if opt.selected {
 			check = CheckboxChecked.Render("●")
 		}
+		row := NormalItemStyle.Render(check + " " + opt.label)
 		if i == m.cursor {
-			b.WriteString(ActiveItemStyle.Render("▸ " + check + " " + opt.label))
-		} else {
-			b.WriteString(NormalItemStyle.Render(check + " " + opt.label))
+			scr.active = len(scr.rows)
+			row = ActiveItemStyle.Render("▸ " + check + " " + opt.label)
 		}
-		b.WriteString("\n    " + DescStyle.Render(opt.desc) + "\n")
+		scr.rows = append(scr.rows, row+"\n"+wrap(DescStyle.PaddingLeft(6), opt.desc, m.width))
 	}
-	b.WriteString("\n")
-	b.WriteString(StatusBarStyle.Render("  ↑/↓ navigate • space toggle • enter proceed • esc cancel"))
-	return b.String()
+	return scr.render()
 }
 
 // ── System-wide ONNX Runtime Installation Helpers ──────────────

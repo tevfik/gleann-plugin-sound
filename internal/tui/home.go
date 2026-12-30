@@ -26,6 +26,7 @@ const (
 	ScreenSpeakers
 	ScreenUpdate
 	ScreenSettings
+	ScreenModels
 )
 
 type menuItem struct {
@@ -35,51 +36,43 @@ type menuItem struct {
 	screen Screen
 }
 
+var (
+	setupMenuItem  = menuItem{title: "Setup", desc: "Guided setup of models & language", icon: "⚙ ", screen: ScreenSetup}
+	updateMenuItem = menuItem{title: "Update", desc: "Update from the latest GitHub release", icon: "⬆ ", screen: ScreenUpdate}
+	quitMenuItem   = menuItem{title: "Quit", desc: "Exit", icon: "👋", screen: ScreenHome}
+)
+
 // Menu items shown before onboarding is completed.
-var preSetupMenuItems = []menuItem{
-	{title: "Setup", desc: "Configure models & language", icon: "⚙ ", screen: ScreenSetup},
-	{title: "Quit", desc: "Exit", icon: "👋", screen: ScreenHome},
-}
+var preSetupMenuItems = []menuItem{setupMenuItem, updateMenuItem, quitMenuItem}
 
-// buildPostSetupMenuItems builds the menu with live daemon status.
+// buildPostSetupMenuItems builds the menu with live daemon status: first what
+// only the desktop build can do (it needs a microphone, hotkeys and the
+// keyboard), then what every build and the other gleann plugins have.
 func buildPostSetupMenuItems() []menuItem {
-	if !desktopBuild {
-		// The server build has no microphone, hotkeys or keyboard: no
-		// dictation, listening, daemon, device test or voice recording.
-		return []menuItem{
-			serveMenuItem(),
-			{title: "Settings", desc: "Change one setting (the same ones as the gleann web UI)", icon: "🎛 ", screen: ScreenSettings},
-			{title: "Setup", desc: "Reconfigure models & language", icon: "⚙ ", screen: ScreenSetup},
-			{title: "Update", desc: "Update from the latest GitHub release", icon: "⬆ ", screen: ScreenUpdate},
-			{title: "Install", desc: "Copy to ~/.local/bin, shell completions, register with gleann", icon: "📦", screen: ScreenInstall},
-			{title: "Uninstall", desc: "Remove from gleann, the program, settings or models, as you choose", icon: "🗑 ", screen: ScreenUninstall},
-			{title: "Quit", desc: "Exit", icon: "👋", screen: ScreenHome},
+	var items []menuItem
+	if desktopBuild {
+		daemon := menuItem{title: "Daemon (Start)", desc: "Run push-to-talk dictation in the background, starting at login", icon: "🚀", screen: ScreenDaemonToggle}
+		if isDaemonRunning() {
+			daemon = menuItem{title: "Daemon (Stop)", desc: "Push-to-talk dictation runs in the background: select to stop & remove", icon: "⏹ ", screen: ScreenDaemonToggle}
 		}
+		items = append(items,
+			menuItem{title: "Dictate", desc: "Push-to-talk voice dictation", icon: "🎙 ", screen: ScreenDictate},
+			menuItem{title: "Listen", desc: "Continuous real-time transcription", icon: "👂", screen: ScreenListen},
+			daemon,
+			menuItem{title: "Test", desc: "Diagnose mic, hotkey, speech model & keyboard", icon: "🔬", screen: ScreenTest},
+			menuItem{title: "Speakers", desc: "Enrol voices (record from the mic) so meetings show names", icon: "🗣 ", screen: ScreenSpeakers},
+		)
 	}
-	daemonActive := isDaemonRunning()
-	daemonTitle := "Daemon (Start)"
-	daemonDesc := "Install & start push-to-talk dictate service at login (systemd)"
-	daemonIcon := "🚀"
-	if daemonActive {
-		daemonTitle = "Daemon (Stop)"
-		daemonDesc = "Push-to-talk service is active — select to stop & remove"
-		daemonIcon = "⏹ "
-	}
-
-	return []menuItem{
-		{title: "Dictate", desc: "Push-to-talk voice dictation", icon: "🎙 ", screen: ScreenDictate},
-		{title: "Listen", desc: "Continuous real-time transcription", icon: "👂", screen: ScreenListen},
+	return append(items,
 		serveMenuItem(),
-		{title: daemonTitle, desc: daemonDesc, icon: daemonIcon, screen: ScreenDaemonToggle},
-		{title: "Test", desc: "Diagnose mic, hotkey, speech model & keyboard", icon: "🔬", screen: ScreenTest},
-		{title: "Speakers", desc: "Enrol voices (record from the mic) so meetings show names", icon: "🗣 ", screen: ScreenSpeakers},
-		{title: "Settings", desc: "Change one setting (the same ones as the gleann web UI)", icon: "🎛 ", screen: ScreenSettings},
-		{title: "Setup", desc: "Reconfigure models, language & hotkey", icon: "⚙ ", screen: ScreenSetup},
-		{title: "Update", desc: "Update from the latest GitHub release", icon: "⬆ ", screen: ScreenUpdate},
-		{title: "Install", desc: "Copy to ~/.local/bin, shell completions, register with gleann", icon: "📦", screen: ScreenInstall},
-		{title: "Uninstall", desc: "Remove from gleann, the program, settings or models, as you choose", icon: "🗑 ", screen: ScreenUninstall},
-		{title: "Quit", desc: "Exit", icon: "👋", screen: ScreenHome},
-	}
+		menuItem{title: "Models", desc: "Check the downloaded model files", icon: "🧩", screen: ScreenModels},
+		setupMenuItem,
+		menuItem{title: "Settings", desc: "Change one setting (the same ones as the gleann web UI)", icon: "🎛 ", screen: ScreenSettings},
+		updateMenuItem,
+		menuItem{title: "Install", desc: "Copy to ~/.local/bin, shell completions, register with gleann", icon: "📦", screen: ScreenInstall},
+		menuItem{title: "Uninstall", desc: "Remove from gleann, the program, settings or models; asks first", icon: "🗑 ", screen: ScreenUninstall},
+		quitMenuItem,
+	)
 }
 
 // HomeModel is the main TUI hub.
@@ -91,12 +84,16 @@ type HomeModel struct {
 	chosen   Screen
 	items    []menuItem
 	cfg      *config.Config
+	warnings []string // why the settings cannot be used
 }
 
 // NewHomeModel creates a home screen, loading config to determine menu.
 func NewHomeModel() HomeModel {
-	cfg := config.Load()
-	return newHomeModelWithConfig(cfg)
+	m := newHomeModelWithConfig(config.Load())
+	if err := config.Check(); err != nil {
+		m.warnings = append(m.warnings, err.Error())
+	}
+	return m
 }
 
 // NewHomeModelWithConfig creates a home screen with the given config (for testing).
@@ -109,7 +106,13 @@ func newHomeModelWithConfig(cfg *config.Config) HomeModel {
 	if cfg != nil && cfg.Completed {
 		items = buildPostSetupMenuItems()
 	}
-	return HomeModel{items: items, cfg: cfg}
+	m := HomeModel{items: items, cfg: cfg}
+	if cfg != nil && cfg.Completed {
+		if _, err := config.Resolve(cfg.DefaultModel, cfg.Backend); err != nil {
+			m.warnings = append(m.warnings, err.Error())
+		}
+	}
+	return m
 }
 
 func (m HomeModel) Init() tea.Cmd { return nil }
@@ -156,63 +159,45 @@ func (m HomeModel) View() string {
 		return "\n  " + lipgloss.NewStyle().Foreground(ColorMuted).Render("Bye! 👋") + "\n"
 	}
 
-	var b strings.Builder
-	b.WriteString(Logo())
-	b.WriteString("\n")
-	b.WriteString(SubtitleStyle.Render("  Local speech-to-text companion for gleann"))
-	b.WriteString("\n\n")
-
+	scr := screen{width: m.width, height: m.height, logo: Logo(), active: m.cursor,
+		head: SubtitleStyle.Render("  Local speech-to-text companion for gleann") + "\n"}
 	for i, item := range m.items {
 		if i == m.cursor {
-			b.WriteString(ActiveItemStyle.Render(fmt.Sprintf("▸ %s %s", item.icon, item.title)))
-			b.WriteString("\n")
-			b.WriteString(ActiveDescStyle.Render("  " + item.desc))
+			scr.rows = append(scr.rows, ActiveItemStyle.Render(fmt.Sprintf("▸ %s %s", item.icon, item.title))+"\n"+
+				wrap(ActiveDescStyle.PaddingLeft(4), item.desc, m.width))
 		} else {
-			b.WriteString(NormalItemStyle.Render(fmt.Sprintf("  %s %s", item.icon, item.title)))
-			b.WriteString("\n")
-			b.WriteString(DescStyle.Render(item.desc))
+			scr.rows = append(scr.rows, NormalItemStyle.Render(fmt.Sprintf("%s %s", item.icon, item.title))+"\n"+
+				wrap(DescStyle, item.desc, m.width))
 		}
-		b.WriteString("\n")
 	}
 
+	var foot strings.Builder
+	warnings := m.warnings
 	if t := systools.FFmpeg(); !t.OK {
-		b.WriteString("\n")
-		b.WriteString(lipgloss.NewStyle().Foreground(ColorError).Render(
-			"  ⚠ ffmpeg is not installed: " + t.NeededFor + " needs it\n    " + t.Hint()))
-		b.WriteString("\n")
+		warnings = append(warnings[:len(warnings):len(warnings)], "ffmpeg is not installed: "+t.NeededFor+" needs it\n"+t.Hint())
 	}
-
-	// Show config status.
+	for _, w := range warnings {
+		foot.WriteString("\n" + wrap(ErrorBadge.PaddingLeft(2), "⚠ "+w, m.width) + "\n")
+	}
 	if m.cfg != nil && m.cfg.Completed {
-		b.WriteString("\n")
-		info := []string{}
-		for _, model := range m.cfg.Models {
-			info = append(info, model.Name)
-		}
-		modelStr := strings.Join(info, ", ")
-		if modelStr == "" {
-			modelStr = "none"
-		}
-		langStr := m.cfg.Language
-		if langStr == "" {
-			langStr = "auto"
-		}
-		hotkeyStr := m.cfg.Hotkey
-		if hotkeyStr == "" {
-			hotkeyStr = "not set"
-		}
-		statusLine := fmt.Sprintf("  models: %s │ lang: %s │ hotkey: %s",
-			modelStr, langStr, hotkeyStr)
-		backendStr := m.cfg.Backend
-		if backendStr == "" {
-			backendStr = config.DefaultBackend
-		}
-		statusLine += fmt.Sprintf(" │ backend: %s", backendStr)
-		b.WriteString(lipgloss.NewStyle().Foreground(ColorDimFg).Render(statusLine))
-		b.WriteString("\n")
+		foot.WriteString("\n" + wrap(lipgloss.NewStyle().Foreground(ColorDimFg).PaddingLeft(2), m.status(), m.width) + "\n")
 	}
+	foot.WriteString(StatusBarStyle.Render("  ↑/↓ navigate • enter select • q quit"))
+	scr.foot = foot.String()
+	return scr.render()
+}
 
-	b.WriteString("\n")
-	b.WriteString(StatusBarStyle.Render("  ↑/↓ navigate • enter select • q quit"))
-	return b.String()
+// status is the line about the current settings.
+func (m HomeModel) status() string {
+	or := func(v, def string) string {
+		if v == "" {
+			return def
+		}
+		return v
+	}
+	s := fmt.Sprintf("models: %s │ lang: %s", or(strings.Join(modelNames(m.cfg.Models), ", "), "none"), or(m.cfg.Language, "auto"))
+	if desktopBuild {
+		s += " │ hotkey: " + or(m.cfg.Hotkey, config.DefaultHotkey)
+	}
+	return s + " │ backend: " + or(m.cfg.Backend, config.DefaultBackend)
 }

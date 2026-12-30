@@ -17,6 +17,8 @@ import (
 type SettingsModel struct {
 	reg     *settings.Registry[config.Config]
 	cfg     *config.Config
+	width   int
+	height  int
 	cursor  int
 	editing bool
 	input   textinput.Model
@@ -31,7 +33,6 @@ func NewSettingsModel() SettingsModel {
 	cfg, _ := reg.Load()
 	in := textinput.New()
 	in.CharLimit = 512
-	in.Width = 60
 	return SettingsModel{reg: reg, cfg: cfg, input: in}
 }
 
@@ -52,6 +53,11 @@ func (m SettingsModel) Done() bool { return m.done }
 func (m SettingsModel) Init() tea.Cmd { return nil }
 
 func (m SettingsModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if size, ok := msg.(tea.WindowSizeMsg); ok {
+		m.width, m.height = size.Width, size.Height
+		m.input.Width = max(size.Width-labelWidth-8, 8) // cursor, label and prompt come first
+		return m, nil
+	}
 	key, ok := msg.(tea.KeyMsg)
 	if !ok {
 		if m.editing {
@@ -207,26 +213,29 @@ func (m *SettingsModel) change(key string, edit func(*config.Config) error) {
 	}
 }
 
+// labelWidth is the column of the setting names.
+const labelWidth = 26
+
 func (m SettingsModel) View() string {
-	var b strings.Builder
-	b.WriteString("\n" + TitleStyle.Render("  ⚙  Settings") + "\n")
-	b.WriteString(SubtitleStyle.Render("  Each change is saved at once • the same settings as the gleann web UI") + "\n\n")
+	scr := screen{width: m.width, height: m.height,
+		head: "\n" + TitleStyle.Render("  ⚙  Settings") + "\n" +
+			wrap(SubtitleStyle.PaddingLeft(2), "Each change is saved at once • the same settings as the gleann web UI", m.width) + "\n"}
 
 	rows, group := m.rows(), ""
 	for i, key := range rows {
 		if key == "" {
-			b.WriteString("\n")
 			if i == m.cursor {
-				b.WriteString(ActiveItemStyle.Render("▸ ← Back") + "\n")
+				scr.active = len(scr.rows)
+				scr.rows = append(scr.rows, "\n"+ActiveItemStyle.Render("▸ ← Back"))
 			} else {
-				b.WriteString(NormalItemStyle.Render("  ← Back") + "\n")
+				scr.rows = append(scr.rows, "\n"+NormalItemStyle.Render("← Back"))
 			}
 			continue
 		}
 		f := m.field(key)
 		if f.Group != group {
 			group = f.Group
-			b.WriteString(DescStyle.Render(strings.ToUpper(group)) + "\n")
+			scr.rows = append(scr.rows, DescStyle.Render(strings.ToUpper(group)))
 		}
 		val := m.reg.Display(m.cfg, key)
 		if steppable(f) && i == m.cursor {
@@ -235,36 +244,39 @@ func (m SettingsModel) View() string {
 		if m.reg.IsDefault(m.cfg, key) && f.Default != nil {
 			val += "  (default)"
 		}
-		line := fmt.Sprintf("%-26s %s", f.Label, val)
+		line := fmt.Sprintf("%-*s %s", labelWidth, f.Label, val)
 		if i != m.cursor {
-			b.WriteString(NormalItemStyle.Render("  "+line) + "\n")
+			scr.rows = append(scr.rows, NormalItemStyle.Render(clip(line, m.width-5)))
 			continue
 		}
+		var row string
 		if m.editing {
-			b.WriteString(ActiveItemStyle.Render(fmt.Sprintf("▸ %-26s ", f.Label)) + m.input.View() + "\n")
+			row = ActiveItemStyle.Render(fmt.Sprintf("▸ %-*s ", labelWidth, f.Label)) + m.input.View()
 		} else {
-			b.WriteString(ActiveItemStyle.Render("▸ "+line) + "\n")
+			row = wrap(ActiveItemStyle, "▸ "+line, m.width)
 		}
 		if f.Help != "" {
-			b.WriteString(ActiveDescStyle.Render("  "+f.Help) + "\n")
+			row += "\n" + wrap(ActiveDescStyle.PaddingLeft(4), f.Help, m.width)
 		}
+		scr.active = len(scr.rows)
+		scr.rows = append(scr.rows, row)
 	}
 
-	b.WriteString("\n")
+	foot := "\n"
 	if m.notice != "" {
-		b.WriteString(lipgloss.NewStyle().Foreground(ColorSuccess).Render("  "+m.notice) + "\n")
+		foot += wrap(lipgloss.NewStyle().Foreground(ColorSuccess).PaddingLeft(2), m.notice, m.width) + "\n"
 	}
 	if m.err != nil {
-		b.WriteString(ErrorBadge.Render("  "+m.err.Error()) + "\n")
+		foot += wrap(ErrorBadge.PaddingLeft(2), m.err.Error(), m.width) + "\n"
 	}
-	b.WriteString(StatusBarStyle.Render(m.hint(rows[m.cursor])) + "\n")
-	return b.String()
+	scr.foot = foot + StatusBarStyle.MarginTop(0).Render(clip(m.hint(rows[m.cursor]), m.width))
+	return scr.render()
 }
 
 func (m SettingsModel) hint(key string) string {
 	switch {
 	case m.editing:
-		return "  enter save • esc cancel"
+		return "  enter save • ctrl+u clear • esc cancel"
 	case key == "":
 		return "  ↑/↓ navigate • enter back • esc back"
 	}
@@ -278,8 +290,8 @@ func (m SettingsModel) hint(key string) string {
 	} else {
 		h += " • enter next"
 	}
-	if f.Default != nil || f.Type != settings.Bool {
-		h += " • del reset"
+	if c := *m.cfg; (f.Default != nil || f.Type != settings.Bool) && m.reg.Reset(&c, key) == nil {
+		h += " • del reset" // a required value cannot be reset
 	}
 	return h + " • esc back"
 }

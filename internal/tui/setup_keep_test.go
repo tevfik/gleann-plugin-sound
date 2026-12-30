@@ -172,8 +172,15 @@ func TestSetupBackendStepNeedsAChoice(t *testing.T) {
 
 	old := &config.Config{Completed: true, DefaultModel: "/m/ggml-base.bin", Models: []config.ModelEntry{
 		{Name: "base", Path: "/m/ggml-base.bin"}, {Name: "whisper-small-q8-gguf", Path: "/m/whisper-small.gguf"}}}
-	if got := NewSetupModel(old).buildConfig(); got.DefaultModel != "/m/whisper-small.gguf" || got.Backend != "tc" {
-		t.Errorf("saved model %q with backend %q", got.DefaultModel, got.Backend)
+	o := NewSetupModel(old)
+	if got := o.buildConfig(); got.DefaultModel != "/m/ggml-base.bin" || got.Backend != "" {
+		t.Errorf("saving without a change stored model %q with backend %q", got.DefaultModel, got.Backend)
+	}
+	if v := o.defaultModelName(); !strings.Contains(v, "whisper-base-q8-gguf") {
+		t.Errorf("the overview does not name the replacement: %s", v)
+	}
+	if got := pressSetup(openSetting(t, o, phaseDefaultModel), keyEnter).buildConfig(); got.DefaultModel != "/m/whisper-small.gguf" {
+		t.Errorf("the list offers %q", got.DefaultModel)
 	}
 }
 

@@ -3,6 +3,7 @@ package tui
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -21,36 +22,44 @@ type setupPreset struct {
 	desc  string
 }
 
-var setupPresets = []setupPreset{
-	{
-		title: "Recommended — live dictation & meetings (Turkish / English)",
-		desc: "Nemotron streaming (tc backend) types as you speak; Qwen3-ASR-1.7B checks each utterance. " +
-			"Measured on conversational Turkish: 17 % word errors vs 39 % live only. ~3 GB download, needs gleann-asr-helper.",
-	},
-	{
-		title: "Lightweight — Whisper Small Q8 (270 MB)",
-		desc:  "Small download. Text appears phrase by phrase, after each pause; less accurate on Turkish. Needs gleann-asr-helper.",
-	},
-	{
-		title: "Custom — choose every setting yourself",
-		desc:  "Start from an empty model selection.",
-	},
+func setupPresets() []setupPreset {
+	use, live := "live dictation & meetings", "types as you speak"
+	if !desktopBuild { // it only transcribes for other programs
+		use, live = "live text & recordings", "gives live text"
+	}
+	return []setupPreset{
+		{
+			title: "Recommended — " + use + " (Turkish / English)",
+			desc: "Nemotron streaming (tc backend) " + live + "; Qwen3-ASR-1.7B checks each utterance. " +
+				"Measured on conversational Turkish: 17 % word errors vs 39 % live only. ~3 GB download, needs gleann-asr-helper.",
+		},
+		{
+			title: "Lightweight — Whisper Small Q8 (270 MB)",
+			desc:  "Small download. Text appears phrase by phrase, after each pause; less accurate on Turkish. Needs gleann-asr-helper.",
+		},
+		{
+			title: "Custom — choose every setting yourself",
+			desc:  "No model is preselected.",
+		},
+	}
 }
 
-// systemLanguage returns "tr" or "en" from the locale environment, "" otherwise.
+// systemLanguage returns the language code of the locale environment ("tr" for
+// tr_TR.UTF-8), "" when it names none.
 func systemLanguage() string {
 	for _, k := range []string{"LC_ALL", "LC_MESSAGES", "LANG"} {
 		v := strings.ToLower(os.Getenv(k))
 		if v == "" {
 			continue
 		}
-		switch {
-		case strings.HasPrefix(v, "tr"):
-			return "tr"
-		case strings.HasPrefix(v, "en"):
-			return "en"
+		if i := strings.IndexAny(v, "_.@"); i >= 0 {
+			v = v[:i]
 		}
-		return ""
+		l, err := config.CheckLanguage(v)
+		if err != nil { // C, POSIX
+			return ""
+		}
+		return l
 	}
 	return ""
 }
@@ -71,42 +80,45 @@ func (m *SetupModel) setBackend(name string) {
 	}
 }
 
+// setLanguage selects a language, also one that is not in the list.
 func (m *SetupModel) setLanguage(code string) {
+	if c, err := config.CheckLanguage(code); err == nil {
+		code = c
+	}
 	for i, l := range m.languages {
 		if l.code == code {
 			m.langCursor = i
+			return
 		}
 	}
+	m.langCursor = len(m.languages)
+	m.languages = append(m.languages, langOption{code: code, name: config.LanguageLabel(code)})
 }
 
-// applyPreset pre-fills the wizard for preset i.
+// applyPreset pre-fills the wizard for preset i. It starts from the existing
+// configuration, so a preset that was looked at before leaves nothing behind.
 func (m *SetupModel) applyPreset(i int) {
+	m.prefillFromBase()
+	if i > 1 {
+		return
+	}
+	m.selectAvailable("silero-vad")
+	m.selectAvailable("silero-vad-gguf")
+	m.setBackend("tc")
 	switch i {
 	case 0:
-		m.selectAvailable("silero-vad")
-		m.selectAvailable("silero-vad-gguf")
 		m.selectAvailable("nemotron-3.5-asr-q8-gguf")
 		m.selectAvailable(config.RecommendedRefineModel)
-		m.setBackend("tc")
 		m.defaultPath = config.ModelPath("nemotron-3.5-asr-streaming-0.6b-Q8_0.gguf")
 		for _, r := range config.AvailableRefineModels() {
 			if r.Name == config.RecommendedRefineModel {
 				m.refinePath = config.ModelPath(r.FileName)
 			}
 		}
-		if lang := systemLanguage(); lang != "" {
-			m.setLanguage(lang)
-		} else {
-			m.setLanguage("tr")
-		}
 	case 1:
-		m.selectAvailable("silero-vad")
-		m.selectAvailable("silero-vad-gguf")
 		m.selectAvailable("whisper-small-q8-gguf")
-		m.setBackend("tc")
 		m.defaultPath = config.ModelPath("whisper-small-Q8_0.gguf")
 		m.refinePath = ""
-		m.setLanguage(systemLanguage())
 	}
 }
 
@@ -117,34 +129,33 @@ func (m SetupModel) updatePreset(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.presetCursor--
 		}
 	case "down", "j":
-		if m.presetCursor < len(setupPresets)-1 {
+		if m.presetCursor < len(setupPresets())-1 {
 			m.presetCursor++
 		}
 	case "enter":
 		m.applyPreset(m.presetCursor)
-		m.phase = phaseModelSelect
+		m.finishPhase()
 	}
 	return m, nil
 }
 
-func (m SetupModel) viewPreset() string {
-	var b strings.Builder
-	b.WriteString("  How will you use gleann-plugin-sound?\n")
-	b.WriteString("  " + lipgloss.NewStyle().Foreground(ColorDimFg).Render("A preset fills in the next steps; you can still change each one.") + "\n\n")
-	for i, p := range setupPresets {
-		cursor := "  "
-		style := NormalItemStyle
-		if i == m.presetCursor {
-			cursor, style = "▸ ", ActiveItemStyle
-		}
-		b.WriteString(style.Render(cursor+p.title) + "\n")
-		b.WriteString(lipgloss.NewStyle().Foreground(ColorDimFg).Width(90).PaddingLeft(4).Render(p.desc) + "\n")
+func (m SetupModel) viewPreset() screen {
+	scr := screen{
+		head:   m.head("How will you use gleann-plugin-sound?", "A preset fills in the next steps; you can still change each one."),
+		active: m.presetCursor,
+		foot:   StatusBarStyle.Render("  ↑/↓ navigate • enter choose • esc quit"),
+	}
+	var titles []string
+	for _, p := range setupPresets() {
+		titles = append(titles, p.title)
+	}
+	for i, title := range m.list(titles, m.presetCursor) {
+		scr.rows = append(scr.rows, title+"\n"+wrap(DescStyle, setupPresets()[i].desc, m.width))
 	}
 	if m.presetCursor == 0 {
-		b.WriteString(helperWarning())
+		scr.foot = m.helperWarning() + scr.foot
 	}
-	b.WriteString("\n" + StatusBarStyle.Render("  ↑/↓ navigate • enter choose • esc quit"))
-	return b.String()
+	return scr
 }
 
 // ── Refine model ───────────────────────────────────────────────
@@ -169,17 +180,11 @@ func (m SetupModel) refineOptions() []refineOption {
 			opts = append(opts, refineOption{label: "Download Qwen3-ASR-1.7B Q8 (" + r.Size + ") and use it — recommended", path: path, download: &r})
 		}
 	}
-	opts = append(opts,
-		refineOption{label: "Use my own GGUF file…", custom: true},
-		refineOption{label: "Off — type live words immediately (faster, far less accurate)", off: true},
-	)
-	return opts
-}
-
-// refineApplies reports whether the backend uses a refiner: the local one
-// does, a server does not.
-func (m SetupModel) refineApplies() bool {
-	return m.backendOptions[m.backendCursor] == "tc"
+	off := "Off — faster, far less accurate"
+	if desktopBuild {
+		off = "Off — type live words immediately (faster, far less accurate)"
+	}
+	return append(opts, refineOption{label: "Use my own GGUF file…", custom: true}, refineOption{label: off, off: true})
 }
 
 // prefillRefineCursor points the cursor at the current refine_model.
@@ -244,13 +249,11 @@ func (m SetupModel) updateRefine(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.refineCustom = true
 		case o.download != nil:
 			// Fetch it, then come back here with the model downloaded.
-			m.refinePath = o.path
+			m.refineNext = o.path
 			m.afterDownload = phaseRefine
-			m.downloadQ = nil
-			m.downloading = o.download.DisplayName
+			m.downloadQ, m.downloadErr = nil, ""
 			m.phase = phaseDownloading
-			m.progressCh = make(chan config.DownloadProgress, 50)
-			return m, startDownloadModel(*o.download, m.progressCh)
+			return m, m.startDownload(*o.download)
 		default:
 			m.refinePath = o.path
 			m.finishPhase()
@@ -259,41 +262,33 @@ func (m SetupModel) updateRefine(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-func (m SetupModel) viewRefine() string {
-	var b strings.Builder
-	b.WriteString("  Accuracy — refine model:\n")
-	b.WriteString("  " + lipgloss.NewStyle().Foreground(ColorDimFg).Width(90).Render(
-		"A second, more accurate model re-transcribes each utterance when you pause. Dictation then types the "+
-			"checked text after each pause instead of word by word. Measured on conversational Turkish: "+
-			"live words 39 % word errors, refined 17 %.") + "\n\n")
-
-	if !m.refineApplies() {
-		b.WriteString(lipgloss.NewStyle().Foreground(ColorAccent).Render(
-			"  Only the live backends (tc, nemotron) use a refiner; the current backend ignores this setting.") + "\n\n")
+func (m SetupModel) viewRefine() screen {
+	var labels []string
+	for _, o := range m.refineOptions() {
+		labels = append(labels, o.label)
 	}
-
-	for i, o := range m.refineOptions() {
-		cursor := "  "
-		style := NormalItemStyle
-		if i == m.refineCursor {
-			cursor, style = "▸ ", ActiveItemStyle
-		}
-		b.WriteString(style.Render(cursor+o.label) + "\n")
+	typing := ""
+	if desktopBuild {
+		typing = "Dictation then types the checked text after each pause instead of word by word. "
+	}
+	scr := screen{
+		head: m.head("Accuracy — refine model:",
+			"A second, more accurate model re-transcribes each utterance after a pause. "+typing+
+				"Measured on conversational Turkish: live words 39 % word errors, refined 17 %."),
+		rows:   m.list(labels, m.refineCursor),
+		active: m.refineCursor,
 	}
 	if m.refineCustom {
-		b.WriteString("\n" + lipgloss.NewStyle().Foreground(ColorAccent).Render("  GGUF path: "+m.refineInput+"█") + "\n")
-		b.WriteString("  " + lipgloss.NewStyle().Foreground(ColorDimFg).Render("A Qwen3-ASR GGUF, e.g. from huggingface.co/handy-computer") + "\n")
+		scr.foot = "\n" + lipgloss.NewStyle().Foreground(ColorAccent).Render("  GGUF path: "+clipStart(m.refineInput, max(m.width-16, 0))+"█") + "\n" +
+			lipgloss.NewStyle().Foreground(ColorDimFg).Render("  A Qwen3-ASR GGUF, e.g. from huggingface.co/handy-computer") + "\n"
 	}
-	if m.refineErr != "" {
-		b.WriteString("\n" + ErrorBadge.Render("  "+m.refineErr) + "\n")
-	}
-	b.WriteString(helperWarning())
+	scr.foot += m.notice(ErrorBadge, m.refineErr) + m.helperWarning()
 	if m.refineCustom {
-		b.WriteString("\n" + StatusBarStyle.Render("  type the path • enter use it • esc back to the list"))
+		scr.foot += StatusBarStyle.Render("  type the path • enter use it • esc back to the list")
 	} else {
-		b.WriteString("\n" + StatusBarStyle.Render("  ↑/↓ navigate • enter select • esc back"))
+		scr.foot += selectHint
 	}
-	return b.String()
+	return scr
 }
 
 // refineSummary is the refiner setting for the overview and summary.
@@ -301,24 +296,17 @@ func (m SetupModel) refineSummary() string {
 	if m.refinePath == "" {
 		return "off"
 	}
-	name := m.refinePath
-	if i := strings.LastIndex(name, "/"); i >= 0 {
-		name = name[i+1:]
-	}
-	if !m.refineApplies() {
-		name += " (unused by this backend)"
-	}
-	return name
+	return filepath.Base(m.refinePath)
 }
 
 // helperWarning explains how to get the sidecar the tc backend and the
 // refiner run in, when it is missing.
-func helperWarning() string {
+func (m SetupModel) helperWarning() string {
 	if _, err := tcasr.FindHelper(); err == nil {
 		return ""
 	}
-	return "\n" + lipgloss.NewStyle().Foreground(ColorAccent).Width(90).Render(
-		"  ⚠ gleann-asr-helper was not found. Local models and the refiner run in it. Get it with "+
+	return m.notice(lipgloss.NewStyle().Foreground(ColorAccent),
+		"⚠ gleann-asr-helper was not found. Local models and the refiner run in it. Get it with "+
 			"'gleann-plugin-sound helper install' (Linux), or build it from the source tree with "+
-			"'make asr-helper' (needs cmake and libopenblas-dev).") + "\n"
+			"'make asr-helper' (needs cmake and libopenblas-dev).")
 }

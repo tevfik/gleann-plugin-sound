@@ -92,6 +92,11 @@
 - The setup wizard asks for a backend only when a server is set up in Settings; its Lightweight preset is Whisper
   small as GGUF.
 - `models list` names files of the removed engines that are still in the models directory.
+- The menu has the same order as in the other gleann plugins: Serve, Models (new: checks the downloaded files), Setup,
+  Settings, Update, Install, Uninstall; dictation comes first in the desktop build. Settings have the same names in every
+  screen, and `q` goes back wherever nothing is typed.
+- The setup wizard asks for the language first and offers the language packs of it; the system language is no longer
+  only Turkish or English. With a server as the backend it asks for no model.
 - The server build does not offer settings of dictation and `listen`, in the TUI or over `GET /settings`: audio source,
   hotkey, output directory, "only my voice". Values already in `sound.json` stay.
 - The default hotkey is `ctrl+shift+space` everywhere; `dictate` without one configured used `ctrl+alt+space` and `test`
@@ -110,6 +115,15 @@
   an error and the file pass gave up: a 15-minute recording ended as HTTP 500 after ten minutes of work. The helper now
   returns that text with `"cut":"repetition"` (or `"truncated"`), the plugin logs the length of the piece and goes on.
   Needs the helper of this version.
+- **Setup writes only what was changed in it.** It wrote its own copy of every value, so a change made meanwhile in the
+  Web UI was lost, and an output directory, hotkey or audio source was stored that nobody had chosen. A default model of
+  an engine that no longer exists was replaced by any other model without a word; it now stays, and the home screen and
+  Setup name its replacement.
+- Setup shows failed downloads and stays on the model list; `esc` stops a download; a failed refine model download keeps
+  the refine model there was; `esc` leaves a step without the choice the cursor had moved to; choosing another preset
+  leaves nothing of the first. A `sound.json` that cannot be read is shown on the home screen, and Setup refuses to start.
+- The screens scroll with the cursor and wrap to the width of the terminal. In a terminal of 24 lines the title and the
+  first rows were cut off.
 
 ## [1.5.2] — 2026-12-25
 

@@ -85,9 +85,9 @@ func TestRefineStepOffAndSkippedForAServer(t *testing.T) {
 	}
 
 	w := NewSetupModel(&config.Config{Backend: "openai"})
-	w.phase = phaseLanguage
+	w.phase = phaseBackend
 	w.advanceOnboarding()
 	if w.phase != phaseHotkey {
-		t.Errorf("openai backend: after language phase = %v, want hotkey (refine skipped)", w.phase)
+		t.Errorf("a server: after the backend phase = %v, want hotkey (both model steps skipped)", w.phase)
 	}
 }

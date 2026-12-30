@@ -63,6 +63,8 @@ func Run() error {
 			runCLIMode(h.Config(), "test")
 		case ScreenSpeakers:
 			runSpeakers()
+		case ScreenModels:
+			runSubcommand("models", "verify")
 		case ScreenUpdate:
 			runSubcommand("update")
 		case ScreenSettings:
@@ -76,8 +78,12 @@ func Run() error {
 // ── Internal screen runners ────────────────────────────────────
 
 func runSetup() error {
-	cfg := config.Load()
-	m := NewSetupModel(cfg)
+	if err := config.Check(); err != nil {
+		fmt.Fprintf(os.Stderr, "\n✗ %v\n  Setup would replace it: correct or remove it first.\n", err)
+		waitForEnter()
+		return nil
+	}
+	m := NewSetupModel(config.Load())
 	p := tea.NewProgram(m, tea.WithAltScreen())
 	result, err := p.Run()
 	if err != nil {
@@ -90,7 +96,8 @@ func runSetup() error {
 
 	if r := sm.Result(); r != nil {
 		if err := config.Save(r); err != nil {
-			fmt.Fprintf(os.Stderr, "Warning: could not save config: %v\n", err)
+			fmt.Fprintf(os.Stderr, "\n✗ The settings were not saved: %v\n", err)
+			waitForEnter()
 		}
 	}
 	return nil

@@ -133,21 +133,22 @@ The TUI wizard guides you through:
 1. **Preset** — *Recommended* (the most accurate setup measured, see
    [Meeting pipeline](#meeting-pipeline-live-refined-with-names)), *Lightweight* or *Custom*.
    A preset only pre-fills the next steps; each one can still be changed.
-2. **Model Selection** — Choose and download models (Whisper, Nemotron, the Qwen3-ASR refiner, Silero VAD)
-3. **Backend** — only when a server (`openai`) is set up in Settings; otherwise the local backend is used
-4. **Default Model** — Set the model used when `--model` is not specified
-5. **Language** — Defaults to the system language (Türkçe/English); auto-detect is available
-6. **Refine Model** — a second model checks each utterance (on, off, or your own GGUF)
-7. **Hotkey** — Configure the push-to-talk hotkey for dictate mode
-8. **Output Directory** — Set where transcription files are saved
-9. **Save** — Configuration saved to `~/.gleann/sound.json` (settings the wizard does not edit, such as
-   `corrections`, are kept)
+2. **Language** — defaults to the system language; auto-detect is available. It decides which language packs are offered next
+3. **Models** — choose and download models (Nemotron, TinyASR language packs, Whisper, the Qwen3-ASR refiner, Silero VAD);
+   `esc` stops a download
+4. **Backend** — only when a server (`openai`) is set up in Settings; otherwise the local backend is used. A server needs
+   no model on this machine, so the next two steps are left out
+5. **Model** — the model used when `--model` is not specified
+6. **Refine model** — a second model checks each utterance (on, off, or your own GGUF)
+7. **Dictation hotkey**, **Output directory**, **Audio source** — only in the desktop build
+8. **Save** — written to `~/.gleann/sound.json`. Opened again, Setup shows the current values and saves only what you
+   change in it
 
 The *Recommended* preset selects Nemotron 3.5 streaming Q8 (`tc` backend), Qwen3-ASR-1.7B Q8 as the
 refiner and the system language: about 3 GB of downloads plus the `gleann-asr-helper` sidecar
 (`gleann-plugin-sound helper install`, or `make asr-helper`). Measured on conversational Turkish it makes 17 % word errors against 39 %
 for live words alone. Dictation then types the checked text after each pause instead of word by word.
-An existing setup can switch it on from **Setup → Refine Model**, or with
+An existing setup can switch it on from **Setup → Refine model**, or with
 `gleann-plugin-sound models download qwen3-asr-1.7b-q8-gguf` and `refine_model` in `sound.json`.
 
 ### 4. Setup Input Device Access (Linux)
@@ -973,19 +974,27 @@ for the binary that is running. It starts at login and holds the hotkey from
 gleann-plugin-sound tui
 ```
 
-The TUI provides these screens:
-- **Setup** — Download models, choose language, hotkey, audio source, output directory, the default model and the refine model
-- **Install** — Copy binary to `~/.local/bin`, install shell completions, setup input group, install daemon
-- **Uninstall** — Remove binary, daemon, completions, config, and downloaded models
-- **Dictate**, **Listen**, **Serve** (`plugin-serve`), **Test** — Launch those commands with your saved settings
-- **Speakers** — List enrolled voices; `a` records a new one from the microphone (25 s while you read a short text shown on screen; `tab` switches it between Türkçe and English), `enter` re-records the selected voice, `d` forgets it
-- **Update** — Runs `gleann-plugin-sound update`
+The TUI provides these screens, in this order:
+- **Dictate**, **Listen**, **Daemon**, **Test** (desktop build) — run those commands with your saved settings; Daemon runs
+  dictation in the background from login
+- **Speakers** (desktop build) — the enrolled voices and how they are matched. *Add a voice* records 25 s from the
+  microphone while you read a short text shown on screen (`tab` switches it between Türkçe and English); `enter` on a
+  voice offers to record it again or to forget it
+- **Serve** — run the plugin server in the background from login, or stop it
+- **Models** — runs `gleann-plugin-sound models verify`
+- **Setup** — the guided setup above; **Settings** — one setting at a time, the same ones as gleann's Web UI
+- **Update** — runs `gleann-plugin-sound update`
+- **Install** — copy the program to `~/.local/bin`, register it with gleann, shell completions; in the desktop build also
+  the input group and the dictate daemon
+- **Uninstall** — take the plugin out of gleann, stop the background server and the dictate daemon, remove the program,
+  the completions, `sound.json` and the speech models, each as you choose. The models directory is shared with gleann's
+  other plugins: only files of this plugin's catalog and the TinyASR packs are deleted
 
 From gleann: `gleann tui` → **Plugins** → *gleann-plugin-sound* → `c` opens this TUI (it runs `gleann-plugin-sound tui`, found on `PATH`).
 
 ### Settings in the gleann Web UI
 
-gleann's Web UI (**System → Plugins → Configure**) edits the same settings as the TUI's Setup:
+gleann's Web UI (**System → Plugins → Configure**) edits the same settings as the TUI's Settings:
 language, backend, model, refine model, idle stop of the refine model, audio source, hotkey, output
 directory, speaker threshold, the speaker labelling method of files and whether speaker names show their match score. `plugin-serve` describes the form itself (`GET /settings`) and saves it
 (`PUT /settings`, all-or-nothing validation, written to `~/.gleann/sound.json`); gleann starts the
@@ -1129,7 +1138,7 @@ gleann-plugin-sound completion fish > ~/.config/fish/completions/gleann-plugin-s
 Speech recognition does not use ONNX Runtime. The onnx builds (`make build-onnx`, `make build-server-onnx`; release asset
 `gleann-plugin-sound-onnx-…`) uses it for the voice prints behind [speaker names](#who-is-speaking) and for the
 ONNX Silero VAD. No manual setup is needed: the CPU library is downloaded to `~/.gleann/lib/` on first use (or from
-Setup → Models & Downloads).
+the model list in gleann's Web UI).
 
 ### Custom Library Path
 

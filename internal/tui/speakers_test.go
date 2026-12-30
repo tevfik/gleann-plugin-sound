@@ -217,7 +217,7 @@ func TestSpeakersTranscriptionThresholdRow(t *testing.T) {
 	if got := config.Load().SpeakerThreshold; got != 0.30 {
 		t.Errorf("after ← ←: %.2f, want 0.30", got)
 	}
-	if strings.Contains(rowLine(m.View(), "Transcription match threshold"), "(default)") {
+	if strings.Contains(rowLine(m.View(), "Speaker match threshold"), "(default)") {
 		t.Error("0.30 is not the default")
 	}
 	m = press(m, keyEnter) // reset: stored as unset
@@ -274,7 +274,7 @@ func TestSpeakersScoreRowsAreReachableAndOrdered(t *testing.T) {
 func TestSpeakersMethodRowSwitchesAndHidesTheMergeRow(t *testing.T) {
 	restarts := scoreHome(t)
 	m := moveTo(t, NewSpeakersModel(seeded(t)), rowMethod)
-	if v := m.View(); !strings.Contains(v, "File labelling") || !strings.Contains(v, "Diarize the whole file") || !strings.Contains(v, "who spoke when") {
+	if v := m.View(); !strings.Contains(v, "Speaker labelling of files") || !strings.Contains(v, "Diarize the whole file") || !strings.Contains(v, "who spoke when") {
 		t.Fatalf("view:\n%s", v)
 	}
 	hasMerge := func(m SpeakersModel) bool {
@@ -314,7 +314,7 @@ func TestSpeakersMethodRowSwitchesAndHidesTheMergeRow(t *testing.T) {
 func TestSpeakersMergeThresholdRow(t *testing.T) {
 	scoreHome(t)
 	m := moveTo(t, NewSpeakersModel(seeded(t)), rowMerge)
-	if v := m.View(); !strings.Contains(rowLine(v, "Diarization merge threshold"), "0.65 ▸  (default)") || !strings.Contains(v, "change threshold") {
+	if v := m.View(); !strings.Contains(rowLine(v, "Speaker merge threshold"), "0.65 ▸  (default)") || !strings.Contains(v, "change threshold") {
 		t.Fatalf("view:\n%s", v)
 	}
 	m = press(m, keyRight)
@@ -325,7 +325,7 @@ func TestSpeakersMergeThresholdRow(t *testing.T) {
 	if got := config.Load().SpeakerMergeThreshold; got != 0.60 {
 		t.Errorf("after ← ←: %.2f, want 0.60", got)
 	}
-	if strings.Contains(rowLine(m.View(), "Diarization merge threshold"), "(default)") {
+	if strings.Contains(rowLine(m.View(), "Speaker merge threshold"), "(default)") {
 		t.Error("0.60 is not the default")
 	}
 	m = press(m, keyEnter) // reset

@@ -56,6 +56,8 @@ type spRow struct {
 type SpeakersModel struct {
 	reg    *speaker.Registry
 	path   string
+	width  int
+	height int
 	state  speakersState
 	cursor int // row in the main menu
 	sub    int // row in the voice and confirm menus
@@ -165,6 +167,10 @@ var voiceActions = []string{"Re-record", "Forget this voice", "Back"}
 var confirmActions = []string{"Cancel", "Yes, forget"}
 
 func (m SpeakersModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if size, ok := msg.(tea.WindowSizeMsg); ok {
+		m.width, m.height = size.Width, size.Height
+		return m, nil
+	}
 	key, ok := msg.(tea.KeyMsg)
 	if !ok {
 		return m, nil
@@ -253,7 +259,7 @@ func (m *SpeakersModel) moveSub(key string, n int) {
 func (m SpeakersModel) updateVoice(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 	m.moveSub(key.String(), len(voiceActions))
 	switch key.String() {
-	case "esc", "left":
+	case "esc", "q", "left":
 		m.state = spList
 	case "enter", " ":
 		switch m.sub {
@@ -272,7 +278,7 @@ func (m SpeakersModel) updateVoice(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 func (m SpeakersModel) updateConfirm(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 	m.moveSub(key.String(), len(confirmActions))
 	switch key.String() {
-	case "esc", "left":
+	case "esc", "q", "left":
 		m.state, m.sub = spVoice, 1
 	case "enter", " ":
 		if m.sub == 1 && m.voice < m.reg.Len() {
@@ -374,66 +380,72 @@ func (m SpeakersModel) updateNaming(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 }
 
 func (m SpeakersModel) View() string {
-	var b strings.Builder
-	b.WriteString("\n" + TitleStyle.Render("  🗣  Speakers") + "\n")
-	b.WriteString(SubtitleStyle.Render("  Voices that dictation, 'listen' and 'plugin-serve' recognise by name") + "\n\n")
+	scr := screen{width: m.width, height: m.height,
+		head: "\n" + TitleStyle.Render("  🗣  Speakers") + "\n" +
+			wrap(SubtitleStyle.PaddingLeft(2), "Voices that dictation, 'listen' and 'plugin-serve' recognise by name", m.width) + "\n"}
 
 	switch m.state {
 	case spNaming:
-		b.WriteString(lipgloss.NewStyle().Foreground(ColorAccent).Render("  Name: "+m.input+"█") + "\n\n")
-		b.WriteString(DescStyle.Render("  You will read this aloud ("+speaker.LanguageName(m.lang)+"):") + "\n")
-		b.WriteString(lipgloss.NewStyle().Foreground(ColorFg).Width(76).PaddingLeft(2).Render(speaker.ReadingText(m.lang)) + "\n\n")
-		b.WriteString(DescStyle.Render("  Record in the room where you will use it, with no one else talking.") + "\n\n")
-		b.WriteString(StatusBarStyle.Render("  type the name • ←/→ or tab language • enter record 25 s • esc cancel") + "\n")
-		return b.String()
+		scr.rows = []string{
+			lipgloss.NewStyle().Foreground(ColorAccent).Render("  Name: " + clipStart(m.input, max(m.width-10, 0)) + "█"),
+			"",
+			DescStyle.Render("You will read this aloud (" + speaker.LanguageName(m.lang) + "):"),
+			wrap(lipgloss.NewStyle().Foreground(ColorFg).PaddingLeft(4), speaker.ReadingText(m.lang), m.width),
+			"",
+			DescStyle.Render("Record in the room where you will use it, with no one else talking."),
+		}
+		scr.foot = StatusBarStyle.Render("  type the name • ←/→ or tab language • enter record 25 s • esc cancel")
+		return scr.render()
 	case spVoice, spConfirmDelete:
 		p := m.reg.Profiles[m.voice]
-		items, title := voiceActions, fmt.Sprintf("  %s  (%d samples)", p.Name, p.Samples)
+		items, title := voiceActions, fmt.Sprintf("%s  (%d samples)", p.Name, p.Samples)
 		if m.state == spConfirmDelete {
-			items, title = confirmActions, fmt.Sprintf("  Forget %s? Dictation and transcripts will no longer recognise this voice.", p.Name)
+			items, title = confirmActions, fmt.Sprintf("Forget %s? Dictation and transcripts will no longer recognise this voice.", p.Name)
 		}
-		b.WriteString(lipgloss.NewStyle().Foreground(ColorAccent).Render(title) + "\n\n")
+		scr.head += wrap(lipgloss.NewStyle().Foreground(ColorAccent).PaddingLeft(2), title, m.width) + "\n\n"
+		scr.active = m.sub
 		for i, it := range items {
 			if i == m.sub {
-				b.WriteString(ActiveItemStyle.Render("▸ "+it) + "\n")
+				scr.rows = append(scr.rows, ActiveItemStyle.Render("▸ "+it))
 			} else {
-				b.WriteString(NormalItemStyle.Render("  "+it) + "\n")
+				scr.rows = append(scr.rows, NormalItemStyle.Render(it))
 			}
 		}
-		b.WriteString("\n" + StatusBarStyle.Render("  ↑/↓ navigate • enter select • esc back") + "\n")
-		return b.String()
+		scr.foot = selectHint
+		return scr.render()
 	}
 
+	scr.active = m.cursor
 	for i, r := range m.rows() {
 		icon, title, desc := m.rowText(r)
 		if i == m.cursor {
-			b.WriteString(ActiveItemStyle.Render(fmt.Sprintf("▸ %s %s", icon, title)) + "\n")
-			b.WriteString(ActiveDescStyle.Render("  "+desc) + "\n")
+			scr.rows = append(scr.rows, ActiveItemStyle.Render(clip(fmt.Sprintf("▸ %s %s", icon, title), m.width-3))+"\n"+
+				wrap(ActiveDescStyle.PaddingLeft(4), desc, m.width))
 		} else {
-			b.WriteString(NormalItemStyle.Render(fmt.Sprintf("  %s %s", icon, title)) + "\n")
-			b.WriteString(DescStyle.Render(desc) + "\n")
+			scr.rows = append(scr.rows, NormalItemStyle.Render(clip(fmt.Sprintf("%s %s", icon, title), m.width-5))+"\n"+
+				wrap(DescStyle, desc, m.width))
 		}
 	}
-	b.WriteString("\n")
+	foot := "\n"
 	if m.notice != "" {
-		b.WriteString(lipgloss.NewStyle().Foreground(ColorSuccess).Render("  "+m.notice) + "\n")
+		foot += wrap(lipgloss.NewStyle().Foreground(ColorSuccess).PaddingLeft(2), m.notice, m.width) + "\n"
 	}
 	if m.err != nil {
-		b.WriteString(ErrorBadge.Render("  "+m.err.Error()) + "\n")
+		foot += wrap(ErrorBadge.PaddingLeft(2), m.err.Error(), m.width) + "\n"
 	}
 	hint := "  ↑/↓ navigate • enter select • esc back"
 	if rows := m.rows(); m.cursor < len(rows) {
 		switch rows[m.cursor].kind {
 		case rowThreshold, rowTranscribeTh, rowMerge:
-			hint = "  ←/→ change threshold • enter reset to default • ↑/↓ navigate • esc back"
+			hint = "  ↑/↓ navigate • ←/→ change threshold • enter reset to default • esc back"
 		case rowMethod:
-			hint = "  ←/→ or enter switch method • ↑/↓ navigate • esc back"
+			hint = "  ↑/↓ navigate • ←/→ or enter switch method • esc back"
 		case rowScore:
-			hint = "  enter show/hide the score • ↑/↓ navigate • esc back"
+			hint = "  ↑/↓ navigate • enter show/hide the score • esc back"
 		}
 	}
-	b.WriteString(StatusBarStyle.Render(hint) + "\n")
-	return b.String()
+	scr.foot = foot + StatusBarStyle.MarginTop(0).Render(hint)
+	return scr.render()
 }
 
 // rowText is the icon, title and description of one menu row.
@@ -450,33 +462,33 @@ func (m SpeakersModel) rowText(r spRow) (icon, title, desc string) {
 		return "➕", "Add a voice", desc
 	case rowMatch:
 		if !m.matchOn() {
-			return "🔓", "Dictate: only my voice  [off]", "Dictation types every voice it hears. Enter to type only enrolled voices."
+			return "🔓", settingLabel(keyMatch) + "  [off]", "Dictation types every voice it hears. Enter to type only enrolled voices."
 		}
 		desc := "Dictation types only enrolled voices, after each pause. Enter to turn off."
 		if m.reg.Len() == 0 {
 			desc = "No voice enrolled yet: nothing is filtered until you add one."
 		}
-		return "🔒", "Dictate: only my voice  [on]", desc
+		return "🔒", settingLabel(keyMatch) + "  [on]", desc
 	case rowThreshold:
 		val := fmt.Sprintf("◂ %.2f ▸", m.matchTh())
 		if m.prefs.IsDefault(m.cfg, keyThreshold) {
 			val += "  (default)"
 		}
-		return "🎚 ", "Match threshold  " + val,
+		return "🎚 ", settingLabel(keyThreshold) + "  " + val,
 			"Others still typed: raise it. Your own words dropped: lower it. The dictate log shows each score."
 	case rowScore:
 		state := "off"
 		if m.scoreOn() {
 			state = "on"
 		}
-		return "📊", "Show match score  [" + state + "]",
+		return "📊", settingLabel(keyScore) + "  [" + state + "]",
 			"Preview: " + m.preview() + "  • cosine similarity, not a probability; JSON always has it"
 	case rowTranscribeTh:
 		val := fmt.Sprintf("◂ %s ▸", m.prefs.Display(m.cfg, keyTranscribe))
 		if m.prefs.IsDefault(m.cfg, keyTranscribe) {
 			val += "  (default)"
 		}
-		return "🎚 ", "Transcription match threshold  " + val,
+		return "🎚 ", settingLabel(keyTranscribe) + "  " + val,
 			"Per-stretch files, the one-speaker fallback and live use: below this score a stretch is “?”. Diarized files use a fixed floor of 0.45 and have no “?”."
 	case rowMethod:
 		val := "◂ " + m.prefs.Display(m.cfg, keyMethod) + " ▸"
@@ -484,13 +496,13 @@ func (m SpeakersModel) rowText(r spRow) (icon, title, desc string) {
 		if m.prefs.Value(m.cfg, keyMethod) == core.SpeakerMethodPerStretch {
 			desc = "Files: match every stretch of speech on its own. Simple, but short replies are often “?”. Live use is always per utterance."
 		}
-		return "🧭", "File labelling  " + val, desc
+		return "🧭", settingLabel(keyMethod) + "  " + val, desc
 	case rowMerge:
 		val := fmt.Sprintf("◂ %s ▸", m.prefs.Display(m.cfg, keyMerge))
 		if m.prefs.IsDefault(m.cfg, keyMerge) {
 			val += "  (default)"
 		}
-		return "🎚 ", "Diarization merge threshold  " + val,
+		return "🎚 ", settingLabel(keyMerge) + "  " + val,
 			"Two voices merged into one speaker: raise it. One voice split into two: lower it."
 	default:
 		return "← ", "Back", "Return to the main menu"

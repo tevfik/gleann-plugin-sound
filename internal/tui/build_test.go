@@ -25,29 +25,32 @@ func TestServerBuildLeavesOutTheDesktop(t *testing.T) {
 			t.Errorf("menu offers %q", it.title)
 		}
 	}
-	m := SetupModel{returnPhase: -1} // first-time setup, not an edit from the overview
+	m := NewSetupModel(nil) // first-time setup, not an edit from the overview
 	for _, p := range onboardingOrder {
-		if (p == phaseHotkey || p == phaseAudioSource) && m.phaseApplies(p) {
+		if (p == phaseHotkey || p == phaseOutput || p == phaseAudioSource) && m.phaseApplies(p) {
 			t.Errorf("the wizard asks for phase %d", p)
 		}
 	}
 	m.phase = phaseRefine
 	m.advanceOnboarding()
-	if m.phase != phaseOutput {
-		t.Errorf("after the refiner: phase %d, want the output directory", m.phase)
-	}
-	m.phase = phaseOutput
-	m.advanceOnboarding()
 	if m.phase != phaseSummary {
-		t.Errorf("after the output directory: phase %d, want the summary", m.phase)
+		t.Errorf("after the refiner: phase %d, want the summary", m.phase)
 	}
-	m.phase = phaseSummary
-	if !m.goBackOnboarding() || m.phase != phaseOutput {
-		t.Errorf("back from the summary: phase %d, want the output directory", m.phase)
+	if !m.goBackOnboarding() || m.phase != phaseRefine {
+		t.Errorf("back from the summary: phase %d, want the refiner", m.phase)
 	}
 	for i, it := range overviewItems {
-		if (it.phase == phaseHotkey || it.phase == phaseAudioSource) && m.overviewRowShown(i) {
+		if (it.phase == phaseHotkey || it.phase == phaseOutput || it.phase == phaseAudioSource) && m.overviewRowShown(i) {
 			t.Errorf("the overview shows %q", it.label)
+		}
+	}
+
+	// Nor do the texts promise dictation.
+	for _, p := range []setupPhase{phasePreset, phaseRefine} {
+		w := NewSetupModel(nil)
+		w.phase = p
+		if v := strings.ToLower(w.View()); strings.Contains(v, "dictat") || strings.Contains(v, "type live") {
+			t.Errorf("step %d of the server build speaks of dictation:\n%s", p, v)
 		}
 	}
 
@@ -81,7 +84,7 @@ func TestDesktopBuildKeepsThem(t *testing.T) {
 	if got := strings.Join(titles, ","); !strings.Contains(got, "Dictate") || !strings.Contains(got, "Listen") {
 		t.Errorf("menu: %s", got)
 	}
-	m := SetupModel{returnPhase: -1}
+	m := NewSetupModel(nil)
 	m.phase = phaseRefine
 	m.advanceOnboarding()
 	if m.phase != phaseHotkey {

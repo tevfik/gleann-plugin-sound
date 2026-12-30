@@ -2,11 +2,30 @@ package tui
 
 import (
 	"fmt"
+	"os"
+	"strings"
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/tevfik/gleann-plugin-sound/internal/config"
 )
+
+// TestMain keeps the tests away from the settings and models of the user who
+// runs them; a test that writes sets its own HOME.
+func TestMain(m *testing.M) {
+	home, err := os.MkdirTemp("", "tui-test")
+	if err != nil {
+		panic(err)
+	}
+	for _, k := range []string{"GLEANN_CONFIG_DIR", "LC_ALL", "LC_MESSAGES", "LANG"} {
+		_ = os.Unsetenv(k)
+	}
+	_ = os.Setenv("HOME", home)
+	_ = os.Setenv("USERPROFILE", home)
+	code := m.Run()
+	_ = os.RemoveAll(home)
+	os.Exit(code)
+}
 
 // ── Home Model Tests ───────────────────────────────────────────
 
@@ -80,11 +99,14 @@ func TestSetupModelInit(t *testing.T) {
 // pastPreset picks the "Custom" preset, landing on the model list unchanged.
 func pastPreset(t *testing.T, m SetupModel) SetupModel {
 	t.Helper()
-	m.presetCursor = len(setupPresets) - 1
-	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
-	sm := updated.(SetupModel)
+	m.presetCursor = len(setupPresets()) - 1
+	sm := pressSetup(m, keyEnter)
+	if sm.phase != phaseLanguage {
+		t.Fatalf("after the preset phase = %v, want phaseLanguage", sm.phase)
+	}
+	sm = pressSetup(sm, keyEnter)
 	if sm.phase != phaseModelSelect {
-		t.Fatalf("after the preset phase = %v, want phaseModelSelect", sm.phase)
+		t.Fatalf("after the language phase = %v, want phaseModelSelect", sm.phase)
 	}
 	return sm
 }
@@ -251,34 +273,24 @@ func containsStr(s, sub string) bool {
 // ── Home Model Config-Aware Tests ──────────────────────────────
 
 func TestHomeModelPreSetup(t *testing.T) {
-	// Without completed config, should show only Setup + Quit.
-	m := NewHomeModelWithConfig(nil)
-	if len(m.items) != 2 {
-		t.Errorf("pre-setup menu items = %d, want 2", len(m.items))
-	}
-	if m.items[0].title != "Setup" {
-		t.Errorf("first item = %q, want Setup", m.items[0].title)
-	}
-	if m.items[1].title != "Quit" {
-		t.Errorf("second item = %q, want Quit", m.items[1].title)
+	if got := titles(NewHomeModelWithConfig(nil)); got != "Setup,Update,Quit" {
+		t.Errorf("menu before setup: %s", got)
 	}
 }
 
 func TestHomeModelPostSetup(t *testing.T) {
 	build(t, true)
-	// With completed config, should show full menu (12 items including Daemon toggle and Settings).
 	cfg := &config.Config{Completed: true, DefaultModel: "test", Language: "tr", Hotkey: "ctrl+space"}
 	m := NewHomeModelWithConfig(cfg)
-	if len(m.items) != 12 {
-		t.Errorf("post-setup menu items = %d, want 12", len(m.items))
+	// What only the desktop build has comes first; the rest is the same in both
+	// builds and in the other gleann plugins.
+	const common = "Serve,Models,Setup,Settings,Update,Install,Uninstall,Quit"
+	if got := titles(m); got != "Dictate,Listen,Daemon,Test,Speakers,"+common {
+		t.Errorf("desktop menu: %s", got)
 	}
-	// First should be Dictate.
-	if m.items[0].title != "Dictate" {
-		t.Errorf("first item = %q, want Dictate", m.items[0].title)
-	}
-	// 4th item should be Daemon toggle.
-	if m.items[3].screen != ScreenDaemonToggle {
-		t.Errorf("4th item screen = %v, want ScreenDaemonToggle", m.items[3].screen)
+	desktopBuild = false
+	if got := titles(NewHomeModelWithConfig(cfg)); got != common {
+		t.Errorf("server menu: %s", got)
 	}
 	// Config should be accessible.
 	if m.Config() == nil {
@@ -289,12 +301,21 @@ func TestHomeModelPostSetup(t *testing.T) {
 	}
 }
 
+// titles are the menu entries without their state ("Serve (Enable)").
+func titles(m HomeModel) string {
+	var out []string
+	for _, it := range m.items {
+		title, _, _ := strings.Cut(it.title, " (")
+		out = append(out, title)
+	}
+	return strings.Join(out, ",")
+}
+
 func TestHomeModelSelectDaemon(t *testing.T) {
 	build(t, true)
 	cfg := &config.Config{Completed: true}
 	m := NewHomeModelWithConfig(cfg)
-	// Navigate down 3 times to Daemon item.
-	for i := 0; i < 3; i++ {
+	for range 2 { // to the Daemon item
 		updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyDown})
 		m = updated.(HomeModel)
 	}
@@ -323,6 +344,7 @@ func TestHomeModelPostSetupSelectDictate(t *testing.T) {
 }
 
 func TestHomeModelStatusLine(t *testing.T) {
+	build(t, true)
 	cfg := &config.Config{Completed: true, Language: "tr", Hotkey: "ctrl+space",
 		Models: []config.ModelEntry{{Name: "small"}}}
 	m := NewHomeModelWithConfig(cfg)
@@ -336,11 +358,20 @@ func TestHomeModelStatusLine(t *testing.T) {
 	if !containsStr(v, "ctrl+space") {
 		t.Error("View should show hotkey in status line")
 	}
+	cfg.Hotkey = ""
+	if s := NewHomeModelWithConfig(cfg).status(); !strings.Contains(s, "hotkey: "+config.DefaultHotkey) {
+		t.Errorf("status without a hotkey: %s", s)
+	}
+	desktopBuild = false
+	if s := NewHomeModelWithConfig(cfg).status(); strings.Contains(s, "hotkey") {
+		t.Errorf("the server build has no hotkey: %s", s)
+	}
 }
 
 // ── Hotkey Preset Tests ────────────────────────────────────────
 
 func TestHotkeyPresetSelection(t *testing.T) {
+	build(t, true)
 	m := NewSetupModel(nil)
 	m.phase = phaseHotkey
 

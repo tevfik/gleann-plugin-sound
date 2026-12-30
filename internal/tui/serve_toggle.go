@@ -16,9 +16,9 @@ func ServeArgs(explicit ...string) []string {
 // serveMenuItem is the Serve menu entry with its live on/off state.
 func serveMenuItem() menuItem {
 	if ServeEnabled() {
-		return menuItem{title: "Serve (Disable)", desc: "Plugin server is running and starts at login — select to stop & disable", icon: "⏹ ", screen: ScreenServe}
+		return menuItem{title: "Serve (Disable)", desc: fmt.Sprintf("Plugin server runs on :%d and starts at login: select to stop & disable", DefaultServePort), icon: "⏹ ", screen: ScreenServe}
 	}
-	return menuItem{title: "Serve (Enable)", desc: "Run the gleann plugin server in the background, starting at login", icon: "🔌", screen: ScreenServe}
+	return menuItem{title: "Serve (Enable)", desc: fmt.Sprintf("Run the gleann plugin server (:%d) in the background, starting at login", DefaultServePort), icon: "🔌", screen: ScreenServe}
 }
 
 // runServeToggle enables or disables the background server, then waits for enter.
