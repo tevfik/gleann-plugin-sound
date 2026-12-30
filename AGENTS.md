@@ -20,8 +20,9 @@
     to it).
   - Other `//go:build` lines are platform guards (`linux`, `darwin`, `windows`, `unix`).
   - Release archive names are a contract with installations in the field (`scripts/release-checksums.sh`):
-    `gleann-plugin-sound-*` is the desktop build, because `update` of 1.5 and earlier and gleann's installer choose
-    among those names; the server build is `gleann-sound-server-*`.
+    `gleann-plugin-sound-*` is the desktop build, because `update` of 1.5 and earlier and gleann up to 1.30.2 choose
+    among those names; the server build is `gleann-sound-server-*`, which a newer gleann installs. gleann tells the
+    builds apart by the words "server build" in the answer to `--version` (`buildName` in `version.go`).
 - Before committing: `gofmt -w`, `go vet ./...` (also with `-tags desktop`, `-tags onnx` and `-tags desktop,onnx`),
   and the linter CI runs, for both builds (`golangci-lint run ./...` and
   `golangci-lint run --build-tags desktop ./...`). CI tests: `CGO_ENABLED=0 go test ./...`,

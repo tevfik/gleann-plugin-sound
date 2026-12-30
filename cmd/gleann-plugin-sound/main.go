@@ -76,6 +76,8 @@ Common tasks:
 		SilenceErrors: true,
 	}
 
+	root.SetVersionTemplate("{{.Name}} version {{.Version}} (" + buildName() + ")\n")
+
 	// The defaults come from sound.json.
 	defaultModel, defaultBackend := savedDefaults(config.Load())
 

@@ -14,7 +14,9 @@
   - Releases: `gleann-sound-server-<tag>-<os>-<arch>` is the server build (Linux x86_64 and arm64 with speaker names;
     macOS arm64 and Windows cross-compiled, so they do not wait for a macOS runner). The desktop build keeps its
     archive names (`gleann-plugin-sound-<tag>-…`, `-onnx-` with speaker names), so every installation made so far,
-    and `gleann plugin install`, keeps getting a build with dictation.
+    and gleann up to 1.30.2, keeps getting a build with dictation. A newer gleann installs the server build and, on
+    `gleann plugin update`, keeps whichever build is installed; it reads that from `--version`, which now names
+    the build too.
   - `gleann-plugin-sound update --flavor desktop` turns a server build into the desktop build, `--flavor server` the
     other way; without the flag `update` stays with the running build. `version` names the build
     (`… (server build, speaker names)`).

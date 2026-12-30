@@ -67,7 +67,9 @@ The plugin comes in two builds. `gleann-plugin-sound version` says which one is 
 - In the server build the desktop commands are still listed; asking for one names the build that has it.
 - [Speaker names](#who-is-speaking) need ONNX Runtime, the `onnx` tag, in either build (`make build-onnx`,
   `make build-server-onnx`). The Linux server archive of a release has it.
-- `gleann plugin install sound` installs the desktop build: gleann chooses among the `gleann-plugin-sound-*` archives.
+- `gleann plugin install sound` installs the server build, which is all gleann uses; add dictation afterwards with
+  `gleann-plugin-sound update --flavor desktop`. `gleann plugin update` keeps the build that is installed. gleann
+  1.30.2 and earlier know only the `gleann-plugin-sound-*` archives and install the desktop build.
 
 ## Quick Start
 
@@ -1025,8 +1027,9 @@ replaced by the helper of the new release (Linux; checked against `checksums.txt
 built from the source tree (`make asr-helper`) answers `dev` to `gleann-asr-helper version` and is left alone,
 as is one named by `GLEANN_ASR_HELPER`. Models, `~/.gleann/sound.json` and enrolled voices are not touched;
 restart `plugin-serve` and the dictate daemon afterwards.
-`gleann plugin update` chooses among the `gleann-plugin-sound-*` archives by its own rule (it prefers any
-`-onnx-` build), so it installs a desktop build, and it does not fetch the sidecar.
+`gleann plugin update` keeps the build that is installed: it reads it from `gleann-plugin-sound --version` and
+replaces a server build with a server build, and anything else (a desktop build, a binary of 1.5 or earlier) with
+a desktop build, preferring one with speaker names. gleann 1.30.2 and earlier always take a desktop build.
 
 ## Daemon Management
 

@@ -141,6 +141,9 @@ jobs:
           fi
           HOME="$RUNNER_TEMP/smoke-home" ./gleann-plugin-sound-server version | tee version.txt
           grep -q 'server build' version.txt
+          # gleann reads the build from --version.
+          HOME="$RUNNER_TEMP/smoke-home" ./gleann-plugin-sound-server --version | tee version.txt
+          grep -q 'server build' version.txt
           # A desktop command names the build that has it.
           rc=0; msg="$(HOME="$RUNNER_TEMP/smoke-home" ./gleann-plugin-sound-server dictate 2>&1)" || rc=$?
           echo "$msg"

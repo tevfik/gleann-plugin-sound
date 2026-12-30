@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tevfik/gleann-plugin-sound/internal/buildinfo"
 	"github.com/tevfik/gleann-plugin-sound/internal/selfupdate"
 )
 
@@ -34,5 +35,17 @@ func TestUpdateRejectsAnUnknownFlavor(t *testing.T) {
 	err := runUpdate(t.Context(), true, false, "full")
 	if err == nil || !strings.Contains(err.Error(), "server or desktop") {
 		t.Errorf("got %v", err)
+	}
+}
+
+// gleann reads "server build" in the answer to --version to tell which build
+// is installed, and keeps a build that does not say so.
+func TestBuildNameSaysWhichBuild(t *testing.T) {
+	want := "server build"
+	if buildinfo.Desktop {
+		want = "desktop build"
+	}
+	if got := buildName(); !strings.HasPrefix(got, want) {
+		t.Errorf("buildName() = %q, want it to start with %q", got, want)
 	}
 }
