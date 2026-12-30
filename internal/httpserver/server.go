@@ -951,7 +951,11 @@ func (s *Server) handleConvert(w http.ResponseWriter, r *http.Request) {
 			// A language the remote model does not know is the caller's input.
 			var ule *remote.UnsupportedLanguageError
 			if errors.As(err, &ule) {
-				if reqLang.set {
+				if ule.Heard {
+					// Not the caller's input either, and gone once the language
+					// pack is there: gleann then sends the file again.
+					writeError(w, http.StatusInternalServerError, fmt.Sprintf("transcription failed: %v", ule))
+				} else if reqLang.set {
 					writeError(w, http.StatusBadRequest, ule.Error())
 				} else {
 					// The plugin's own language setting, not the caller's input.

@@ -37,6 +37,12 @@ enum {
     MAX_FILE   = 512 << 20,     // what a file may unpack to: a damaged one must not fill the memory
 };
 
+// A recording is in none of the installed languages when the probability of all others together is this high. Measured
+// on clean recordings without a pack for their language: 0.96 or more, but for one Arabic recording at 0.91; on 146
+// Turkish ones with the pack, 100 of them in babble, noise or room echo: 0.88 at most. A noisy recording without a pack
+// can stay below it: refusing one that a pack has is worse.
+static const float MISSING = 0.90f;
+
 struct pack {
     char             path[4096];
     char             langs[MAX_LANGS][4];
@@ -206,16 +212,43 @@ static int load(struct pack * p) {
     return 1;
 }
 
-// hear returns the language spoken in pcm among those of all packs; the first pack's without speech.
-static const char * hear(const float * pcm, uint32_t n) {
+// missing returns the language spoken in pcm when none of those listed is, else NULL.
+static const char * missing(const float * pcm, uint32_t n, const char * list) {
+    uint32_t     langs  = tinylid_num_languages(g.lid);
+    const char * heard  = NULL;
+    float *      speech = malloc(n * sizeof *speech);
+    float *      all    = malloc(langs * sizeof *all);
+    float *      among  = malloc(langs * sizeof *among);
+    int64_t      len    = speech ? tinylid_speech(g.lid, pcm, n, speech) : 0;
+    if (all && among && len > 0 && tinylid_predict_parallel(g.lid, speech, (size_t) len, 16000, 1, all) == 0 &&
+        tinylid_restrict(g.lid, all, list, among) == 0) {
+        float other = 0, best = 0;
+        for (uint32_t i = 0; i < langs; ++i) {
+            const char * l = tinylid_language(g.lid, i);
+            if (strcmp(l, "other") == 0) { other = among[i]; continue; }
+            if (strcmp(l, "nospeech") != 0 && all[i] > best) { best = all[i]; heard = l; }
+        }
+        if (other < MISSING) heard = NULL;
+    }
+    free(speech);
+    free(all);
+    free(among);
+    return heard;
+}
+
+// hear returns the language spoken in pcm among those of all packs; the first pack's without speech. *none is set to
+// the language when it is in no pack.
+static const char * hear(const float * pcm, uint32_t n, const char ** none) {
     static char lang[32];
+    float p = 1;
     char list[MAX_PACKS * MAX_LANGS * 4] = "";
     size_t at = 0;
-    if (g.n == 1 && g.packs[0].n_langs == 1) return g.packs[0].langs[0];
     for (int i = 0; i < g.n; ++i)
         for (int k = 0; k < g.packs[i].n_langs; ++k) at += (size_t) snprintf(list + at, sizeof list - at, at ? ",%s" : "%s", g.packs[i].langs[k]);
-    if (g.lid && tinylid_detect(g.lid, pcm, n < LID_AUDIO ? n : LID_AUDIO, list, lang, sizeof lang, NULL) == 1) return lang;
-    return g.packs[0].langs[0];
+    if (n > LID_AUDIO) n = LID_AUDIO;
+    if (tinylid_detect(g.lid, pcm, n, list, lang, sizeof lang, &p) != 1) return g.packs[0].langs[0];
+    if (p < 0.5f) *none = missing(pcm, n, list); // surely in one of them otherwise
+    return lang;
 }
 
 int tinyasr_caps(const char * path) {
@@ -237,9 +270,16 @@ int tinyasr_caps(const char * path) {
 }
 
 // transcribe answers one request. "pieces" are the library's own results, one JSON array of timed words per stretch of
-// speech ([{"text":"..","start":s,"end":s,"join":bool},..]); the caller joins the words.
+// speech ([{"text":"..","start":s,"end":s,"join":bool},..]); the caller joins the words. "missing" names the language
+// heard when no pack has it: the words are then what the closest pack made of it.
 static void transcribe(const float * pcm, uint32_t n, const char * lang) {
-    if (!lang) lang = hear(pcm, n);
+    const char * none = NULL;
+    if (!lang) lang = hear(pcm, n, &none);
+    if (none) { // its pack may have been added since
+        int before = g.n;
+        scan();
+        if (g.n > before) { none = NULL; lang = hear(pcm, n, &none); }
+    }
     struct pack * p = find(lang);
     if (!p) { scan(); p = find(lang); } // a pack that was added since
     if (!p) {
@@ -263,6 +303,7 @@ static void transcribe(const float * pcm, uint32_t n, const char * lang) {
     for (const char * piece; (piece = tinyasr_file_next(f)) != NULL; ) { if (k++) putchar(','); fputs(piece, stdout); }
     putchar(']');
     if (k) { fputs(",\"language\":", stdout); json_str(tinyasr_file_lang(f)); }
+    if (none) { fputs(",\"missing\":", stdout); json_str(none); }
     fputs("}\n", stdout);
     fflush(stdout);
     tinyasr_file_free(f);

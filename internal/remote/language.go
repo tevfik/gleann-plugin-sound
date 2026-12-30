@@ -31,9 +31,13 @@ type UnsupportedLanguageError struct {
 	Language string // the code that was sent
 	Detail   string // the server's message, shortened
 	Local    bool   // a model on this machine said so, not a server
+	Heard    bool   // nobody asked for the language: it is what the recording is in
 }
 
 func (e *UnsupportedLanguageError) Error() string {
+	if e.Heard {
+		return fmt.Sprintf("the recording is in %q: %s", e.Language, e.Detail)
+	}
 	if e.Local {
 		return fmt.Sprintf("the model does not support language %q: %s", e.Language, e.Detail)
 	}
@@ -183,10 +187,17 @@ func (s *langSession) undecided() bool { return len(s.codes) > 1 && s.chosen == 
 // sound (leading silence skipped). Under core.MinDetectSpeech of sound it does
 // nothing and every piece then uses the first candidate. A server that is still
 // busy after the wait is an error: guessing the language would settle it for
-// the whole file.
+// the whole file. In auto mode it only asks the engine's check, when there is
+// one, whether the model has the language of the recording.
 func (s *langSession) detectFile(ctx context.Context, pcm []int16) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if len(s.codes) == 0 && s.e.check != nil {
+		if start, end, ok := core.SpeechSpan(pcm); ok && end-start >= core.MinDetectSpeech {
+			return s.e.check(ctx, pcm[start:min(len(pcm), start+detectWindow)])
+		}
+		return nil
+	}
 	if !s.undecided() {
 		return nil
 	}

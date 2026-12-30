@@ -118,12 +118,32 @@ func Open(model string) (core.Transcriber, error) {
 	piece := func(ctx context.Context, pcm []int16, lang string) (string, string, error) {
 		if ok, known := knows(lang); !ok {
 			detail := "the model knows " + strings.Join(known, ", ")
-			if m, found := config.TinyASRPackFor(lang); found && caps.Arch == archTinyASR {
-				detail = "no installed language pack has it; get it with: gleann-plugin-sound models download " + m.Name
+			if caps.Arch == archTinyASR {
+				detail = missingPack(lang)
 			}
 			return "", "", &remote.UnsupportedLanguageError{Language: lang, Detail: detail, Local: true}
 		}
 		return ref.RefineLang(ctx, pcm, lang)
 	}
-	return remote.NewPieces(piece, ref.Close), nil
+	eng := remote.NewPieces(piece, ref.Close)
+	if caps.Arch == archTinyASR {
+		// Without this a recording in another language would be written down in
+		// one the packs have: fluent, and wrong.
+		eng.SetRecordingCheck(func(ctx context.Context, pcm []int16) error {
+			lang, err := ref.MissingLanguage(ctx, pcm)
+			if err != nil || lang == "" {
+				return nil // the pieces report a helper that does not work
+			}
+			return &remote.UnsupportedLanguageError{Language: lang, Detail: missingPack(lang), Local: true, Heard: true}
+		})
+	}
+	return eng, nil
+}
+
+// missingPack says how to get a language that no installed pack has.
+func missingPack(lang string) string {
+	if m, found := config.TinyASRPackFor(lang); found {
+		return "no installed language pack has it; get it with: gleann-plugin-sound models download " + m.Name
+	}
+	return "TinyASR has no language pack for it; use a Whisper model"
 }

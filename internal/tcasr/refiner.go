@@ -110,6 +110,14 @@ func (r *Refiner) RefineLang(ctx context.Context, pcm []int16, lang string) (tex
 	return rep.text(), rep.Language, nil
 }
 
+// MissingLanguage returns the language of pcm when the model does not have it,
+// "" when it does or the helper cannot tell (only TinyASR can, whose languages
+// are the installed packs).
+func (r *Refiner) MissingLanguage(ctx context.Context, pcm []int16) (string, error) {
+	rep, err := r.sup.callLang(ctx, "", pcm)
+	return rep.Missing, err
+}
+
 // SetIdleExit stops the helper after d without a Refine call and starts it
 // again on the next one, which then waits for the model to load (0, the
 // default: the helper stays up). Stopping it gives back everything it holds:

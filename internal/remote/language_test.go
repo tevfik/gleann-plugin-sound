@@ -374,3 +374,40 @@ func TestNormalizeLanguage(t *testing.T) {
 		t.Error("auto in a list means auto")
 	}
 }
+
+// The check of an engine sees the first 30 s of a file that came without a
+// language, once, and its error ends the file before a piece is transcribed.
+func TestRecordingCheck(t *testing.T) {
+	isolate(t)
+	var checked []int
+	pieces := 0
+	e := NewPieces(func(context.Context, []int16, string) (string, string, error) {
+		pieces++
+		return "text", "", nil
+	}, nil)
+	var refuse error
+	recording := func(seconds int) []int16 { return append(make([]int16, sampleRate), loud(seconds)...) }
+	e.SetRecordingCheck(func(_ context.Context, pcm []int16) error {
+		checked = append(checked, len(pcm)/sampleRate)
+		return refuse
+	})
+	for _, c := range []struct {
+		seconds int
+		lang    string
+		want    string
+	}{
+		{40, "", "[30]"},
+		{40, "auto", "[30]"},
+		{40, "tr", "[]"},
+		{2, "", "[]"}, // too short to tell
+	} {
+		checked = nil
+		if _, err := runFile(t, e, recording(c.seconds), c.lang); err != nil || fmt.Sprint(checked) != c.want {
+			t.Errorf("%d s, language %q: checked %v, %v; want %s", c.seconds, c.lang, checked, err, c.want)
+		}
+	}
+	pieces, refuse = 0, &UnsupportedLanguageError{Language: "fr", Detail: "get the pack", Heard: true}
+	if _, err := runFile(t, e, recording(40), ""); !errors.Is(err, refuse) || pieces != 0 {
+		t.Errorf("a refused recording: %v after %d pieces", err, pieces)
+	}
+}

@@ -18,13 +18,14 @@ import (
 
 	"github.com/tevfik/gleann-plugin-sound/internal/audio"
 	"github.com/tevfik/gleann-plugin-sound/internal/core"
+	"github.com/tevfik/gleann-plugin-sound/internal/pipeline"
 	"github.com/tevfik/gleann-plugin-sound/internal/remote"
 )
 
 // protoHelper installs a stand-in sidecar that speaks the helper's protocol:
 // this test binary, started through a shell script. kind is what its "caps"
 // says ("stream", "offline") or "old" for a helper from before caps and 'U'; "cut" is an offline model
-// whose every decode stops early.
+// whose every decode stops early; "packs" is TinyASR, hearing French without a pack for it.
 // It returns a model file.
 func protoHelper(t *testing.T, kind string) string {
 	t.Helper()
@@ -57,7 +58,11 @@ func TestFakeHelperProcess(t *testing.T) {
 	}
 	old := kind == "old"
 	if len(args) == 2 && args[0] == "caps" && !old {
-		fmt.Printf("{\"caps\":true,\"proto\":2,\"arch\":\"fake\",\"streaming\":%v,\"detect\":true,\"max_audio_ms\":0,\"languages\":[\"tr\",\"en\"]}\n", kind == "stream")
+		arch := "fake"
+		if kind == "packs" {
+			arch = archTinyASR
+		}
+		fmt.Printf("{\"caps\":true,\"proto\":2,\"arch\":%q,\"streaming\":%v,\"detect\":true,\"max_audio_ms\":0,\"languages\":[\"tr\",\"en\"]}\n", arch, kind == "stream")
 		os.Exit(0)
 	}
 	if len(args) >= 2 && args[0] == "vad" && !old {
@@ -95,6 +100,10 @@ func TestFakeHelperProcess(t *testing.T) {
 		// The text says which opcode and language arrived; the piece is "heard" as English.
 		if kind == "cut" { // a decode that began to repeat itself: text up to there, and why it stopped
 			fmt.Printf("{\"text\":\"%c %s %d\",\"language\":\"en\",\"cut\":\"repetition\"}\n", op, lang, n)
+			continue
+		}
+		if kind == "packs" && lang == "" { // TinyASR hears a language none of its packs has
+			fmt.Printf("{\"text\":\"garbled\",\"language\":\"en\",\"missing\":\"fr\"}\n")
 			continue
 		}
 		fmt.Printf("{\"text\":\"%c %s %d\",\"language\":\"en\"}\n", op, lang, n)
@@ -160,6 +169,39 @@ func TestPieceEngineSendsTheLanguageWithEveryPiece(t *testing.T) {
 	var ule *remote.UnsupportedLanguageError
 	if _, err := ref.Refine(context.Background(), pcm); !errors.As(err, &ule) || ule.Language != "de" {
 		t.Errorf("de: %v, want an UnsupportedLanguageError", err)
+	}
+}
+
+// A recording in a language no TinyASR pack has ends with the pack to get, not
+// with a text in another language; a piece of a live session does not, and
+// neither does a recording whose language was given.
+func TestRecordingInALanguageWithoutAPack(t *testing.T) {
+	eng, err := Open(protoHelper(t, "packs"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer eng.Close()
+	pcm := append(tone(core.SampleRate, false), tone(5*core.SampleRate, true)...) // the energy VAD calibrates on the calm second
+	for i := range pcm {
+		pcm[i] *= int16(1 - i%2*2) // a constant level is no sound
+	}
+	file := func(lang string) (string, error) {
+		segs, _, err := eng.(*remote.Engine).TranscribePCMLang(context.Background(), pcm, pipeline.FileConfig{}, lang)
+		text := ""
+		for _, s := range segs {
+			text += s.Text
+		}
+		return text, err
+	}
+	var ule *remote.UnsupportedLanguageError
+	if _, err := file(""); !errors.As(err, &ule) || !ule.Heard || !strings.Contains(err.Error(), `"fr"`) || !strings.Contains(err.Error(), "models download tinyasr-fr-de") {
+		t.Errorf("auto: %v; want French and its pack named", err)
+	}
+	if text, err := file("tr"); err != nil || !strings.HasPrefix(text, "U tr ") {
+		t.Errorf("tr given: %q, %v", text, err)
+	}
+	if text, err := eng.(core.Refiner).Refine(context.Background(), pcm); err != nil || text != "garbled" {
+		t.Errorf("a piece: %q, %v; want what the closest pack made of it", text, err)
 	}
 }
 

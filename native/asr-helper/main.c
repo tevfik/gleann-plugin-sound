@@ -26,7 +26,8 @@
 //                                                        early (out of room, or repeating itself): the text is what
 //                                                        it had until then
 //                                                        TinyASR: "text" is empty and "pieces" has the timed words
-//                                                        (tinyasr.c)
+//                                                        (tinyasr.c); plus "missing":"<language>" when no language was
+//                                                        given and the one heard is in no installed pack
 //   'U' u8 l, l bytes, u32 n, n x int16 LE   offline: transcribe in the language given ("" or "auto": the model decides)
 //   'V' u32 n, n x int16 LE   vad: feed PCM           -> {"probs":[p,..]} one speech probability per finished frame
 //                                                        (512 samples); samples short of a frame wait for the next call

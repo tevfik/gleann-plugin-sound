@@ -100,6 +100,9 @@ type reply struct {
 	// heard in the piece, when it says.
 	Proto    int    `json:"proto"`
 	Language string `json:"language"`
+	// Missing is the language TinyASR heard when no installed pack has it; the
+	// text is then what the closest pack made of it.
+	Missing string `json:"missing"`
 	// Cut is set when an offline decode stopped early and Text is what it had
 	// until then: "truncated" (out of room) or "repetition" (the model began
 	// to repeat itself; the repeats are dropped).

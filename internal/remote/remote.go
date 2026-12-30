@@ -186,6 +186,7 @@ type Engine struct {
 	// then ends whatever piece talks to.
 	piece  PieceFunc
 	closer func() error
+	check  func(ctx context.Context, pcm []int16) error // see SetRecordingCheck
 }
 
 // PieceFunc transcribes one piece of 16 kHz mono audio in lang ("": the model
@@ -199,6 +200,13 @@ type PieceFunc func(ctx context.Context, pcm []int16, lang string) (text, langua
 // that cannot stream runs behind the local helper. Close calls closer.
 func NewPieces(piece PieceFunc, closer func() error) *Engine {
 	return &Engine{piece: piece, closer: closer}
+}
+
+// SetRecordingCheck makes check look at the first 30 s of every file that comes
+// without a language, before it is transcribed; its error ends the file. One
+// decision for the whole file: a single odd piece must not end it.
+func (e *Engine) SetRecordingCheck(check func(ctx context.Context, pcm []int16) error) {
+	e.check = check
 }
 
 var (
