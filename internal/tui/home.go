@@ -37,12 +37,25 @@ type menuItem struct {
 
 // Menu items shown before onboarding is completed.
 var preSetupMenuItems = []menuItem{
-	{title: "Setup", desc: "Configure models, language & hotkey", icon: "⚙ ", screen: ScreenSetup},
+	{title: "Setup", desc: "Configure models & language", icon: "⚙ ", screen: ScreenSetup},
 	{title: "Quit", desc: "Exit", icon: "👋", screen: ScreenHome},
 }
 
 // buildPostSetupMenuItems builds the menu with live daemon status.
 func buildPostSetupMenuItems() []menuItem {
+	if !desktopBuild {
+		// The server build has no microphone, hotkeys or keyboard: no
+		// dictation, listening, daemon, device test or voice recording.
+		return []menuItem{
+			serveMenuItem(),
+			{title: "Settings", desc: "Change one setting (the same ones as the gleann web UI)", icon: "🎛 ", screen: ScreenSettings},
+			{title: "Setup", desc: "Reconfigure models & language", icon: "⚙ ", screen: ScreenSetup},
+			{title: "Update", desc: "Update from the latest GitHub release", icon: "⬆ ", screen: ScreenUpdate},
+			{title: "Install", desc: "Install binary & shell completions system-wide", icon: "📦", screen: ScreenInstall},
+			{title: "Uninstall", desc: "Remove gleann-plugin-sound from system", icon: "🗑 ", screen: ScreenUninstall},
+			{title: "Quit", desc: "Exit", icon: "👋", screen: ScreenHome},
+		}
+	}
 	daemonActive := isDaemonRunning()
 	daemonTitle := "Daemon (Start)"
 	daemonDesc := "Install & start push-to-talk dictate service at login (systemd)"

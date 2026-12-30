@@ -75,6 +75,7 @@ func TestLightweightPresetPrefillsWizard(t *testing.T) {
 }
 
 func TestRefineStepOffAndSkippedForAServer(t *testing.T) {
+	build(t, true)
 	m := NewSetupModel(&config.Config{Completed: true, Backend: "tc", RefineModel: "/x.gguf"})
 	m.phase = phaseRefine
 	m.refineCursor = len(m.refineOptions()) - 1 // "Off"

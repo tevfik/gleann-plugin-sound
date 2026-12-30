@@ -276,16 +276,6 @@ type jsonSegment struct {
 	SpeakerLabel string `json:"speaker_label,omitempty"`
 }
 
-// withSpeaker sets the speaker fields from a labelled stretch; show adds the
-// display form.
-func (j *jsonSegment) withSpeaker(name string, score float64, best string, show bool) {
-	j.Speaker, j.SpeakerBest = name, best
-	j.SpeakerScore = core.ScorePtr(name, score)
-	if show {
-		j.SpeakerLabel = core.FormatSpeaker(name, j.SpeakerScore, best, true)
-	}
-}
-
 // newJSONSegment converts a core.Segment to the JSON output type.
 func newJSONSegment(s core.Segment) jsonSegment {
 	return jsonSegment{

@@ -354,6 +354,24 @@ func (m *SetupModel) finishPhase() {
 	m.advanceOnboarding()
 }
 
+// phaseApplies reports whether the wizard asks for p at all: downloads happen
+// inside the model step, one backend leaves nothing to choose, the refiner
+// only serves the local backend, and a hotkey and an audio source only mean
+// something to the desktop build.
+func (m SetupModel) phaseApplies(p setupPhase) bool {
+	switch p {
+	case phaseDownloading:
+		return false
+	case phaseBackend:
+		return m.backendChoice()
+	case phaseRefine:
+		return m.refineApplies()
+	case phaseHotkey, phaseAudioSource:
+		return desktopBuild
+	}
+	return true
+}
+
 // advanceOnboarding moves to the next phase in onboarding order,
 // skipping phases that don't apply.
 func (m *SetupModel) advanceOnboarding() {
@@ -364,24 +382,14 @@ func (m *SetupModel) advanceOnboarding() {
 			break
 		}
 	}
-	if idx < 0 || idx >= len(onboardingOrder)-1 {
-		m.phase = phaseSummary
-		return
-	}
-	next := onboardingOrder[idx+1]
-	// Skip download phase (handled by model select).
-	if next == phaseDownloading {
-		if idx+2 < len(onboardingOrder) {
-			next = onboardingOrder[idx+2]
+	next := phaseSummary
+	if idx >= 0 {
+		for _, p := range onboardingOrder[idx+1:] {
+			if m.phaseApplies(p) {
+				next = p
+				break
+			}
 		}
-	}
-	// With one backend there is nothing to choose.
-	if next == phaseBackend && !m.backendChoice() {
-		next = phaseDefaultModel
-	}
-	// The refiner only serves the local backend.
-	if next == phaseRefine && !m.refineApplies() {
-		next = phaseHotkey
 	}
 	if next == phaseRefine {
 		m.prefillRefineCursor()
@@ -403,22 +411,13 @@ func (m *SetupModel) goBackOnboarding() bool {
 			break
 		}
 	}
-	if idx <= 0 {
-		return false // at the start
+	for i := idx - 1; i >= 0; i-- {
+		if m.phaseApplies(onboardingOrder[i]) {
+			m.phase = onboardingOrder[i]
+			return true
+		}
 	}
-	prev := onboardingOrder[idx-1]
-	// Skip download phase.
-	if prev == phaseDownloading && idx >= 2 {
-		prev = onboardingOrder[idx-2]
-	}
-	if prev == phaseBackend && !m.backendChoice() {
-		prev = phaseModelSelect
-	}
-	if prev == phaseRefine && !m.refineApplies() {
-		prev = phaseLanguage
-	}
-	m.phase = prev
-	return true
+	return false // at the start
 }
 
 // ── Update ─────────────────────────────────────────────────────
@@ -590,9 +589,15 @@ func (m SetupModel) handlePhaseKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 func (m SetupModel) backendChoice() bool { return len(m.backendOptions) > 1 }
 
 // overviewRowShown reports whether row i applies: the backend row needs a
-// choice.
+// choice, the hotkey and the audio source the desktop build.
 func (m SetupModel) overviewRowShown(i int) bool {
-	return overviewItems[i].phase != phaseBackend || m.backendChoice()
+	switch overviewItems[i].phase {
+	case phaseBackend:
+		return m.backendChoice()
+	case phaseHotkey, phaseAudioSource:
+		return desktopBuild
+	}
+	return true
 }
 
 // moveOverview moves the overview cursor to the next visible row in direction d.
@@ -1509,11 +1514,14 @@ func (m SetupModel) viewSummary() string {
 		{"Default Model", defaultModel},
 		{"Language", lang},
 		{"Refine Model", m.refineSummary()},
-		{"Dictation Hotkey", hotkey},
 		{"Backend", backend},
 	}
+	if desktopBuild {
+		items = append(items,
+			struct{ k, v string }{"Dictation Hotkey", hotkey},
+			struct{ k, v string }{"Audio Source", audioSource})
+	}
 	items = append(items,
-		struct{ k, v string }{"Audio Source", audioSource},
 		struct{ k, v string }{"Output Directory", outputDir},
 		struct{ k, v string }{"Models Installed", fmt.Sprintf("%d", len(m.installedModels))},
 		struct{ k, v string }{"Config Path", config.ConfigPath()},

@@ -1,3 +1,5 @@
+//go:build desktop
+
 // Package hotkey provides cross-platform global hotkey detection.
 //
 // On Linux, hotkeys are detected via evdev (/dev/input), which works on

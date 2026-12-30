@@ -45,20 +45,23 @@ type installOpt struct {
 	label    string
 	desc     string
 	selected bool
+	// hidden options are neither shown nor run: what the server build has no
+	// use for. They keep their place, as the steps go by position.
+	hidden bool
 }
 
 func NewInstallModel() InstallModel {
 	// Pre-select daemon option if it's already installed/running.
-	daemonPreSelected := isDaemonRunning()
+	daemonPreSelected := desktopBuild && isDaemonRunning()
 
 	return InstallModel{
 		phase: installConfirm,
 		options: []installOpt{
 			{label: "Copy binary to ~/.local/bin", desc: "Install gleann-plugin-sound to PATH", selected: true},
 			{label: "Shell completions", desc: "bash, zsh, fish autocompletion", selected: true},
-			{label: "Setup input group", desc: "udev rules for evdev keyboard access (requires sudo)", selected: true},
+			{label: "Setup input group", desc: "udev rules for evdev keyboard access (requires sudo)", selected: desktopBuild, hidden: !desktopBuild},
 			{label: "Install ONNX Runtime system-wide", desc: "Copy libonnxruntime to /usr/local/lib (requires sudo)", selected: true},
-			{label: "Start dictate daemon at login", desc: "Auto-start push-to-talk on login (systemd/launchd/schtasks)", selected: daemonPreSelected},
+			{label: "Start dictate daemon at login", desc: "Auto-start push-to-talk on login (systemd/launchd/schtasks)", selected: daemonPreSelected, hidden: !desktopBuild},
 		},
 	}
 }
@@ -117,13 +120,9 @@ func (m InstallModel) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case installConfirm:
 		switch msg.String() {
 		case "up", "k":
-			if m.cursor > 0 {
-				m.cursor--
-			}
+			m.moveCursor(-1)
 		case "down", "j":
-			if m.cursor < len(m.options)-1 {
-				m.cursor++
-			}
+			m.moveCursor(1)
 		case " ":
 			m.options[m.cursor].selected = !m.options[m.cursor].selected
 		case "enter":
@@ -142,6 +141,17 @@ func (m InstallModel) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 	}
 	return m, nil
+}
+
+// moveCursor moves to the next shown option in direction dir and stays where
+// it is when there is none.
+func (m *InstallModel) moveCursor(dir int) {
+	for i := m.cursor + dir; i >= 0 && i < len(m.options); i += dir {
+		if !m.options[i].hidden {
+			m.cursor = i
+			return
+		}
+	}
 }
 
 // ── Install logic ──────────────────────────────────────────────
@@ -201,9 +211,14 @@ func (m *InstallModel) runInstall() {
 	}
 	cfg.InstallPath = filepath.Join(expandPath("~/.local/bin"), "gleann-plugin-sound")
 	cfg.CompletionsInstalled = m.options[1].selected
-	cfg.InputGroupSetup = m.options[2].selected
 	cfg.ONNXRuntimeSystemWide = m.options[3].selected
-	cfg.DaemonEnabled = m.options[4].selected
+	// What this build does not offer keeps the value another build wrote.
+	if !m.options[2].hidden {
+		cfg.InputGroupSetup = m.options[2].selected
+	}
+	if !m.options[4].hidden {
+		cfg.DaemonEnabled = m.options[4].selected
+	}
 	if err := config.Save(cfg); err != nil {
 		m.log = append(m.log, fmt.Sprintf("✗ Settings: %v", err))
 	}
@@ -739,6 +754,9 @@ func (m InstallModel) viewConfirm() string {
 	b.WriteString("  " + lipgloss.NewStyle().Foreground(ColorDimFg).Render("(space to toggle, enter to proceed)") + "\n\n")
 
 	for i, opt := range m.options {
+		if opt.hidden {
+			continue
+		}
 		cursor := "  "
 		if i == m.cursor {
 			cursor = "▸ "

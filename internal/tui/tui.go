@@ -8,9 +8,14 @@ import (
 	"os/signal"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/tevfik/gleann-plugin-sound/internal/buildinfo"
 	"github.com/tevfik/gleann-plugin-sound/internal/config"
 	"github.com/tevfik/gleann-plugin-sound/internal/speaker"
 )
+
+// desktopBuild reports whether this binary has the commands that use a
+// microphone, hotkeys and the keyboard. A variable so tests cover both builds.
+var desktopBuild = buildinfo.Desktop
 
 // Run starts the interactive TUI application loop.
 // It shows the home screen and routes to sub-screens.

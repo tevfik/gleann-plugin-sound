@@ -144,7 +144,7 @@ Enrol each person with 15-30 s of clean speech in the room where you will record
 	test.Flags().BoolVar(&showTurns, "turns", false, "show speaker turns found by change detection instead of fixed windows")
 	test.Flags().IntVar(&windowSec, "window", 3, "analysis window in seconds")
 
-	cmd.AddCommand(enroll, newSpeakersRecordCmd(), list, remove, test)
+	cmd.AddCommand(enroll, speakersRecordCommand(), list, remove, test)
 	return cmd
 }
 

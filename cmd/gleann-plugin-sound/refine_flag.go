@@ -53,10 +53,3 @@ func resolveRefineIdleExit(cmd *cobra.Command) (time.Duration, error) {
 	}
 	return d, nil
 }
-
-// backendName returns the --backend value of cmd (its default is the backend
-// from sound.json).
-func backendName(cmd *cobra.Command) string {
-	b, _ := cmd.Flags().GetString("backend")
-	return b
-}

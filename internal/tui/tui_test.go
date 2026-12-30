@@ -271,6 +271,7 @@ func TestHomeModelPreSetup(t *testing.T) {
 }
 
 func TestHomeModelPostSetup(t *testing.T) {
+	build(t, true)
 	// With completed config, should show full menu (12 items including Daemon toggle and Settings).
 	cfg := &config.Config{Completed: true, DefaultModel: "test", Language: "tr", Hotkey: "ctrl+space"}
 	m := NewHomeModelWithConfig(cfg)
@@ -295,6 +296,7 @@ func TestHomeModelPostSetup(t *testing.T) {
 }
 
 func TestHomeModelSelectDaemon(t *testing.T) {
+	build(t, true)
 	cfg := &config.Config{Completed: true}
 	m := NewHomeModelWithConfig(cfg)
 	// Navigate down 3 times to Daemon item.
@@ -313,6 +315,7 @@ func TestHomeModelSelectDaemon(t *testing.T) {
 }
 
 func TestHomeModelPostSetupSelectDictate(t *testing.T) {
+	build(t, true)
 	cfg := &config.Config{Completed: true}
 	m := NewHomeModelWithConfig(cfg)
 	updated, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})

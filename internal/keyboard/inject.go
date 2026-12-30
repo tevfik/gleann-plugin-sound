@@ -1,3 +1,5 @@
+//go:build desktop
+
 // Package keyboard provides OS-level keystroke injection for the dictation mode.
 //
 // It uses robotgo on supported platforms to simulate keyboard input, injecting

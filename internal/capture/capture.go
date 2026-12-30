@@ -1,6 +1,8 @@
+//go:build desktop
+
 // Package capture records sound from the machine it runs on: microphone,
 // loopback or both, mixed to 16 kHz 16-bit mono PCM, and written to a WAV
-// file while it is recorded. It is the only package that needs a sound
+// file while it is recorded. It needs a sound
 // system and cgo (malgo); the server build of gleann-plugin-sound leaves it
 // out.
 package capture

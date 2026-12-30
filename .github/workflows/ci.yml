@@ -34,13 +34,21 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libx11-dev libxtst-dev libxinerama-dev
 
-      - name: Run golangci-lint
+      - name: Run golangci-lint (server build)
         uses: golangci/golangci-lint-action@v9
         with:
           version: v2.16.0
           # Built with the job's Go (go.mod toolchain): a prebuilt binary made
           # with an older Go refuses to lint Go 1.27 code.
           install-mode: goinstall
+
+      # The desktop build adds the files behind the desktop tag.
+      - name: Run golangci-lint (desktop build)
+        uses: golangci/golangci-lint-action@v9
+        with:
+          version: v2.16.0
+          install-mode: goinstall
+          args: --build-tags desktop
 
   # ── Known vulnerabilities in dependencies and the Go toolchain ─
   govulncheck:
@@ -63,7 +71,7 @@ jobs:
         run: |
           go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
           "$(go env GOPATH)/bin/govulncheck" ./...
-          "$(go env GOPATH)/bin/govulncheck" -tags onnx ./...
+          "$(go env GOPATH)/bin/govulncheck" -tags desktop,onnx ./...
 
   # ── Unit tests ───────────────────────────────────────────────
   test:
@@ -86,17 +94,64 @@ jobs:
       - name: Download dependencies
         run: go mod download
 
+      # The desktop build holds everything the server build has, and the
+      # packages that use a sound device, hotkeys and the keyboard.
       - name: Vet
-        run: go vet ./...
+        run: |
+          go vet ./...
+          go vet -tags desktop ./...
 
       - name: Test
-        run: go test -v -race -coverprofile=coverage.out -count=1 -timeout 300s ./...
+        run: go test -v -race -tags desktop -coverprofile=coverage.out -count=1 -timeout 300s ./...
 
       - name: Upload coverage
         uses: actions/upload-artifact@v4
         with:
           name: coverage
           path: coverage.out
+
+  # ── Server build: pure Go, no C compiler, no X11 headers ──────
+  # Nothing is installed here on purpose: the build must not need it.
+  server:
+    name: Server build (pure Go)
+    runs-on: ubuntu-latest
+    env:
+      CGO_ENABLED: "0"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Test
+        run: go test -count=1 -timeout 300s ./...
+
+      - name: Build and smoke-test
+        run: |
+          go build -trimpath -o gleann-plugin-sound-server ./cmd/gleann-plugin-sound/
+          # Statically linked: it runs where no C library of the build machine is.
+          if readelf -d gleann-plugin-sound-server 2>/dev/null | grep -q NEEDED; then
+            readelf -d gleann-plugin-sound-server | grep NEEDED
+            echo "::error::the server build links a shared library"; exit 1
+          fi
+          HOME="$RUNNER_TEMP/smoke-home" ./gleann-plugin-sound-server version | tee version.txt
+          grep -q 'server build' version.txt
+          # A desktop command names the build that has it.
+          rc=0; msg="$(HOME="$RUNNER_TEMP/smoke-home" ./gleann-plugin-sound-server dictate 2>&1)" || rc=$?
+          echo "$msg"
+          [ "$rc" -ne 0 ] && grep -q 'update --flavor desktop' <<<"$msg"
+
+      - name: Cross-compile
+        run: |
+          for target in linux/arm64 darwin/arm64 darwin/amd64 windows/amd64; do
+            echo "== $target"
+            GOOS="${target%/*}" GOARCH="${target#*/}" go build -o /dev/null ./cmd/gleann-plugin-sound/
+          done
 
   # ── Linux arm64: tests and every build flavour on native arm64 ──
   test-arm64:
@@ -116,13 +171,18 @@ jobs:
           sudo apt-get install -y libx11-dev libxtst-dev libxinerama-dev
 
       - name: Test
-        run: go test -count=1 -timeout 300s ./...
+        run: go test -tags desktop -count=1 -timeout 300s ./...
 
-      - name: Build (plain)
-        run: go build -o /dev/null ./cmd/gleann-plugin-sound/
+      - name: Build (server)
+        run: CGO_ENABLED=0 go build -o /dev/null ./cmd/gleann-plugin-sound/
 
-      - name: Build (onnx)
-        run: CGO_ENABLED=1 go build -tags onnx -o /dev/null ./cmd/gleann-plugin-sound/
+      - name: Build (desktop)
+        run: CGO_ENABLED=1 go build -tags desktop -o /dev/null ./cmd/gleann-plugin-sound/
+
+      - name: Build (server and desktop with onnx)
+        run: |
+          CGO_ENABLED=1 go build -tags onnx -o /dev/null ./cmd/gleann-plugin-sound/
+          CGO_ENABLED=1 go build -tags desktop,onnx -o /dev/null ./cmd/gleann-plugin-sound/
 
       - name: Build and smoke-test gleann-asr-helper
         run: |
@@ -134,7 +194,7 @@ jobs:
           echo "$msg"
           [ "$rc" -eq 2 ] && grep -q '^usage:' <<<"$msg"
 
-  # ── Cross-platform build check ───────────────────────────────
+  # ── Cross-platform build check (desktop build) ───────────────
   build-plain:
     name: Build (${{ matrix.os-label }})
     runs-on: ${{ matrix.runner }}
@@ -164,7 +224,7 @@ jobs:
 
       - name: Build
         shell: bash
-        run: CGO_ENABLED=1 go build -trimpath -o gleann-plugin-sound-plain ./cmd/gleann-plugin-sound/
+        run: CGO_ENABLED=1 go build -trimpath -tags desktop -o gleann-plugin-sound-desktop ./cmd/gleann-plugin-sound/
 
   # ── ONNX Runtime build + test ────────────────────────────────
   build-onnx:
@@ -192,11 +252,13 @@ jobs:
           sudo cp -a "$ORT_DIR/lib/." /usr/local/lib/
           sudo ldconfig
 
-      - name: Build (with ONNX Runtime)
-        run: make build-onnx
+      - name: Build (desktop and server with ONNX Runtime)
+        run: make build-onnx build-server-onnx
 
       - name: Test (ONNX-tagged packages)
-        run: go test -v -tags onnx -count=1 -timeout 120s ./internal/audio/... ./internal/speaker/... ./cmd/...
+        run: |
+          go test -v -tags desktop,onnx -count=1 -timeout 120s ./internal/audio/... ./internal/speaker/... ./cmd/...
+          go test -tags onnx -count=1 -timeout 120s ./cmd/...
 
   # ── gleann-asr-helper: the sidecar that runs the models ──────
   # (The arm64 job above builds it too.)

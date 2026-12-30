@@ -121,16 +121,10 @@ Common tasks:
 	root.AddCommand(
 		newDepsCmd(),
 		newTranscribeCmd(),
-		newListenCmd(),
-		newDictateCmd(),
 		newTUICmd(),
-		newTestCmd(),
 		newBenchmarkCmd(),
-		newEvaluateCmd(),
-		newDevicesCmd(),
 		newPluginServeCmd(),
 		newInstallPluginCmd(),
-		newDaemonCmd(),
 		newSpeakersCmd(),
 		newLiveClientCmd(),
 		newModelsCmd(),
@@ -138,6 +132,10 @@ Common tasks:
 		newUpdateCmd(),
 		newHelperCmd(),
 	)
+	// listen, dictate, daemon, devices, test and evaluate need a sound device,
+	// hotkeys or the keyboard: the desktop build has them, the server build
+	// says so.
+	root.AddCommand(desktopCommands()...)
 
 	if err := root.Execute(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
