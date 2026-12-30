@@ -39,16 +39,22 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libx11-dev libxtst-dev libxinerama-dev
 
+      # The desktop build holds everything; the server build must also pass
+      # without cgo.
       - name: Test
-        run: go test -race -count=1 -timeout 300s ./...
+        run: |
+          go test -race -tags desktop -count=1 -timeout 300s ./...
+          CGO_ENABLED=0 go test -count=1 -timeout 300s ./...
 
-  # ── Plain build for Linux and Windows ──
+  # ── Desktop build for Linux and Windows ──
   release-native:
     name: Native
     needs: test
     uses: ./.github/workflows/build-native.yml
 
-  # ── ONNX Runtime build: speaker names (Linux amd64 + arm64) ──
+  # ── ONNX Runtime builds: speaker names (Linux amd64 + arm64) ──
+  # The desktop build with speaker names (-onnx-) and the Linux server build,
+  # which always has them.
   release-onnx:
     name: ONNX (linux-${{ matrix.arch }})
     needs: test
@@ -98,13 +104,36 @@ jobs:
         run: |
           BINARY="gleann-plugin-sound-onnx-${{ steps.version.outputs.version }}-linux-${{ matrix.arch }}"
           LDFLAGS="-s -w -X main.version=${{ steps.version.outputs.version }}"
+          go build -trimpath -tags desktop,onnx -ldflags "$LDFLAGS" -o "$BINARY" ./cmd/gleann-plugin-sound/
+
+      # Not under the repository's name: 'update' of 1.5 and earlier and
+      # gleann's installer choose among the gleann-plugin-sound-* archives and
+      # must keep finding a build with dictation there.
+      - name: Build the server build (onnx)
+        env:
+          GOOS: linux
+          GOARCH: ${{ matrix.arch }}
+          CGO_ENABLED: "1"
+        run: |
+          BINARY="gleann-sound-server-${{ steps.version.outputs.version }}-linux-${{ matrix.arch }}"
+          LDFLAGS="-s -w -X main.version=${{ steps.version.outputs.version }}"
           go build -trimpath -tags onnx -ldflags "$LDFLAGS" -o "$BINARY" ./cmd/gleann-plugin-sound/
 
       - name: Check glibc floor and smoke test
         run: |
           BIN="gleann-plugin-sound-onnx-${{ steps.version.outputs.version }}-linux-${{ matrix.arch }}"
-          scripts/check-glibc-floor.sh "$GLIBC_FLOOR" "$BIN" /usr/local/lib/libonnxruntime.so.1.22.0
-          HOME="$RUNNER_TEMP/smoke-home" "./$BIN" version
+          SRV="gleann-sound-server-${{ steps.version.outputs.version }}-linux-${{ matrix.arch }}"
+          scripts/check-glibc-floor.sh "$GLIBC_FLOOR" "$BIN" "$SRV" /usr/local/lib/libonnxruntime.so.1.22.0
+          HOME="$RUNNER_TEMP/smoke-home" "./$BIN" version | tee version.txt
+          grep -q 'desktop build, speaker names' version.txt
+          HOME="$RUNNER_TEMP/smoke-home" "./$SRV" version | tee version.txt
+          grep -q 'server build, speaker names' version.txt
+          # The server build must start on a machine without a desktop: nothing
+          # of X11 or a sound system among its libraries.
+          if readelf -d "$SRV" | grep NEEDED | grep -Eqi 'libX|xcb|asound|pulse'; then
+            readelf -d "$SRV" | grep NEEDED
+            echo "::error::the server build links a desktop library"; exit 1
+          fi
 
       - name: Compress binary
         run: |
@@ -117,11 +146,60 @@ jobs:
           # published under that name too, until those versions are gone.
           cp "dist/gleann-plugin-sound-onnx-${{ steps.version.outputs.version }}-linux-${{ matrix.arch }}.tar.gz" \
             "dist/gleann-plugin-sound-whisper-onnx-${{ steps.version.outputs.version }}-linux-${{ matrix.arch }}.tar.gz"
+          tar czf "dist/gleann-sound-server-${{ steps.version.outputs.version }}-linux-${{ matrix.arch }}.tar.gz" \
+            gleann-sound-server-${{ steps.version.outputs.version }}-linux-${{ matrix.arch }}
 
       - name: Keep for the release job
         uses: actions/upload-artifact@v4
         with:
           name: release-onnx-linux-${{ matrix.arch }}
+          path: dist/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  # ── Server build for macOS and Windows ──
+  # Pure Go, so it is cross-compiled here and does not wait for a macOS runner.
+  release-server-cross:
+    name: Server (macOS, Windows)
+    needs: test
+    runs-on: ubuntu-22.04
+    env:
+      CGO_ENABLED: "0"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Build and compress
+        run: |
+          LDFLAGS="-s -w -X main.version=$TAG"
+          mkdir -p dist
+          GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags "$LDFLAGS" \
+            -o "gleann-sound-server-$TAG-darwin-arm64" ./cmd/gleann-plugin-sound/
+          tar czf "dist/gleann-sound-server-$TAG-darwin-arm64.tar.gz" "gleann-sound-server-$TAG-darwin-arm64"
+          GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "$LDFLAGS" \
+            -o "gleann-sound-server-$TAG-windows-amd64.exe" ./cmd/gleann-plugin-sound/
+          zip "dist/gleann-sound-server-$TAG-windows-amd64.zip" "gleann-sound-server-$TAG-windows-amd64.exe"
+          ls -l dist
+
+      # The same code built for this machine, as the cross-compiled files
+      # cannot run here.
+      - name: Smoke test
+        run: |
+          go build -trimpath -ldflags "-X main.version=$TAG" -o server-smoke ./cmd/gleann-plugin-sound/
+          HOME="$RUNNER_TEMP/smoke-home" ./server-smoke version | tee version.txt
+          grep -q 'server build' version.txt
+
+      # The name matches the pattern the release job collects (…-windows-…)
+      # and not the one of the macOS files that are added later.
+      - name: Keep for the release job
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-server-windows-amd64-and-darwin
           path: dist/*
           if-no-files-found: error
           compression-level: 0
@@ -195,7 +273,7 @@ jobs:
   # re-run the failed jobs and this one follows.
   release:
     name: Publish release
-    needs: [release-native, release-onnx, release-asr-helper]
+    needs: [release-native, release-onnx, release-server-cross, release-asr-helper]
     runs-on: ubuntu-latest
     permissions:
       contents: write

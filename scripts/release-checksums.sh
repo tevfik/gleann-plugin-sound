@@ -17,9 +17,11 @@ set_name=$1
 cd "$2"
 tag=$3
 
-# The -stub and -whisper-onnx archives are copies of the plain and the onnx
-# build: the names 'update' of 1.5 and earlier looks for (build-native.yml,
-# release.yml).
+# gleann-plugin-sound-* is the desktop build, without a flavour in the name and
+# as -onnx- with speaker names; gleann-sound-server-* is the server build,
+# cross-compiled for macOS and so part of the core set. The -stub and
+# -whisper-onnx archives are copies of the two desktop builds: the names
+# 'update' of 1.5 and earlier looks for (build-native.yml, release.yml).
 expected() {
   local p=gleann-plugin-sound arch
   local unix="linux-amd64 linux-arm64"
@@ -35,6 +37,10 @@ expected() {
     echo "$p-whisper-onnx-$tag-$arch.tar.gz"
     echo "gleann-asr-helper-$tag-$arch.tar.gz"
   done
+  for arch in linux-amd64 linux-arm64 darwin-arm64; do
+    echo "gleann-sound-server-$tag-$arch.tar.gz"
+  done
+  echo "gleann-sound-server-$tag-windows-amd64.zip"
 }
 
 rm -f checksums.txt

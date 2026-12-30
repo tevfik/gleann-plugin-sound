@@ -1,8 +1,8 @@
 name: Native builds
 
-# The plain build, which also exists for macOS and Windows. release.yml calls
-# this twice: without macOS for the release itself, and with macOS for the files
-# that are added when a macOS runner was available.
+# The desktop build without ONNX Runtime, which also exists for macOS and
+# Windows. release.yml calls this twice: without macOS for the release itself,
+# and with macOS for the files that are added when a macOS runner was available.
 on:
   workflow_call:
     inputs:
@@ -20,8 +20,10 @@ env:
   TAG: ${{ github.event_name == 'push' && github.ref_name || 'v0.0.0-rehearsal' }}
 
 jobs:
-  # ── Plain build (all platforms; no ONNX Runtime) ──
-  # Requires CGO for robotgo (keyboard injection) and malgo (audio capture).
+  # ── Desktop build (all platforms; no ONNX Runtime) ──
+  # Its archives have no flavour in their name: the name every older install
+  # asks for. Requires CGO for robotgo (keyboard injection) and malgo (audio
+  # capture).
   # Speech recognition is not linked in: it runs in gleann-asr-helper (Linux,
   # see release.yml) or on a server (the openai backend).
   release-plain:
@@ -60,7 +62,7 @@ jobs:
         run: |
           BINARY="gleann-plugin-sound-${{ steps.version.outputs.version }}-${{ matrix.os-label }}${{ matrix.ext }}"
           LDFLAGS="-s -w -X main.version=${{ steps.version.outputs.version }}"
-          go build -trimpath -ldflags "$LDFLAGS" -o "$BINARY" ./cmd/gleann-plugin-sound/
+          go build -trimpath -tags desktop -ldflags "$LDFLAGS" -o "$BINARY" ./cmd/gleann-plugin-sound/
 
       - name: Smoke test (and glibc floor on Linux)
         if: matrix.goos != 'windows'
@@ -68,7 +70,8 @@ jobs:
         run: |
           BIN="gleann-plugin-sound-${{ steps.version.outputs.version }}-${{ matrix.os-label }}"
           if [ "$RUNNER_OS" = Linux ]; then scripts/check-glibc-floor.sh "$GLIBC_FLOOR" "$BIN"; fi
-          HOME="$RUNNER_TEMP/smoke-home" "./$BIN" version
+          HOME="$RUNNER_TEMP/smoke-home" "./$BIN" version | tee version.txt
+          grep -q 'desktop build' version.txt
 
       - name: Compress binary (tar.gz)
         if: matrix.archive == 'tar.gz'
