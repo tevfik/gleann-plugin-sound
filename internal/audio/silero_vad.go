@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"strings"
 	"sync"
 
 	ort "github.com/yalue/onnxruntime_go"
@@ -305,27 +306,25 @@ func (v *SileroVAD) inferChunkV5(pcm []int16) float32 {
 	return prob
 }
 
-// OpenVAD returns the best available voice activity detector: Silero when its
-// model is present (it copes with quiet speakers and background noise), the
-// energy VAD otherwise. The returned func releases it.
-func OpenVAD() (core.VADProvider, func()) {
+// openSilero opens Silero VAD on ONNX Runtime when its model is present.
+func openSilero() (core.VADProvider, func(), bool) {
 	for _, p := range sileroCandidates() {
 		if _, err := os.Stat(p); err != nil {
 			continue
 		}
 		if v, err := NewSileroVAD(p); err == nil {
-			return v, func() { _ = v.Close() }
+			return v, func() { _ = v.Close() }, true
 		} else {
-			log.Printf("[vad] silero unavailable (%v); using the energy detector", err)
+			log.Printf("[vad] silero unavailable (%v)", err)
 		}
 		break
 	}
-	return DefaultVAD(), func() {}
+	return nil, nil, false
 }
 
 func sileroCandidates() []string {
 	var c []string
-	if p := os.Getenv("GLEANN_SILERO_VAD"); p != "" {
+	if p := os.Getenv("GLEANN_SILERO_VAD"); p != "" && !strings.HasSuffix(p, ".gguf") {
 		c = append(c, p)
 	}
 	return append(c, datadir.Path("models", "silero_vad.onnx"))

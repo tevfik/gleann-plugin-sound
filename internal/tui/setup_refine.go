@@ -84,6 +84,7 @@ func (m *SetupModel) applyPreset(i int) {
 	switch i {
 	case 0:
 		m.selectAvailable("silero-vad")
+		m.selectAvailable("silero-vad-gguf")
 		m.selectAvailable("nemotron-3.5-asr-q8-gguf")
 		m.selectAvailable(config.RecommendedRefineModel)
 		m.setBackend("tc")

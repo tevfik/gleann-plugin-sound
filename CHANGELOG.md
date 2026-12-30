@@ -10,6 +10,10 @@
   pause, the language per request, a candidate list decided once. Whisper base, small and large-v3-turbo are in the
   catalog as GGUF (`whisper-base-q8-gguf`, ...). This is the first step towards two backends, the local helper and
   the `openai` endpoint.
+- **Silero VAD in the helper.** `gleann-asr-helper vad <model>` runs Silero VAD (GGUF, `models download
+  silero-vad-gguf`, 1.2 MB), so voice activity detection no longer needs ONNX Runtime: a build without it used the
+  energy detector, which found no speech at all in a quiet recording. When the model is installed it is used first;
+  Silero on ONNX Runtime stays as the second choice.
 - `gleann-asr-helper`: `caps <model>` reports what a model can do; `'U'` transcribes a piece in a language given with
   it; an offline answer names the language the model heard. The ready line carries `"proto":2`; the plugin sends `'U'`
   only to a helper that says so, so an older helper keeps working with the language it was started with.

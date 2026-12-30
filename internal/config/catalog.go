@@ -14,7 +14,7 @@ const onnxRuntimeID = "onnxruntime"
 // modelGroup names the catalog section a model belongs to.
 func modelGroup(m WhisperModel) string {
 	switch {
-	case m.Name == "silero-vad":
+	case IsVADModel(m.Name):
 		return "Voice activity detection"
 	case IsRefineModel(m.Name):
 		return "Refiner (checks each utterance)"
@@ -43,7 +43,7 @@ func Catalog() *settings.Catalog {
 			models = append(models, AvailableNemotronModels()...)
 			models = append(models, AvailableGGUFModels()...)
 			models = append(models, AvailableRefineModels()...)
-			models = append(models, SileroVADModel())
+			models = append(models, SileroVADModel(), SileroVADGGUFModel())
 			for _, m := range models {
 				size := m.Size
 				if strings.Contains(m.DisplayName, size) {
@@ -96,7 +96,7 @@ func Catalog() *settings.Catalog {
 // config's model list (the choices of the Model settings). VAD models are
 // not listed there. An unusable sound.json is an error (see Save).
 func RegisterModel(m WhisperModel) error {
-	if m.Name == "silero-vad" {
+	if IsVADModel(m.Name) {
 		return nil
 	}
 	cfg := Load()

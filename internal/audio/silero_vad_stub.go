@@ -17,5 +17,5 @@ func NewSileroVAD(modelPath string) (*SileroVAD, error) {
 	return nil, fmt.Errorf("silero vad: ONNX runtime not available (rebuild with -tags onnx)")
 }
 
-// OpenVAD returns the energy detector when the ONNX build is not available.
-func OpenVAD() (core.VADProvider, func()) { return DefaultVAD(), func() {} }
+// openSilero finds nothing in a build without ONNX Runtime.
+func openSilero() (core.VADProvider, func(), bool) { return nil, nil, false }

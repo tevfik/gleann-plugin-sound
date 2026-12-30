@@ -245,7 +245,7 @@ func NewSetupModel(existingCfg *config.Config) SetupModel {
 	// Append the refine models (accuracy pass).
 	available = append(available, config.AvailableRefineModels()...)
 	// Append Silero VAD as a downloadable model option.
-	available = append(available, config.SileroVADModel())
+	available = append(available, config.SileroVADModel(), config.SileroVADGGUFModel())
 
 	selected := make(map[int]bool)
 
@@ -551,7 +551,7 @@ func (m SetupModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		} else {
 			m.downloaded = append(m.downloaded, msg.model.Name)
 			// Only add transcription models to installedModels (not VAD or other utilities).
-			if msg.model.Name != "silero-vad" {
+			if !config.IsVADModel(msg.model.Name) {
 				entry := config.ModelEntry{
 					Name: msg.model.Name,
 					Path: config.ModelPath(msg.model.FileName),
@@ -852,7 +852,7 @@ func (m *SetupModel) addPreExistingModels() {
 			continue
 		}
 		// Skip non-transcription models (VAD etc).
-		if m.available[i].Name == "silero-vad" {
+		if config.IsVADModel(m.available[i].Name) {
 			continue
 		}
 		if existing[m.available[i].Name] {

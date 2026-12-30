@@ -31,7 +31,7 @@ type DownloadProgress struct {
 // AllAvailableModels returns every model supported for transcription or VAD.
 func AllAvailableModels() []WhisperModel {
 	var all []WhisperModel
-	all = append(all, SileroVADModel())
+	all = append(all, SileroVADModel(), SileroVADGGUFModel())
 	all = append(all, AvailableModels()...)
 	all = append(all, AvailableONNXModels()...)
 	all = append(all, AvailableNemotronModels()...)

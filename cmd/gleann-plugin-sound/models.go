@@ -89,10 +89,10 @@ Examples:
 				if m := config.FindModel(config.DefaultModelName); m != nil {
 					targets = append(targets, *m)
 				}
-				targets = append(targets, config.SileroVADModel())
+				targets = append(targets, config.SileroVADModel(), config.SileroVADGGUFModel())
 			} else {
 				if flagVAD {
-					targets = append(targets, config.SileroVADModel())
+					targets = append(targets, config.SileroVADModel(), config.SileroVADGGUFModel())
 				}
 				for _, name := range args {
 					m := config.FindModel(name)

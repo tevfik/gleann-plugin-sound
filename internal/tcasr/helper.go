@@ -75,6 +75,9 @@ type reply struct {
 	// heard in the piece, when it says.
 	Proto    int    `json:"proto"`
 	Language string `json:"language"`
+	// Probs answers 'V': the speech probability of every frame that became
+	// complete with the audio just fed.
+	Probs []float32 `json:"probs"`
 }
 
 // helper is one running sidecar.
@@ -325,7 +328,7 @@ func (h *helper) callLang(ctx context.Context, op byte, lang string, pcm []int16
 		buf.WriteByte(byte(len(lang)))
 		buf.WriteString(lang)
 	}
-	if op == 'A' || op == 'T' || op == 'U' {
+	if op == 'A' || op == 'T' || op == 'U' || op == 'V' {
 		_ = binary.Write(&buf, binary.LittleEndian, uint32(len(pcm)))
 		_ = binary.Write(&buf, binary.LittleEndian, pcm)
 	}

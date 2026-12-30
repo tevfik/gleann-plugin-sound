@@ -564,6 +564,26 @@ func SileroVADModel() WhisperModel {
 	}
 }
 
+// SileroVADGGUFModel is Silero VAD for the gleann-asr-helper sidecar: the
+// same detector without ONNX Runtime.
+func SileroVADGGUFModel() WhisperModel {
+	const file = "silero-vad-v6.2-F32.gguf"
+	return WhisperModel{
+		Name:        "silero-vad-gguf",
+		DisplayName: "Silero VAD (helper) — 1.2 MB (neural speech detection, no ONNX Runtime)",
+		FileName:    file,
+		Size:        "1.2 MB",
+		URL:         "https://huggingface.co/handy-computer/silero-vad-v6.2-gguf/resolve/" + sileroGGUFRev + "/" + file,
+		SHA256:      sileroGGUFSHA256,
+	}
+}
+
+// IsVADModel reports whether a catalog name is a voice activity model, which
+// is downloaded but never offered as a transcription model.
+func IsVADModel(name string) bool {
+	return name == SileroVADModel().Name || name == SileroVADGGUFModel().Name
+}
+
 // SileroVADPath returns the path to the Silero VAD ONNX model.
 func SileroVADPath() string {
 	return ModelPath("silero_vad.onnx")

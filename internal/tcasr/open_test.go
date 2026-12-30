@@ -14,6 +14,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tevfik/gleann-plugin-sound/internal/audio"
 	"github.com/tevfik/gleann-plugin-sound/internal/core"
 	"github.com/tevfik/gleann-plugin-sound/internal/remote"
 )
@@ -55,6 +56,9 @@ func TestFakeHelperProcess(t *testing.T) {
 	if len(args) == 2 && args[0] == "caps" && !old {
 		fmt.Printf("{\"caps\":true,\"proto\":2,\"arch\":\"fake\",\"streaming\":%v,\"detect\":true,\"max_audio_ms\":0,\"languages\":[\"tr\",\"en\"]}\n", kind == "stream")
 		os.Exit(0)
+	}
+	if len(args) >= 2 && args[0] == "vad" && !old {
+		fakeVAD()
 	}
 	if len(args) < 3 {
 		fmt.Fprintln(os.Stderr, "usage: helper stream|offline model.gguf language")
@@ -164,5 +168,110 @@ func TestOldHelperGetsNoPerPieceLanguage(t *testing.T) {
 	text, heard, err := r.RefineLang(context.Background(), make([]int16, 8000), "en")
 	if err != nil || text != "T tr 8000" || heard != "en" {
 		t.Errorf("RefineLang = %q, %q, %v", text, heard, err)
+	}
+}
+
+// fakeVAD is the stand-in's "vad" mode: a frame of 512 samples is speech
+// (0.9) when it holds a loud sample, silence (0.1) otherwise.
+func fakeVAD() {
+	fmt.Println(`{"ready":true,"mode":"vad","proto":2}`)
+	in := bufio.NewReader(os.Stdin)
+	var held []int16
+	for {
+		op, err := in.ReadByte()
+		if err != nil || op == 'Q' {
+			os.Exit(0)
+		}
+		if op == 'R' {
+			held = nil
+			fmt.Println(`{"ok":true}`)
+			continue
+		}
+		var n uint32
+		_ = binary.Read(in, binary.LittleEndian, &n)
+		pcm := make([]int16, n)
+		_ = binary.Read(in, binary.LittleEndian, pcm)
+		held = append(held, pcm...)
+		var probs []string
+		for ; len(held) >= 512; held = held[512:] {
+			p := "0.1000"
+			for _, s := range held[:512] {
+				if s > 1000 {
+					p = "0.9000"
+				}
+			}
+			probs = append(probs, p)
+		}
+		fmt.Printf("{\"probs\":[%s]}\n", strings.Join(probs, ","))
+	}
+}
+
+func tone(n int, loud bool) []int16 {
+	pcm := make([]int16, n)
+	if loud {
+		for i := range pcm {
+			pcm[i] = 8000
+		}
+	}
+	return pcm
+}
+
+func TestVADFollowsTheFramesOfTheHelper(t *testing.T) {
+	v, err := NewVAD(protoHelper(t, "offline"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer v.Close()
+	// Half a frame decides nothing; the second half completes it.
+	if v.IsSpeech(tone(256, true)) {
+		t.Error("speech before a frame was complete")
+	}
+	if !v.IsSpeech(tone(256, true)) {
+		t.Error("a loud frame is speech")
+	}
+	if v.IsSpeech(tone(1024, false)) {
+		t.Error("two silent frames end the speech")
+	}
+	// Reset drops what the helper holds: the half frame fed before it does
+	// not complete with the half fed after it.
+	v.IsSpeech(tone(256, true))
+	v.Reset()
+	if v.IsSpeech(tone(256, true)) {
+		t.Error("Reset kept half a frame")
+	}
+}
+
+// A detector must always answer: when the helper is gone the energy detector
+// takes over, and nothing blocks or panics.
+func TestVADOutlivesItsHelper(t *testing.T) {
+	v, err := NewVAD(protoHelper(t, "offline"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer v.Close()
+	_ = v.h.cmd.Process.Kill()
+	<-v.h.done
+	for i := 0; i < 3; i++ {
+		v.IsSpeech(tone(512, true))
+	}
+	v.Reset()
+	if v.h != nil {
+		t.Error("the dead helper is still in use")
+	}
+}
+
+// audio.OpenVAD prefers Silero in the helper when its model is there, and
+// leaves an ONNX model to the ONNX detector.
+func TestOpenVADUsesTheHelper(t *testing.T) {
+	model := protoHelper(t, "offline")
+	t.Setenv("GLEANN_SILERO_VAD", model)
+	v, done := audio.OpenVAD()
+	defer done()
+	if _, ok := v.(*VAD); !ok {
+		t.Errorf("OpenVAD gave %T, want the helper's Silero", v)
+	}
+	t.Setenv("GLEANN_SILERO_VAD", filepath.Join(t.TempDir(), "silero_vad.onnx"))
+	if _, _, ok := openVAD(); ok {
+		t.Error("an ONNX model is not for the helper")
 	}
 }

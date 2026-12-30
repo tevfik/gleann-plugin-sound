@@ -6,6 +6,7 @@
 //
 //   gleann-asr-helper stream  <model.gguf> <language> [att_right]   cache-aware streaming (Nemotron)
 //   gleann-asr-helper offline <model.gguf> <language>               whole-utterance transcription (Whisper, Qwen3-ASR, ...)
+//   gleann-asr-helper vad     <model.gguf>                          voice activity detection (Silero VAD)
 //   gleann-asr-helper caps    <model.gguf>                          what the model can do, as one JSON line, then exit:
 //                                                                   {"caps":true,"proto":2,"arch":"..","streaming":bool,
 //                                                                    "detect":bool,"max_audio_ms":N,"languages":["tr",..]}
@@ -20,12 +21,16 @@
 //   'R'                       stream: discard utterance and start a new one -> {"ok":true}
 //   'T' u32 n, n x int16 LE   offline: transcribe     -> {"text":"..","language":"<the model's own guess, if it made one>"}
 //   'U' u8 l, l bytes, u32 n, n x int16 LE   offline: transcribe in the language given ("" or "auto": the model decides)
+//   'V' u32 n, n x int16 LE   vad: feed PCM           -> {"probs":[p,..]} one speech probability per finished frame
+//                                                        (512 samples); samples short of a frame wait for the next call
+//   'R'                       vad: forget the audio heard so far -> {"ok":true}
 //   'Q'                       quit
 //
 // PCM is 16 kHz mono. Errors are reported as {"error":".."}; the process keeps running.
 
 #include "transcribe.h"
 #include "transcribe/parakeet.h"
+#include "transcribe/vad.h"
 
 #include <stdint.h>
 #include <stdio.h>
@@ -106,6 +111,48 @@ static int print_caps(const char * path) {
     return 0;
 }
 
+// vad serves a voice activity model: the caller feeds audio as it comes and gets the speech probability of every
+// frame that became complete.
+static int run_vad(const char * path) {
+    struct transcribe_model * m = NULL;
+    transcribe_status st = transcribe_model_load_file(path, NULL, &m);
+    if (st != TRANSCRIBE_OK) { fprintf(stderr, "open %s: %s\n", path, transcribe_status_string(st)); return 1; }
+    struct transcribe_vad_session * v = NULL;
+    st = transcribe_vad_session_init(m, NULL, &v);
+    if (st != TRANSCRIBE_OK) { fprintf(stderr, "vad %s: %s\n", path, transcribe_status_string(st)); transcribe_model_free(m); return 1; }
+    fputs("{\"ready\":true,\"mode\":\"vad\",\"proto\":2}\n", stdout);
+    fflush(stdout);
+    int op;
+    while ((op = getchar()) != EOF && op != 'Q') {
+        if (op == 'V') {
+            uint32_t n = 0;
+            if (!read_exact(&n, 4)) break;
+            float * pcm = read_pcm(n);
+            if (!pcm) { reply_error("short read"); break; }
+            st = transcribe_vad_stream_feed(v, pcm, (int) n);
+            free(pcm);
+            struct transcribe_vad_result r;
+            transcribe_vad_result_init(&r);
+            if (st == TRANSCRIBE_OK) st = transcribe_vad_get_result(v, &r);
+            if (st != TRANSCRIBE_OK) { reply_error(transcribe_status_string(st)); continue; }
+            const float * probs = transcribe_vad_probs(v);
+            fputs("{\"probs\":[", stdout);
+            for (int i = 0; i < r.n_probs; ++i) printf(i ? ",%.4f" : "%.4f", probs[i]);
+            fputs("]}\n", stdout);
+            fflush(stdout);
+        } else if (op == 'R') {
+            transcribe_vad_stream_reset(v);
+            fputs("{\"ok\":true}\n", stdout);
+            fflush(stdout);
+        } else if (op != '\n') {
+            reply_error("unknown opcode");
+        }
+    }
+    transcribe_vad_session_free(v);
+    transcribe_model_free(m);
+    return 0;
+}
+
 static int begin_stream(struct transcribe_session * s, const char * lang, int att_right) {
     struct transcribe_run_params rp;
     transcribe_run_params_init(&rp);
@@ -121,7 +168,8 @@ static int begin_stream(struct transcribe_session * s, const char * lang, int at
 
 int main(int argc, char ** argv) {
     if (argc == 3 && strcmp(argv[1], "caps") == 0) return print_caps(argv[2]);
-    if (argc < 4) { fprintf(stderr, "usage: %s stream|offline model.gguf language [att_right]\n       %s caps model.gguf\n", argv[0], argv[0]); return 2; }
+    if (argc >= 3 && strcmp(argv[1], "vad") == 0) return run_vad(argv[2]);
+    if (argc < 4) { fprintf(stderr, "usage: %s stream|offline model.gguf language [att_right]\n       %s caps|vad model.gguf\n", argv[0], argv[0]); return 2; }
     const int stream_mode = strcmp(argv[1], "stream") == 0;
     const char * lang = argv[3];
     const int att_right = argc > 4 ? atoi(argv[4]) : -1;

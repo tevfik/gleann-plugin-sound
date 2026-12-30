@@ -58,6 +58,7 @@ func TestCatalogIsPinned(t *testing.T) {
 func TestCatalogIDsAndFileNamesStable(t *testing.T) {
 	want := map[string]string{
 		"silero-vad":               "silero_vad.onnx",
+		"silero-vad-gguf":          "silero-vad-v6.2-F32.gguf", // added since: the detector for the helper
 		"nemotron-3.5-asr-int4":    "nemotron-3.5-asr-int4-onnx",
 		"nemotron-3.5-asr-q8-gguf": "nemotron-3.5-asr-streaming-0.6b-Q8_0.gguf",
 		RecommendedRefineModel:     "Qwen3-ASR-1.7B-Q8_0.gguf",

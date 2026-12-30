@@ -304,7 +304,7 @@ gleann-plugin-sound models download whisper-base-q8-gguf
 gleann-plugin-sound transcribe -f meeting.mp3 --backend tc --model ~/.gleann/models/whisper-base-Q8_0.gguf --language tr
 ```
 
-The pieces are found by the Silero VAD (`models download silero-vad`, in builds with ONNX Runtime); without it a plain
+The pieces are found by Silero VAD, which the helper runs too (`models download silero-vad-gguf`); without it a plain
 energy detector is used, which misses quiet recordings.
 
 `refine_model` (and `backend`/`default_model`) can live in `~/.gleann/sound.json`
@@ -582,9 +582,17 @@ Behaviour to know:
 
 ### Voice activity detection
 
-`listen`, `dictate` and `/live` use **Silero VAD v5** when
-`~/.gleann/models/silero_vad.onnx` exists (`make silero-model`; override with
-`GLEANN_SILERO_VAD`). The energy detector it replaces adapts to the loudest speaker and
+`listen`, `dictate`, `/live` and the file pipeline use **Silero VAD** when its model is installed. There are two ways
+to run it, tried in this order:
+
+1. in the `gleann-asr-helper` sidecar, with `~/.gleann/models/silero-vad-v6.2-F32.gguf`
+   (`models download silero-vad-gguf`): needs no ONNX Runtime, so it works in every build;
+2. on ONNX Runtime, with `~/.gleann/models/silero_vad.onnx` (`make silero-model`), in builds that have it.
+
+`GLEANN_SILERO_VAD` names another model file; a `.gguf` goes to the helper, anything else to ONNX Runtime. If the
+helper stops answering, the detector that was using it carries on with the energy detector.
+
+The energy detector Silero replaces adapts to the loudest speaker and
 silently drops quieter ones: in a four-speaker test it lost every utterance between
 the first loud voice and the next.
 

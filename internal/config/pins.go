@@ -11,8 +11,11 @@ const (
 	nemotronGGUFRev = "53ce288f69326b415aeef030cfcb02a08a8096dd" // handy-computer/nemotron-3.5-asr-streaming-0.6b-gguf
 	qwen3ASRRev     = "0e0a596e3959c3f3f2ab7d443a5b6f0f4a4bba6f" // handy-computer/Qwen3-ASR-1.7B-gguf
 	// sileroTag is the silero-vad release whose silero_vad.onnx is pinned.
-	sileroTag          = "v6.3"
-	sileroVADSHA256    = "f6f4407b41e05e277e7f5cfd9b9ae957b1dfe763c6076a934734c0b448e09b31"
+	sileroTag       = "v6.3"
+	sileroVADSHA256 = "f6f4407b41e05e277e7f5cfd9b9ae957b1dfe763c6076a934734c0b448e09b31"
+	// sileroGGUFRev is handy-computer/silero-vad-v6.2-gguf, the model the helper runs.
+	sileroGGUFRev      = "a9b2d61c20ae4ddf3644edb34969e8185a485448"
+	sileroGGUFSHA256   = "0d871a800c420fdd5d1b17a3aea4296d1c39608f0ff4a9295eb76457eb1c88e6"
 	nemotronGGUFSHA256 = "b94545b313b3223fda7b2857a52681da813935c2127643d1e9ff0c23d988089c"
 	qwen3ASRQ8SHA256   = "9a0d81792dfea2d5f278b8a63deb3ea6e02139ce42c2301f32ea19c4f77526b7"
 )
