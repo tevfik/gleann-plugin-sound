@@ -218,8 +218,8 @@ build directory.
 
 The server reads language, model and backend from ~/.gleann/sound.json when it starts;
 restart it after changing them. Only settings given to this command
-(--language, --model, --backend, --provider, --remote-url, --remote-model) are fixed in
-the service. A service made by v1.5.0 or older has the settings of that day fixed in it:
+(--language, --model, --backend, --remote-url, --remote-model) are fixed in the
+service. A service made by v1.5.0 or older has the settings of that day fixed in it:
 run this command once more to replace it.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := tui.EnableServe(tui.ServeArgs(explicitSettings(cmd)...)); err != nil {

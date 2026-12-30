@@ -55,7 +55,7 @@ Uses the config from ~/.gleann/sound.json or CLI flags.`,
 				hotkeyStr = cfg.Hotkey
 			}
 			if hotkeyStr == "" {
-				hotkeyStr = "f9"
+				hotkeyStr = config.DefaultHotkey
 			}
 			if lang == "" && cfg != nil && cfg.Language != "" {
 				lang = cfg.Language
@@ -103,7 +103,7 @@ Uses the config from ~/.gleann/sound.json or CLI flags.`,
 		},
 	}
 
-	cmd.Flags().String("key", "", "Hotkey to test (default: from config or f9)")
+	cmd.Flags().String("key", "", "Hotkey to test (default: hotkey in sound.json, else "+config.DefaultHotkey+")")
 	cmd.Flags().String("language", "", "Language for transcription test")
 
 	return cmd

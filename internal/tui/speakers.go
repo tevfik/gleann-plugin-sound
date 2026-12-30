@@ -105,7 +105,7 @@ func (m SpeakersModel) preview() string {
 
 // NewSpeakersModel loads the registry at path.
 func NewSpeakersModel(path string) SpeakersModel {
-	prefs := config.Settings()
+	prefs := config.SettingsFor(true) // the screen belongs to the desktop build
 	cfg, _ := prefs.Load()
 	m := SpeakersModel{path: path, lang: speaker.NormalizeLanguage(cfg.Language), prefs: prefs, cfg: cfg}
 	m.reload()

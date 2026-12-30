@@ -1,5 +1,7 @@
 package speaker
 
+import "strings"
+
 // readingTexts are what a person reads aloud when recording their voice:
 // ordinary sentences covering many sounds, a little over 20 s at a natural pace.
 var readingTexts = map[string]string{
@@ -22,8 +24,10 @@ func LanguageName(lang string) string {
 	return "English"
 }
 
-// NormalizeLanguage returns lang when it has a reading text, else "en".
+// NormalizeLanguage returns lang when it has a reading text, else "en". Of
+// several languages ("tr,en") the first counts.
 func NormalizeLanguage(lang string) string {
+	lang, _, _ = strings.Cut(lang, ",")
 	if _, ok := readingTexts[lang]; ok {
 		return lang
 	}

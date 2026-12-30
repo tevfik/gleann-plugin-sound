@@ -27,7 +27,7 @@ type SettingsModel struct {
 
 // NewSettingsModel loads the current settings.
 func NewSettingsModel() SettingsModel {
-	reg := config.Settings()
+	reg := config.SettingsFor(desktopBuild)
 	cfg, _ := reg.Load()
 	in := textinput.New()
 	in.CharLimit = 512

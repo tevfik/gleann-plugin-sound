@@ -16,14 +16,18 @@ func init() {
 	core.RegisterBackend("tc", func(model string) (core.Transcriber, error) { return Open(model) })
 }
 
-// Locale maps a short code ("tr") to the locale tag Nemotron expects.
+// Locale maps a short code ("tr") to the locale tag Nemotron expects. It
+// takes one language: of several ("tr,en") it hears which one is spoken.
 func Locale(lang string) string {
 	lang = strings.TrimSpace(lang)
-	if lang == "" || strings.EqualFold(lang, "auto") {
+	if lang == "" || strings.EqualFold(lang, "auto") || strings.Contains(lang, ",") {
 		return "auto"
 	}
-	if strings.Contains(lang, "-") {
-		return lang
+	if code, region, ok := strings.Cut(lang, "-"); ok {
+		if len(region) == 2 {
+			region = strings.ToUpper(region) // settings are stored in lower case
+		}
+		return code + "-" + region
 	}
 	table := map[string]string{
 		"tr": "tr-TR", "en": "en-US", "de": "de-DE", "fr": "fr-FR", "es": "es-ES", "it": "it-IT",

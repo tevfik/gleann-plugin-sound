@@ -54,6 +54,8 @@
 - `gleann-plugin-sound uninstall` takes the plugin out of gleann's `plugins.json`; other plugins keep their entries. The
   Install screen has "Register with gleann", the Uninstall screen the entry in `plugins.json` and the background plugin
   server.
+- The language setting takes several languages (`tr,en`), `auto` and any valid code (`yue`, `pt-br`), in the TUI and in
+  gleann's Web UI. Nemotron and the refine model, which take one language, hear it themselves when several are given.
 
 ### Removed
 
@@ -90,6 +92,10 @@
 - The setup wizard asks for a backend only when a server is set up in Settings; its Lightweight preset is Whisper
   small as GGUF.
 - `models list` names files of the removed engines that are still in the models directory.
+- The server build does not offer settings of dictation and `listen`, in the TUI or over `GET /settings`: audio source,
+  hotkey, output directory, "only my voice". Values already in `sound.json` stay.
+- The default hotkey is `ctrl+shift+space` everywhere; `dictate` without one configured used `ctrl+alt+space` and `test`
+  `f9`.
 
 ### Fixed
 

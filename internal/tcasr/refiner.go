@@ -50,14 +50,15 @@ func NewRefiner(model, lang string) (*Refiner, error) {
 	return r, nil
 }
 
-// offlineLang: Qwen3-ASR takes plain codes ("tr"), not locale tags.
+// offlineLang: Qwen3-ASR takes one plain code ("tr"), not a locale tag; it
+// hears the language itself when several are given.
 func offlineLang(lang string) string {
 	lang = strings.TrimSpace(lang)
+	if strings.EqualFold(lang, "auto") || strings.Contains(lang, ",") {
+		return ""
+	}
 	if i := strings.IndexByte(lang, '-'); i > 0 {
 		lang = lang[:i]
-	}
-	if strings.EqualFold(lang, "auto") {
-		return ""
 	}
 	return strings.ToLower(lang)
 }

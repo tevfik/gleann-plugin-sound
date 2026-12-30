@@ -105,7 +105,7 @@ func TestSpeakersToggleMatchPersists(t *testing.T) {
 }
 
 func TestStepThresholdBounds(t *testing.T) {
-	prefs := config.Settings()
+	prefs := config.SettingsFor(true)
 	c := &config.Config{DictateSpeakerThreshold: 0.80}
 	if _ = prefs.Step(c, keyThreshold, +1); c.DictateThreshold() != 0.80 {
 		t.Errorf("upper bound: %.2f", c.DictateThreshold())

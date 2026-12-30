@@ -5,9 +5,11 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/tevfik/gleann-plugin-sound/internal/buildinfo"
 	"github.com/tevfik/gleann/modules/settings"
 )
 
@@ -15,8 +17,10 @@ import (
 // equal; this package cannot import speaker).
 const DefaultSpeakerThreshold = 0.35
 
+// DefaultHotkey is the push-to-talk key when none is configured.
+const DefaultHotkey = "ctrl+shift+space"
+
 var (
-	langRe      = regexp.MustCompile(`^[a-z]{2,3}$`)
 	hotkeyModRe = regexp.MustCompile(`^(ctrl|control|alt|option|shift|super|win|cmd|meta)$`)
 	hotkeyKeyRe = regexp.MustCompile(`^([a-z0-9]|f[1-9]|f1[0-2]|space|return|enter|escape|esc|tab)$`)
 )
@@ -40,10 +44,28 @@ func CheckHotkey(s string) error {
 	return nil
 }
 
-// Settings lists every user-editable setting once. The web form (GET/PUT
-// /settings), the TUI menus and their validation all come from it, so a new
-// setting added here appears everywhere.
-func Settings() *settings.Registry[Config] {
+// desktopSettings belong to the commands only the desktop build has (dictate,
+// listen).
+var desktopSettings = []string{"audio_source", "hotkey", "output_dir", "dictate_speaker_match", "dictate_speaker_threshold"}
+
+// Settings lists every user-editable setting of this build once. The web form
+// (GET/PUT /settings), the TUI menus and their validation all come from it, so
+// a new setting added here appears everywhere.
+func Settings() *settings.Registry[Config] { return SettingsFor(buildinfo.Desktop) }
+
+// SettingsFor is Settings for the desktop or the server build. What the server
+// build has no use for is not offered there; sound.json keeps its values.
+func SettingsFor(desktop bool) *settings.Registry[Config] {
+	reg := allSettings()
+	if !desktop {
+		reg.Note = "Saved to ~/.gleann/sound.json. Restart plugin-serve to apply."
+		reg.Internal = append(reg.Internal, desktopSettings...)
+		reg.Fields = slices.DeleteFunc(reg.Fields, func(f settings.Field[Config]) bool { return slices.Contains(desktopSettings, f.Key) })
+	}
+	return reg
+}
+
+func allSettings() *settings.Registry[Config] {
 	return &settings.Registry[Config]{
 		Title:      "gleann-plugin-sound",
 		ModelsPath: "/models",
@@ -69,23 +91,16 @@ func Settings() *settings.Registry[Config] {
 		},
 		Fields: []settings.Field[Config]{
 			{Key: "language", Label: "Language", Type: settings.Select, Group: "Recognition", AllowCustom: true,
-				Help: "Language of the speech. Auto-detect is slower and less accurate for streaming.",
-				Options: settings.Opts("", "Auto-detect", "tr", "Türkçe", "en", "English", "de", "Deutsch", "fr", "Français",
-					"es", "Español", "it", "Italiano", "pt", "Português", "nl", "Nederlands", "ru", "Русский",
-					"ar", "العربية", "ja", "日本語", "zh", "中文"),
-				Bind: func(c *Config) any { return &c.Language },
-				Check: func(_ *Config, v any) (any, error) {
-					if s := v.(string); s != "" && !langRe.MatchString(s) {
-						return nil, fmt.Errorf("must be empty (auto) or a language code like tr, en")
-					}
-					return v, nil
-				}},
+				Help:    "Language of the speech. Several codes (tr,en) or auto are heard from the recording, which is less accurate; live text takes several as auto.",
+				Options: Languages,
+				Bind:    func(c *Config) any { return &c.Language },
+				Check:   func(_ *Config, v any) (any, error) { return CheckLanguage(v.(string)) }},
 			{Key: "backend", Label: "Backend", Type: settings.Select, Group: "Recognition", Default: DefaultBackend,
 				Help:    "tc runs a GGUF model on this machine (needs gleann-asr-helper); openai sends audio to a server you run (see Remote server).",
 				Options: settings.Opts("tc", "On this machine (GGUF, via helper)", "openai", "OpenAI-compatible server (remote)"),
 				Bind:    func(c *Config) any { return &c.Backend }},
 			{Key: "default_model", Label: "Model", Type: settings.Select, Group: "Recognition", AllowCustom: true,
-				Help:        "A downloaded model, or Custom… for a GGUF file elsewhere. Download more from Setup -> Models & Downloads.",
+				Help:        "A downloaded model, or the path of a GGUF file elsewhere (Custom… in the web form). 'models download' and Setup get more.",
 				OptionsFrom: func(c *Config) ([]settings.Option, error) { return installedModels(c, false), nil },
 				Bind:        func(c *Config) any { return &c.DefaultModel },
 				Check: func(_ *Config, v any) (any, error) {
@@ -95,7 +110,7 @@ func Settings() *settings.Registry[Config] {
 					return existingPath(v.(string))
 				}},
 			{Key: "refine_model", Label: "Refine model", Type: settings.Select, Group: "Recognition", AllowCustom: true,
-				Help:        "Qwen3-ASR GGUF that re-transcribes finished utterances more accurately in the background (live backends only).",
+				Help:        "Qwen3-ASR GGUF that re-transcribes finished utterances more accurately in the background (only with the tc backend).",
 				Options:     settings.Opts("", "Off"),
 				OptionsFrom: func(c *Config) ([]settings.Option, error) { return installedModels(c, true), nil },
 				Bind:        func(c *Config) any { return &c.RefineModel },
@@ -136,7 +151,7 @@ func Settings() *settings.Registry[Config] {
 				Help:    "What 'listen' captures: the microphone, the speaker output (meetings played on this machine) or both.",
 				Options: settings.Opts("mic", "Microphone", "speaker", "Speaker output (loopback)", "both", "Both"),
 				Bind:    func(c *Config) any { return &c.AudioSource }},
-			{Key: "hotkey", Label: "Dictation hotkey", Type: settings.Text, Group: "Dictation",
+			{Key: "hotkey", Label: "Dictation hotkey", Type: settings.Text, Group: "Dictation", Default: DefaultHotkey,
 				Help: "Push-to-talk key combination, e.g. ctrl+shift+space.",
 				Bind: func(c *Config) any { return &c.Hotkey },
 				Check: func(_ *Config, v any) (any, error) {
@@ -147,7 +162,7 @@ func Settings() *settings.Registry[Config] {
 					return s, CheckHotkey(s)
 				}},
 			{Key: "output_dir", Label: "Output directory", Type: settings.Path, Group: "Output",
-				Help: "Where 'transcribe' and 'listen' write results.", Bind: func(c *Config) any { return &c.OutputDir }},
+				Help: "Where Listen of the menu saves its transcripts, one .txt per run. The commands take --output instead.", Bind: func(c *Config) any { return &c.OutputDir }},
 			{Key: "speaker_model", Label: "Speaker model", Type: settings.Path, Group: "Speakers",
 				Help:  "TitaNet ONNX file that tells voices apart. Empty = ~/.gleann/models/nemo_en_titanet_small.onnx.",
 				Bind:  func(c *Config) any { return &c.SpeakerModel },

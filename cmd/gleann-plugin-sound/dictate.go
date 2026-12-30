@@ -197,8 +197,8 @@ Press Ctrl+C to exit.`,
 		},
 	}
 
-	cmd.Flags().StringVar(&hotkeyStr, "key", "ctrl+alt+space",
-		"Global hotkey, modifiers + key (e.g. ctrl+shift+space, alt+d, f9). Default: hotkey in sound.json, else ctrl+alt+space")
+	cmd.Flags().StringVar(&hotkeyStr, "key", config.DefaultHotkey,
+		"Global hotkey, modifiers + key (e.g. ctrl+alt+space, alt+d, f9). Default: hotkey in sound.json, else "+config.DefaultHotkey)
 	cmd.Flags().StringVar(&refineFlag, "refine-model", "",
 		"GGUF model (Qwen3-ASR) that checks each utterance before it is typed: far more accurate, text appears after each pause instead of word by word. Default: refine_model in sound.json; --refine-model=off types live words immediately")
 	cmd.Flags().String("model", "",

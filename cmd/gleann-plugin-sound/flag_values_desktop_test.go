@@ -47,7 +47,7 @@ func TestHotkeyFlagBeatsTheConfig(t *testing.T) {
 		want string
 	}{
 		{nil, "f9"},
-		{[]string{"--key", "ctrl+alt+space"}, "ctrl+alt+space"}, // also the flag's default
+		{[]string{"--key", config.DefaultHotkey}, config.DefaultHotkey}, // also the flag's default
 		{[]string{"--key", "f10"}, "f10"},
 	} {
 		cmd := newDictateCmd()

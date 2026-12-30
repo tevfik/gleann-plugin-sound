@@ -317,7 +317,7 @@ Press Ctrl+C to stop.`,
 	cmd.Flags().StringVar(&refineModel, "refine-model", "",
 		"GGUF model (e.g. Qwen3-ASR-1.7B-Q8_0.gguf) that re-transcribes each finished utterance in the background; arrives as \"refined\":true lines")
 	cmd.Flags().BoolVar(&partials, "partials", false,
-		"Also print provisional lines (\"partial\":true) while an utterance is still being spoken (tc, nemotron)")
+		"Also print provisional lines (\"partial\":true) while an utterance is still being spoken (models that stream: Nemotron)")
 
 	return cmd
 }

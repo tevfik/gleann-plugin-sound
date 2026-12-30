@@ -25,10 +25,10 @@ import (
 type Config struct {
 	// Model settings.
 	DefaultModel string `json:"default_model"`      // e.g. "~/.gleann/models/whisper-small-Q8_0.gguf"
-	Language     string `json:"language,omitempty"` // e.g. "tr", "" = auto-detect
+	Language     string `json:"language,omitempty"` // e.g. "tr" or "tr,en", "" = auto-detect
 
 	// Hotkey settings (dictate mode).
-	Hotkey string `json:"hotkey,omitempty"` // e.g. "ctrl+shift+space"
+	Hotkey string `json:"hotkey,omitempty"` // e.g. "ctrl+alt+d", "" = DefaultHotkey
 
 	// Installed models metadata.
 	Models []ModelEntry `json:"models,omitempty"`
@@ -92,7 +92,7 @@ type Config struct {
 	// (names, jargon): {"gılan": "gleann"}. Keys with spaces match phrases.
 	Corrections map[string]string `json:"corrections,omitempty"`
 
-	// Output directory for transcription results.
+	// Output directory for the transcripts of Listen in the TUI menu.
 	OutputDir string `json:"output_dir,omitempty"` // e.g. "~/transcriptions"
 
 	// Install state.
@@ -255,6 +255,13 @@ func Load() *Config {
 		}
 	}
 	return cfg
+}
+
+// Check reports why sound.json exists but cannot be used (nil for a missing
+// one); saving refuses to overwrite such a file.
+func Check() error {
+	_, err := readFile()
+	return err
 }
 
 // loadFile reads sound.json as it is, without expanding paths; nil when it is

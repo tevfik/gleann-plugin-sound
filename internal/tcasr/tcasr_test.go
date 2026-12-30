@@ -45,9 +45,15 @@ func norm(s string) string {
 }
 
 func TestLocale(t *testing.T) {
-	for in, want := range map[string]string{"tr": "tr-TR", "TR": "tr-TR", "en-GB": "en-GB", "": "auto", "auto": "auto", "xx": "xx"} {
+	for in, want := range map[string]string{"tr": "tr-TR", "TR": "tr-TR", "en-GB": "en-GB", "": "auto", "auto": "auto", "xx": "xx",
+		"pt-br": "pt-BR", "tr,en": "auto"} {
 		if got := Locale(in); got != want {
 			t.Errorf("Locale(%q) = %q, want %q", in, got, want)
+		}
+	}
+	for in, want := range map[string]string{"tr": "tr", "tr-TR": "tr", "auto": "", "tr,en": "", "pt-BR,en": ""} {
+		if got := offlineLang(in); got != want {
+			t.Errorf("offlineLang(%q) = %q, want %q", in, got, want)
 		}
 	}
 }

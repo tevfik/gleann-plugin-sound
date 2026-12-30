@@ -8,7 +8,7 @@ func TestReadingTextHasEveryLanguageAndFallsBack(t *testing.T) {
 			t.Errorf("%s text too short to fill ~20 s", l)
 		}
 	}
-	if ReadingText("de") != ReadingText("en") || NormalizeLanguage("") != "en" {
+	if ReadingText("de") != ReadingText("en") || NormalizeLanguage("") != "en" || NormalizeLanguage("tr,en") != "tr" {
 		t.Error("unknown languages should read the English text")
 	}
 	if ReadingText("tr") == ReadingText("en") {

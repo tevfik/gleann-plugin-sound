@@ -19,8 +19,72 @@ import (
 // A value added to Config must be given a settings field (so the web form and
 // the TUI can edit it) or be listed as internal on purpose.
 func TestEveryConfigValueIsASettingOrInternal(t *testing.T) {
-	if missing := config.Settings().Uncovered(); len(missing) > 0 {
-		t.Errorf("config keys without a settings field: %v (add a field to Settings or list them in Internal)", missing)
+	for _, desktop := range []bool{true, false} {
+		if missing := config.SettingsFor(desktop).Uncovered(); len(missing) > 0 {
+			t.Errorf("config keys without a settings field: %v (add a field to Settings or list them in Internal)", missing)
+		}
+	}
+}
+
+// The server build has no microphone, hotkey or keyboard, so it offers no
+// setting for them, but keeps the values another build stored.
+func TestServerBuildLeavesOutDesktopSettings(t *testing.T) {
+	server, desktop := config.SettingsFor(false), config.SettingsFor(true)
+	for _, k := range []string{"audio_source", "hotkey", "output_dir", "dictate_speaker_match", "dictate_speaker_threshold"} {
+		if _, ok := server.Field(k); ok {
+			t.Errorf("the server build offers %s", k)
+		}
+		if _, ok := desktop.Field(k); !ok {
+			t.Errorf("the desktop build lacks %s", k)
+		}
+	}
+	if strings.Contains(server.Note, "dictate") {
+		t.Errorf("note: %s", server.Note)
+	}
+	stored := config.Config{Hotkey: "f9", AudioSource: "both", OutputDir: "/out", DictateSpeakerMatch: true}
+	homeWithConfig(t, &stored)
+	c, err := server.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := server.Set(c, "language", "tr"); err != nil {
+		t.Fatal(err)
+	}
+	if err := server.Save(c); err != nil {
+		t.Fatal(err)
+	}
+	if c = config.Load(); c.Language != "tr" || c.Hotkey != "f9" || c.AudioSource != "both" || c.OutputDir != "/out" || !c.DictateSpeakerMatch {
+		t.Errorf("saving lost a value: %+v", c)
+	}
+}
+
+func TestLanguageSetting(t *testing.T) {
+	r, c := config.Settings(), &config.Config{}
+	for in, want := range map[string]string{"TR": "tr", "tr, en,tr": "tr,en", "yue": "yue", "pt_BR": "pt-br", "auto": "", "": "", "tr,auto": ""} {
+		if err := r.Set(c, "language", in); err != nil || c.Language != want {
+			t.Errorf("language %q: stored %q (%v), want %q", in, c.Language, err, want)
+		}
+	}
+	for _, in := range []string{"turkish", "t", "tr;en", "tr,", "tr-"} {
+		if err := r.Set(c, "language", in); err == nil {
+			t.Errorf("language %q was accepted as %q", in, c.Language)
+		}
+	}
+	for in, want := range map[string]string{"": "Auto-detect", "ko": "한국어", "fi": "Finnish", "tr,fi": "Türkçe, Finnish", "xx": "xx"} {
+		if got := config.LanguageLabel(in); got != want {
+			t.Errorf("LanguageLabel(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// One hotkey is the default everywhere, and it is shown as such.
+func TestDefaultHotkey(t *testing.T) {
+	r, c := config.SettingsFor(true), &config.Config{}
+	if err := config.CheckHotkey(config.DefaultHotkey); err != nil {
+		t.Error(err)
+	}
+	if got := r.Display(c, "hotkey"); got != config.DefaultHotkey || !r.IsDefault(c, "hotkey") {
+		t.Errorf("without a hotkey the menu shows %q", got)
 	}
 }
 
@@ -88,7 +152,7 @@ func TestSpeakerMethodSettings(t *testing.T) {
 }
 
 func TestDictateThresholdStepsThroughTheRegistry(t *testing.T) {
-	r, c := config.Settings(), &config.Config{}
+	r, c := config.SettingsFor(true), &config.Config{}
 	if r.Visible(c, "dictate_speaker_threshold") {
 		t.Error("threshold shown while only-my-voice is off")
 	}

@@ -19,6 +19,7 @@ func pressSettings(m tea.Model, keys ...tea.KeyMsg) SettingsModel {
 
 func settingsAt(t *testing.T, cfg *config.Config, key string) SettingsModel {
 	t.Helper()
+	build(t, true)
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	if err := config.Save(cfg); err != nil {

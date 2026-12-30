@@ -990,6 +990,8 @@ language, backend, model, refine model, idle stop of the refine model, audio sou
 directory, speaker threshold, the speaker labelling method of files and whether speaker names show their match score. `plugin-serve` describes the form itself (`GET /settings`) and saves it
 (`PUT /settings`, all-or-nothing validation, written to `~/.gleann/sound.json`); gleann starts the
 plugin if it is not running and proxies both calls as `/api/plugins/gleann-plugin-sound/settings`.
+The server build leaves out the settings of dictation and `listen` (audio source, hotkey, output directory, "only my
+voice"); values already in `sound.json` stay.
 Changes apply after restarting `plugin-serve` and the dictate service. Off loopback the
 `--token` is required for `/settings` too. Recording voices still needs the terminal or TUI (browsers
 cannot reach the machine's microphone through this plugin).
@@ -1084,6 +1086,10 @@ Configuration is stored in `~/.gleann/sound.json` and created by the TUI setup w
   "completed": true
 }
 ```
+
+`language` is a code (`tr`, `pt-br`), several (`tr,en`: heard from the recording), or empty for auto-detect. A model that
+types while you speak (Nemotron) and the refine model take one language and hear it themselves when several are given.
+Without `hotkey`, dictation uses `ctrl+shift+space`. `output_dir` is where Listen of the TUI saves its transcripts.
 
 Optional `"corrections"` rewrites words the model gets systematically wrong
 (names, jargon). Matching is case-insensitive and keeps capitalisation and

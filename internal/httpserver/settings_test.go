@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tevfik/gleann-plugin-sound/internal/buildinfo"
 	"github.com/tevfik/gleann-plugin-sound/internal/config"
 	"github.com/tevfik/gleann-plugin-sound/internal/core"
 	"github.com/tevfik/gleann-plugin-sound/internal/remote"
@@ -80,9 +81,14 @@ func TestSettingsGetDescribesFormWithCurrentValues(t *testing.T) {
 	for i, f := range got.Fields {
 		byKey[f.Key] = i
 	}
-	for _, k := range []string{"language", "backend", "default_model", "refine_model", "audio_source", "hotkey", "speaker_threshold"} {
+	for _, k := range []string{"language", "backend", "default_model", "refine_model", "speaker_threshold"} {
 		if _, ok := byKey[k]; !ok {
 			t.Errorf("missing field %s", k)
+		}
+	}
+	for _, k := range []string{"audio_source", "hotkey", "output_dir", "dictate_speaker_match"} {
+		if _, ok := byKey[k]; ok != buildinfo.Desktop {
+			t.Errorf("field %s offered: %v, desktop build: %v", k, ok, buildinfo.Desktop)
 		}
 	}
 	if v := got.Fields[byKey["language"]].Value; v != "tr" {
@@ -95,9 +101,11 @@ func TestSettingsGetDescribesFormWithCurrentValues(t *testing.T) {
 
 func TestSettingsPutSavesAndKeepsOtherConfig(t *testing.T) {
 	ts, _ := settingsServer(t, "")
-	resp := put(t, ts.URL+"/settings", map[string]any{
-		"language": "en", "backend": "tc", "hotkey": "Ctrl+Alt+K", "audio_source": "mic", "speaker_threshold": 0.5,
-	}, "application/json")
+	values, hotkey := map[string]any{"language": "en", "backend": "tc", "speaker_threshold": 0.5}, "ctrl+shift+space"
+	if buildinfo.Desktop {
+		values["hotkey"], values["audio_source"], hotkey = "Ctrl+Alt+K", "mic", "ctrl+alt+k"
+	}
+	resp := put(t, ts.URL+"/settings", values, "application/json")
 	if resp.StatusCode != 200 {
 		t.Fatalf("PUT status %d", resp.StatusCode)
 	}
@@ -106,12 +114,12 @@ func TestSettingsPutSavesAndKeepsOtherConfig(t *testing.T) {
 		RestartRequired bool `json:"restart_required"`
 	}
 	_ = json.NewDecoder(resp.Body).Decode(&out)
-	if len(out.Saved) != 5 || !out.RestartRequired {
+	if len(out.Saved) != len(values) || !out.RestartRequired {
 		t.Errorf("response = %+v", out)
 	}
 	cfg := config.Load()
 	// tc and mic are the defaults, stored as "" so a later default applies.
-	if cfg.Language != "en" || cfg.Backend != "" || cfg.Hotkey != "ctrl+alt+k" || cfg.AudioSource != "" || cfg.SpeakerThreshold != 0.5 {
+	if cfg.Language != "en" || cfg.Backend != "" || cfg.Hotkey != hotkey || cfg.AudioSource != "" || cfg.SpeakerThreshold != 0.5 {
 		t.Errorf("config not updated: %+v", cfg)
 	}
 	if cfg.InstallPath != "/keep/me" || !cfg.Completed || len(cfg.Models) != 1 {
