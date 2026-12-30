@@ -10,6 +10,7 @@ Audio is processed **locally** by default — no cloud APIs required. The option
 ## Key Features
 
 - **Two Backends** — `tc` runs a GGUF model on this machine in the `gleann-asr-helper` sidecar (Nemotron 3.5 streaming types while you speak; Whisper, Qwen3-ASR and the other models transcribe.cpp loads answer after each pause); `openai` sends VAD-cut speech to any server with `POST /v1/audio/transcriptions` (vLLM, Speaches, OpenVINO model server, OpenAI) and is the only backend that sends audio off the machine. Selectable via `--backend`, `sound.json` or the TUI
+- **Two Builds** — a pure-Go server build for a machine without a desktop, and a desktop build with dictation and the live microphone (see [Two builds](#two-builds-server-and-desktop))
 - **Execution Modes** — File transcription, live streaming, voice dictation, plugin server (HTTP + live WebSocket), speaker enrolment, interactive TUI, diagnostic test
 - **Push-to-Talk Dictation** — Global hotkey captures speech and injects text as keystrokes
 - **Refiner** — a second, more accurate model (Qwen3-ASR) re-checks each finished utterance
@@ -49,6 +50,25 @@ Audio is processed **locally** by default — no cloud APIs required. The option
 └──────────────────────────────────────────────────────────┘
 ```
 
+## Two builds: server and desktop
+
+The plugin comes in two builds. `gleann-plugin-sound version` says which one is running.
+
+| | Server build | Desktop build |
+|---|---|---|
+| For | a machine that transcribes for other programs: `gleann index build`, `plugin-serve` (`/convert`, the live WebSocket), `transcribe` | the machine you sit at: everything the server build has, plus `listen`, `dictate`, `daemon`, `devices`, `test`, `evaluate` and `speakers record` |
+| Needs to run | nothing of the machine but its CPU: no sound system, no desktop | a sound system; on Linux the X11 libraries (`libx11-6 libxtst6`) |
+| Needs to build | Go only, no C compiler (`CGO_ENABLED=0`) | cgo; on Linux the X11 headers |
+| From source | `make build` (`go build ./cmd/gleann-plugin-sound`) | `make build-desktop` (`go build -tags desktop ./cmd/gleann-plugin-sound`) |
+| Release archive | `gleann-sound-server-<tag>-<os>-<arch>` | `gleann-plugin-sound-<tag>-<os>-<arch>`; on Linux also `gleann-plugin-sound-onnx-…` with speaker names |
+
+- `gleann-plugin-sound update --flavor desktop` turns a server build into the desktop build, `--flavor server` the
+  other way (see [Updating](#updating)).
+- In the server build the desktop commands are still listed; asking for one names the build that has it.
+- [Speaker names](#who-is-speaking) need ONNX Runtime, the `onnx` tag, in either build (`make build-onnx`,
+  `make build-server-onnx`). The Linux server archive of a release has it.
+- `gleann plugin install sound` installs the desktop build: gleann chooses among the `gleann-plugin-sound-*` archives.
+
 ## Quick Start
 
 ### 1. Install Prerequisites
@@ -64,6 +84,8 @@ xcode-select --install
 brew install cmake git curl
 ```
 
+The X11 packages are for the desktop build; the server build needs Go alone (the sidecar needs cmake and OpenBLAS).
+
 Requires **Go 1.27+** and **ffmpeg** (with ffprobe) to transcribe files; live dictation works without it. `gleann-plugin-sound deps` checks for it and prints the command that installs it on your system.
 
 > **CPU Real-Time Factor (RTF) & Memory Pressure:** On CPU-only hosts, offline GGUF refiner models (`Qwen3-ASR-0.6B-Q8_0`) typically run around **0.4–1.0× RTF** on desktop x86_64 CPUs and **2.0–4.0× RTF** on low-power ARM64 cores when model weights stay resident in RAM. Under tight memory pressure alongside a large resident LLM, mmapped GGUF weights may be evicted from the page cache and trigger major page faults; set `GLEANN_SOUND_MLOCK=1` (with sufficient `RLIMIT_MEMLOCK`) to lock `gleann-asr-helper` weights in memory, and inspect `elapsed_ms` (`total`, `decode`, `transcribe`) in `/convert` responses to diagnose latency.
@@ -74,11 +96,15 @@ Requires **Go 1.27+** and **ffmpeg** (with ffprobe) to transcribe files; live di
 git clone https://github.com/tevfik/gleann-plugin-sound.git
 cd gleann-plugin-sound
 
-# Build gleann-plugin-sound
-make build
+# Build gleann-plugin-sound: the desktop build (dictation, live microphone)
+make build-desktop
 
 # Or with ONNX Runtime: adds speaker names (who is speaking)
 make build-onnx
+
+# Or the server build (build/gleann-plugin-sound-server): files and streams
+# for other programs, no desktop needed
+make build
 
 # Build the sidecar that runs the models (transcribe.cpp, a few minutes);
 # it is installed to ~/.local/bin. Releases carry it for Linux.
@@ -89,7 +115,8 @@ make asr-helper
 ./build/gleann-plugin-sound models download nemotron-3.5-asr-q8-gguf   # live words, 716 MB
 ```
 
-`make install-user` does the first three steps and installs both programs into `~/.local/bin`.
+`make install-user` builds the desktop build with speaker names and the sidecar, and installs both programs into
+`~/.local/bin`.
 
 Local transcription needs the sidecar, which is built and released for Linux (x86_64 and arm64). On macOS
 and Windows the plugin runs with the `openai` backend (a server you run) until the sidecar is built there.
@@ -171,18 +198,18 @@ first with `gleann-plugin-sound daemon remove` or
 
 ## Linux arm64 (Raspberry Pi, AWS Graviton, Apple Silicon VMs)
 
-The plugin runs natively on `linux/arm64`; releases ship `linux-arm64` archives for both
-builds (plain and onnx) and for `gleann-asr-helper`. Nothing is
+The plugin runs natively on `linux/arm64`; releases ship `linux-arm64` archives for the server
+build, the desktop build (with and without speaker names) and `gleann-asr-helper`. Nothing is
 x86-specific: ONNX Runtime is fetched as `onnxruntime-linux-aarch64`, and ggml uses NEON.
 
 What the target machine needs:
 
 | Component | Package / source |
 |---|---|
-| Microphone capture | ALSA or PulseAudio runtime (`libasound2`, `libpulse0`) |
-| Typing into other apps (dictation) | X11 only: `libx11-6 libxtst6 libxinerama1` (Wayland: transcription and the HTTP server work, key injection does not) |
+| Microphone capture (desktop build) | ALSA or PulseAudio runtime (`libasound2`, `libpulse0`) |
+| Typing into other apps (dictation, desktop build) | X11 only: `libx11-6 libxtst6 libxinerama1` (Wayland: transcription and the HTTP server work, key injection does not) |
 | Local models (`tc` backend) | `gleann-asr-helper`: fetched by `install`, `update` and `models download --default`, or with `gleann-plugin-sound helper install` (OpenBLAS is linked in, nothing else to install) |
-| Speaker names (onnx build) | nothing: ONNX Runtime is downloaded on first use |
+| Speaker names (onnx builds) | nothing: ONNX Runtime is downloaded on first use |
 | File decoding | `ffmpeg` |
 
 To build on arm64 yourself, run the same commands as on x86 (`make build-onnx`,
@@ -200,12 +227,15 @@ on other CPUs than the build machine.
 | **Plugin Serve** | `gleann-plugin-sound plugin-serve` | HTTP server for `gleann index build` (`/convert`) plus the live WebSocket (`/live`) |
 | **Install** | `gleann-plugin-sound install` | Register as a gleann plugin |
 | **Speakers** | `gleann-plugin-sound speakers record\|enroll\|list\|remove\|test` | Enrol voices (record from the mic or from files) so meetings are transcribed with names |
-| **Update** | `gleann-plugin-sound update [--check] [--force]` | Replace this binary with the latest GitHub release of the same build flavour |
+| **Update** | `gleann-plugin-sound update [--check] [--force] [--flavor server\|desktop]` | Replace this binary with the latest GitHub release of the same build, or switch builds |
 | **Live client** | `gleann-plugin-sound live-client` | Stream a file to a `/live` endpoint (protocol test client) |
 | **TUI** | `gleann-plugin-sound tui` | Interactive setup, install, daemon management, and diagnostics |
 | **Test** | `gleann-plugin-sound test` | Diagnostic: mic, hotkey, speech recognition, keyboard |
 | **Devices** | `gleann-plugin-sound devices` | List audio capture/playback devices |
 | **Benchmark / Evaluate** | `gleann-plugin-sound benchmark`, `evaluate` | Real-time factor on a file; interactive WER/CER measurement |
+
+Listen, Dictate, Daemon, Test, Devices, `evaluate` and `speakers record` are in the
+[desktop build](#two-builds-server-and-desktop) only.
 
 Run `gleann-plugin-sound <command> --help` for the flags of each command.
 
@@ -651,11 +681,11 @@ pick the wrong language for short clips (Turkish heard as Hungarian), so set it 
 ### Quick setup
 
 ```bash
-# 1. Build (if not already done)
+# 1. Build (if not already done): the server build is all gleann needs
 make build
 
 # 2. Register as a gleann plugin
-./build/gleann-plugin-sound install
+./build/gleann-plugin-sound-server install
 
 # 3. Done! gleann build now transcribes audio files automatically
 gleann build my-vault --docs ~/Documents/
@@ -969,19 +999,34 @@ gleann-plugin-sound update --check    # is there a newer release?
 gleann-plugin-sound update            # download, verify against checksums.txt, replace this binary
 ```
 
-The update installs the release asset of the *same build flavour* as the running binary
-(`plain` or `onnx`, as reported by `update --check`) and never
-substitutes another one, so a `make build-onnx` binary keeps speaker names. When a release
-has no asset for your flavour the command stops and says so: rebuild with `make build-onnx`.
-Binaries of 1.5 and earlier (flavours `stub`, `whisper`, `whisper-onnx`) still find their asset: the plain
-build is published under the `stub` name too, and the onnx build under `whisper-onnx`.
+The update installs the archive of the *same build* as the running binary and never substitutes another
+one: a server build stays a server build, a desktop build keeps dictation, and a build with speaker names
+(`make build-onnx`) keeps them. `update --check` and `version` name the build. When a release has no
+archive for your build the command stops and says so: rebuild from the source tree.
+
+`--flavor` switches builds:
+
+```bash
+gleann-plugin-sound update --flavor desktop   # server build -> desktop build
+gleann-plugin-sound update --flavor server    # desktop build -> server build
+```
+
+| Running build | Archive |
+|---|---|
+| server | `gleann-sound-server-<tag>-<os>-<arch>` (on Linux with speaker names) |
+| desktop | `gleann-plugin-sound-<tag>-<os>-<arch>` |
+| desktop with speaker names (Linux) | `gleann-plugin-sound-onnx-<tag>-linux-<arch>` |
+
+The desktop build kept the archive names it had before there was a server build, so binaries of 1.5 and
+earlier (flavours `stub`, `whisper`, `whisper-onnx`) still find a build with dictation: the desktop build is
+published under the `stub` name too, and the one with speaker names under `whisper-onnx`.
 The `gleann-asr-helper` sidecar follows the binary: a helper of another release, or a missing one, is
 replaced by the helper of the new release (Linux; checked against `checksums.txt` like the binary). A helper
 built from the source tree (`make asr-helper`) answers `dev` to `gleann-asr-helper version` and is left alone,
 as is one named by `GLEANN_ASR_HELPER`. Models, `~/.gleann/sound.json` and enrolled voices are not touched;
 restart `plugin-serve` and the dictate daemon afterwards.
-`gleann plugin update` chooses an asset by its own rule (it prefers any `-onnx-` build) and
-does not know about build flavours, and it does not fetch the sidecar.
+`gleann plugin update` chooses among the `gleann-plugin-sound-*` archives by its own rule (it prefers any
+`-onnx-` build), so it installs a desktop build, and it does not fetch the sidecar.
 
 ## Daemon Management
 
@@ -1072,7 +1117,7 @@ gleann-plugin-sound completion fish > ~/.config/fish/completions/gleann-plugin-s
 
 ## ONNX Runtime (speaker names)
 
-Speech recognition does not use ONNX Runtime. The onnx build (`make build-onnx`, release asset
+Speech recognition does not use ONNX Runtime. The onnx builds (`make build-onnx`, `make build-server-onnx`; release asset
 `gleann-plugin-sound-onnx-…`) uses it for the voice prints behind [speaker names](#who-is-speaking) and for the
 ONNX Silero VAD. No manual setup is needed: the CPU library is downloaded to `~/.gleann/lib/` on first use (or from
 Setup → Models & Downloads).
@@ -1214,15 +1259,15 @@ gleann-plugin-sound/
 ├── internal/
 │   ├── audio/                 # Voice activity detection (Silero, energy)
 │   ├── buildinfo/             # How this binary was built
-│   ├── capture/               # Microphone and loopback capture, mixing of two sources, WAV recording
+│   ├── capture/               # Microphone and loopback capture, mixing of two sources, WAV recording (desktop build)
 │   ├── config/                # Settings, model catalog and downloads
 │   ├── core/                  # Interfaces between the parts, backend registry, language choice
 │   ├── datadir/               # The ~/.gleann directory
 │   ├── evaluate/              # Word and character error rates
 │   ├── fsutil/                # Atomic writes and locks for state files
-│   ├── hotkey/                # Global hotkeys (evdev on Linux, Carbon on macOS, Win32)
+│   ├── hotkey/                # Global hotkeys (evdev on Linux, Carbon on macOS, Win32) (desktop build)
 │   ├── httpserver/            # Plugin server: /convert, /live, settings
-│   ├── keyboard/              # Types the dictated text
+│   ├── keyboard/              # Types the dictated text (desktop build)
 │   ├── ortrt/                 # ONNX Runtime set-up (speaker names, ONNX Silero VAD)
 │   ├── pipeline/              # Live and file transcription: utterances, pieces, speakers
 │   ├── remote/                # Servers with the OpenAI transcription API
@@ -1241,24 +1286,28 @@ gleann-plugin-sound/
 
 | Tag | Effect |
 |-----|--------|
-| _(none)_ | The plain build: both backends (`tc`, `openai`), no speaker names |
-| `onnx` | Links ONNX Runtime: speaker names and the ONNX Silero VAD |
+| _(none)_ | The server build: both backends (`tc`, `openai`), files and streams for other programs. Pure Go |
+| `desktop` | Adds the commands that use a microphone, hotkeys and the keyboard (`internal/capture`, `internal/hotkey`, `internal/keyboard`). Needs cgo |
+| `onnx` | Links ONNX Runtime: speaker names and the ONNX Silero VAD. Needs cgo; combines with `desktop` |
 
 ```bash
-make build          # equivalent to: go build ...
-make build-onnx     # equivalent to: go build -tags onnx ...
-make asr-helper     # the sidecar that runs the models (native/asr-helper/build.sh)
+make build              # go build ...                      -> build/gleann-plugin-sound-server
+make build-desktop      # go build -tags desktop ...        -> build/gleann-plugin-sound
+make build-onnx         # go build -tags desktop,onnx ...   -> build/gleann-plugin-sound-onnx
+make build-server-onnx  # go build -tags onnx ...           -> build/gleann-plugin-sound-server-onnx
+make asr-helper         # the sidecar that runs the models (native/asr-helper/build.sh)
 ```
 
-Release archives are named `gleann-plugin-sound[-onnx]-<tag>-<os>-<arch>.tar.gz` (the plain name is the plain
-build; the same two archives are also published as `-stub-` and `-whisper-onnx-` for `update` of 1.5 and earlier),
-with `gleann-asr-helper-<tag>-linux-<arch>.tar.gz` and a `checksums.txt`; `update` relies on both. A release appears
-only when every build succeeded, complete with its checksums.
+Release archives: `gleann-sound-server-<tag>-<os>-<arch>` is the server build (Linux with speaker names; macOS
+and Windows cross-compiled), `gleann-plugin-sound[-onnx]-<tag>-<os>-<arch>` the desktop build (the same two
+archives are also published as `-stub-` and `-whisper-onnx-` for `update` of 1.5 and earlier), with
+`gleann-asr-helper-<tag>-linux-<arch>.tar.gz` and a `checksums.txt`; `update` relies on both. A release appears only
+when every build succeeded, complete with its checksums.
 
 ## Testing
 
 ```bash
-# Run all tests (no model and no sidecar needed)
+# Run all tests of both builds (no model and no sidecar needed)
 make test
 
 # Tests with coverage report
@@ -1268,7 +1317,7 @@ make test-cover
 go test ./internal/config/ -v
 go test ./internal/tui/ -v
 go test ./internal/audio/ -v
-go test ./internal/hotkey/ -v
+go test -tags desktop ./internal/hotkey/ -v   # desktop packages need the tag
 go test ./internal/pipeline/ -v
 
 # Lint (requires golangci-lint)
@@ -1294,15 +1343,17 @@ make lint
 
 | Target | Description |
 |--------|-------------|
-| `make build` | The plugin (plain build) |
-| `make build-onnx` | The plugin with ONNX Runtime (speaker names) |
+| `make build` | The server build (pure Go) |
+| `make build-desktop` | The desktop build |
+| `make build-onnx` | The desktop build with ONNX Runtime (speaker names) |
+| `make build-server-onnx` | The server build with ONNX Runtime (speaker names) |
 | `make asr-helper` | Build the sidecar that runs the models and install it to `~/.local/bin` |
 | `make silero-model` | Download the ONNX Silero VAD into `models/` |
-| `make test` | Run all tests |
+| `make test` | Run all tests, for the server and the desktop build |
 | `make test-cover` | Tests with coverage report |
-| `make lint` | Run golangci-lint |
+| `make lint` | Run golangci-lint, for the server and the desktop build |
 | `make clean` | Remove build artifacts |
-| `make install-user` | Build the onnx build and the sidecar, install both to `~/.local/bin` |
+| `make install-user` | Build the desktop build with speaker names and the sidecar, install both to `~/.local/bin` |
 | `make install` | Build + install to /usr/local/bin + udev + input group (sidecar to `~/.local/bin`) |
 | `make setup-input` | Setup udev rules and input group only |
 | `make run-dictate` | Build & run dictation mode |

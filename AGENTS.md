@@ -2,23 +2,37 @@
 
 ## Build and test
 
-- The default build needs no build tags: `go build ./cmd/gleann-plugin-sound`. It is not cgo-free: audio capture and
-  keyboard input (malgo, robotgo) need cgo, so keep `CGO_ENABLED=1` and a C toolchain (on Linux the X11 headers; see
-  `.github/workflows/ci.yml`). No speech engine is linked in: a local model runs in the `gleann-asr-helper` sidecar
-  (`native/asr-helper`, C on transcribe.cpp; `make asr-helper`), the `openai` backend asks a server. A release
-  build fetches the helper of its own release (`cmd/gleann-plugin-sound/helper.go`); a build from the source tree
-  (`gleann-asr-helper version` says `dev`) fetches nothing, so tests and development never reach the network for it.
+- Two builds. The default build needs no build tags and no cgo: `CGO_ENABLED=0 go build ./cmd/gleann-plugin-sound`
+  is the **server build** (files and streams for other programs; `make build`). It must stay pure Go: nothing it
+  compiles may import a cgo package, and CI builds, tests and cross-compiles it with `CGO_ENABLED=0` on a runner
+  without the X11 headers. `-tags desktop` is the **desktop build** (`make build-desktop`): the server build plus the
+  commands that use a sound device, hotkeys and the keyboard. What only the desktop build has carries
+  `//go:build desktop`: the packages `internal/capture`, `internal/hotkey` and `internal/keyboard` (malgo, robotgo:
+  cgo, on Linux the X11 headers; see `.github/workflows/ci.yml`) and the command files that use them
+  (`cmd/gleann-plugin-sound/desktop_on.go` lists the commands, `desktop_off.go` their stand-ins in the server build).
+  A test of desktop code needs the tag too. `internal/buildinfo` says which build is running.
+  - No speech engine is linked in: a local model runs in the `gleann-asr-helper` sidecar (`native/asr-helper`, C on
+    transcribe.cpp; `make asr-helper`), the `openai` backend asks a server. A release build fetches the helper of its
+    own release (`cmd/gleann-plugin-sound/helper.go`); a build from the source tree (`gleann-asr-helper version` says
+    `dev`) fetches nothing, so tests and development never reach the network for it.
   - `-tags onnx` adds ONNX Runtime for speaker embeddings and the ONNX Silero VAD (the files without it are the
-    stubs); needs cgo at build time and the ONNX Runtime library at run time (`ORT_LIB_PATH` points to it).
+    stubs) to either build; needs cgo at build time and the ONNX Runtime library at run time (`ORT_LIB_PATH` points
+    to it).
   - Other `//go:build` lines are platform guards (`linux`, `darwin`, `windows`, `unix`).
-- Before committing: `gofmt -w`, `go vet ./...` (also with `-tags onnx`), and the linter CI runs
-  (`golangci-lint run ./...`). CI tests: `go test -race ./...` and `go test -tags onnx ./internal/audio/... ./internal/speaker/... ./cmd/...`.
+  - Release archive names are a contract with installations in the field (`scripts/release-checksums.sh`):
+    `gleann-plugin-sound-*` is the desktop build, because `update` of 1.5 and earlier and gleann's installer choose
+    among those names; the server build is `gleann-sound-server-*`.
+- Before committing: `gofmt -w`, `go vet ./...` (also with `-tags desktop`, `-tags onnx` and `-tags desktop,onnx`),
+  and the linter CI runs, for both builds (`golangci-lint run ./...` and
+  `golangci-lint run --build-tags desktop ./...`). CI tests: `CGO_ENABLED=0 go test ./...`,
+  `go test -race -tags desktop ./...` and
+  `go test -tags desktop,onnx ./internal/audio/... ./internal/speaker/... ./cmd/...`.
 - Run tests with a throw-away HOME and a memory cap (a test once exhausted a machine; tests must never see the real
   `~/.gleann`):
 
   ```bash
   HOME=$(mktemp -d) GOMODCACHE=$(go env GOMODCACHE) GOCACHE=$(go env GOCACHE) \
-    systemd-run --user --scope -q -p MemoryMax=8G -p MemorySwapMax=0 go test ./...
+    systemd-run --user --scope -q -p MemoryMax=8G -p MemorySwapMax=0 go test -tags desktop ./...
   ```
 
   Evaluate `go env` before HOME is replaced, as above. `systemd-run` exists on Linux only; elsewhere drop it and keep

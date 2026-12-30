@@ -4,6 +4,25 @@
 
 ### Added
 
+- **A server build.** The plugin now comes in two builds. The server build transcribes files and streams for other
+  programs (`plugin-serve`, `transcribe`, the live WebSocket) and uses nothing of the machine but its CPU: it is pure
+  Go, needs no C compiler to build (`make build`, a plain `go build`) and no sound system or X11 library to run, so it
+  starts on a machine without a desktop. The desktop build (`make build-desktop`, build tag `desktop`) is the server
+  build plus `listen`, `dictate`, `daemon`, `devices`, `test`, `evaluate` and `speakers record`. In the server build
+  these commands are still listed and name the build that has them; its terminal UI leaves out dictation, the hotkey,
+  the audio source, the input group and the dictate daemon.
+  - Releases: `gleann-sound-server-<tag>-<os>-<arch>` is the server build (Linux x86_64 and arm64 with speaker names;
+    macOS arm64 and Windows cross-compiled, so they do not wait for a macOS runner). The desktop build keeps its
+    archive names (`gleann-plugin-sound-<tag>-…`, `-onnx-` with speaker names), so every installation made so far,
+    and `gleann plugin install`, keeps getting a build with dictation.
+  - `gleann-plugin-sound update --flavor desktop` turns a server build into the desktop build, `--flavor server` the
+    other way; without the flag `update` stays with the running build. `version` names the build
+    (`… (server build, speaker names)`).
+  - From source the default changed: `go build ./cmd/gleann-plugin-sound` and `make build` give the server build
+    (`build/gleann-plugin-sound-server`); the build with dictation is `make build-desktop`. `make install` and
+    `make install-user` install the desktop build with speaker names, as before.
+  - The capture code moved from `internal/audio` to `internal/capture`; `internal/audio` keeps voice activity
+    detection.
 - **`tc` runs any transcribe.cpp model.** The backend asks `gleann-asr-helper` what a GGUF model can do: one that
   streams (Nemotron) works as before, every other one (Whisper, Qwen3-ASR, ...) gets the audio in pieces cut at pauses,
   the way the `openai` backend sends them to a server: files with speaker names and corrections, live text after each
@@ -47,11 +66,11 @@
     (`models download silero-vad-gguf`, part of `--default`).
   - The sliding-window live pipeline and the batch mode of `dictate`, which only these engines used, are gone with
     them: `listen` and `dictate` run on the live path both backends have.
-  - Build flavours are `plain` and `onnx` (speaker names). `update` of an older `whisper` or `stub` binary gets the
-    plain build, of a `whisper-onnx` binary the onnx build: both are published under the old names too.
+  - `update` of an older `whisper` or `stub` binary gets the desktop build, of a `whisper-onnx` binary the desktop
+    build with speaker names: both are published under the old names too.
   - Makefile: `whisper-setup`, `whisper-model`, `whisper-build`, `test-whisper`, `onnx-model`, `build-all`,
-    `build-stub`, `run-dictate-onnx` and `run-dictate-nemotron` are gone; `make build` is the plain build and
-    `make install-user` builds and installs the onnx build and the helper. `test/benchmark.sh` and
+    `build-stub`, `run-dictate-onnx` and `run-dictate-nemotron` are gone; `make install-user` builds and installs
+    the desktop build with speaker names and the helper. `test/benchmark.sh` and
     `test/benchmark_asr.go`, which measured the ONNX Nemotron engine, are removed.
 
 ### Changed
