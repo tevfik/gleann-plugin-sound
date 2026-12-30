@@ -401,3 +401,36 @@ func TestRefreshKeepsWhatTheUserSet(t *testing.T) {
 		t.Errorf("version or file types are old: %s", data)
 	}
 }
+
+func TestUninstallRemovesOnlyItsOwnEntry(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "plugins.json")
+	if removed, err := uninstallPlugin(path); removed || err != nil {
+		t.Errorf("without a registry: %v %v", removed, err)
+	}
+	if _, err := os.Stat(path); err == nil {
+		t.Error("uninstall created a registry")
+	}
+	if err := os.WriteFile(path, []byte(`{"note":"keep","plugins":[
+	 {"name":"gleann-plugin-docs","url":"http://localhost:8765","token":"t"},
+	 {"name":"gleann-plugin-sound","url":"http://localhost:8767"},{"name":"gleann-sound"}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if removed, err := uninstallPlugin(path); !removed || err != nil {
+		t.Fatalf("removed %v, %v", removed, err)
+	}
+	data, _ := os.ReadFile(path)
+	if s := string(data); strings.Contains(s, "sound") || !strings.Contains(s, `"token": "t"`) || !strings.Contains(s, `"note": "keep"`) {
+		t.Errorf("registry:\n%s", s)
+	}
+	if removed, _ := uninstallPlugin(path); removed {
+		t.Error("a second uninstall found an entry")
+	}
+
+	_ = os.WriteFile(path, []byte("{bad"), 0o600)
+	if _, err := uninstallPlugin(path); err == nil {
+		t.Error("a damaged registry was accepted")
+	}
+	if data, _ := os.ReadFile(path); string(data) != "{bad" {
+		t.Errorf("a damaged registry was rewritten: %s", data)
+	}
+}

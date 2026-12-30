@@ -4,11 +4,13 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -54,6 +56,48 @@ func FindModel(name string) *WhisperModel {
 		}
 	}
 	return nil
+}
+
+// RemoveDownloadedModels deletes the installed files of the catalog and the
+// directory of the TinyASR language packs, and takes them out of the model
+// list of sound.json. Everything else in ModelsDir stays: other gleann plugins
+// keep their models there too, and users their own files. It returns the
+// number of files deleted.
+func RemoveDownloadedModels() (int, error) {
+	n := 0
+	remove := func(path string) error {
+		err := os.Remove(path)
+		if err == nil {
+			n++
+		} else if errors.Is(err, os.ErrNotExist) {
+			err = nil
+		}
+		return err
+	}
+	for _, m := range AllAvailableModels() {
+		if err := remove(ModelPath(m.FileName)); err != nil {
+			return n, err
+		}
+	}
+	if ents, err := os.ReadDir(TinyASRPath()); err == nil {
+		n += len(ents)
+	}
+	if err := os.RemoveAll(TinyASRPath()); err != nil {
+		return n, err
+	}
+	cfg := loadFile()
+	if cfg == nil {
+		return n, nil
+	}
+	kept := slices.DeleteFunc(slices.Clone(cfg.Models), func(e ModelEntry) bool {
+		_, err := os.Stat(ExpandPath(e.Path))
+		return errors.Is(err, os.ErrNotExist)
+	})
+	if len(kept) == len(cfg.Models) {
+		return n, nil
+	}
+	cfg.Models = kept
+	return n, Save(cfg)
 }
 
 // DownloadModelWithProgress downloads a WhisperModel with detailed progress updates.

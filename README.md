@@ -227,7 +227,7 @@ on other CPUs than the build machine.
 | **Dictate** | `gleann-plugin-sound dictate` | Push-to-talk; words are typed as you speak (a streaming model), or phrase by phrase |
 | **Daemon** | `gleann-plugin-sound daemon install\|remove\|status` | Run dictation in the background from login |
 | **Plugin Serve** | `gleann-plugin-sound plugin-serve` | HTTP server for `gleann index build` (`/convert`) plus the live WebSocket (`/live`) |
-| **Install** | `gleann-plugin-sound install` | Register as a gleann plugin |
+| **Install** | `gleann-plugin-sound install\|uninstall` | Register as a gleann plugin, or take the entry out again |
 | **Speakers** | `gleann-plugin-sound speakers record\|enroll\|list\|remove\|test` | Enrol voices (record from the mic or from files) so meetings are transcribed with names |
 | **Update** | `gleann-plugin-sound update [--check] [--force] [--flavor server\|desktop]` | Replace this binary with the latest GitHub release of the same build, or switch builds |
 | **Live client** | `gleann-plugin-sound live-client` | Stream a file to a `/live` endpoint (protocol test client) |

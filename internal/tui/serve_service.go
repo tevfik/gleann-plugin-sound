@@ -205,16 +205,22 @@ func (s serveService) installLaunchd(bin string, args []string) error {
 	return nil
 }
 
+// launchdEnv is the EnvironmentVariables entry of a plist ("" when there is
+// nothing to tell the service).
+func launchdEnv() string {
+	dir := configDir()
+	if dir == "" {
+		return ""
+	}
+	return fmt.Sprintf("\t<key>EnvironmentVariables</key>\n\t<dict>\n\t\t<key>%s</key>\n\t\t<string>%s</string>\n\t</dict>\n",
+		datadir.Env, xmlEscape(dir))
+}
+
 // launchdPlist is the text of the LaunchAgent that runs bin with args.
 func (s serveService) launchdPlist(bin string, args []string) string {
 	var progArgs string
 	for _, a := range append([]string{bin}, args...) {
 		progArgs += fmt.Sprintf("\t\t<string>%s</string>\n", xmlEscape(a))
-	}
-	env := ""
-	if dir := configDir(); dir != "" {
-		env = fmt.Sprintf("\t<key>EnvironmentVariables</key>\n\t<dict>\n\t\t<key>%s</key>\n\t\t<string>%s</string>\n\t</dict>\n",
-			datadir.Env, xmlEscape(dir))
 	}
 	return fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -237,7 +243,7 @@ func (s serveService) launchdPlist(bin string, args []string) string {
 	<key>StandardErrorPath</key>
 	<string>/tmp/%s.err</string>
 </dict>
-</plist>`, s.label, progArgs, env, s.unit, s.unit)
+</plist>`, s.label, progArgs, launchdEnv(), s.unit, s.unit)
 }
 
 func (s serveService) removeLaunchd() error {

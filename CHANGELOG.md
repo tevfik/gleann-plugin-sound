@@ -51,6 +51,9 @@
   release, a build from the source tree says `dev` and is never replaced, nor is one named by `GLEANN_ASR_HELPER`.
   `gleann-plugin-sound helper` shows which helper is used. Linux x86_64 and arm64; a build from the source tree
   fetches nothing by itself.
+- `gleann-plugin-sound uninstall` takes the plugin out of gleann's `plugins.json`; other plugins keep their entries. The
+  Install screen has "Register with gleann", the Uninstall screen the entry in `plugins.json` and the background plugin
+  server.
 
 ### Removed
 
@@ -90,6 +93,12 @@
 
 ### Fixed
 
+- **Uninstall no longer deletes what is not ours.** "Remove models" deleted the whole `~/.gleann/models` directory, which
+  gleann and the document plugin use too. It now removes the files of the plugin's own catalogue and the TinyASR packs,
+  and nothing else. The row says what it removes, and the uninstall lists what goes and asks before it begins.
+- Install and Uninstall run after the screen has closed, so `sudo` can ask for its password; before, the prompt was lost
+  behind the screen. ONNX Runtime is offered only by builds that use it.
+- The dictation service keeps `GLEANN_CONFIG_DIR`, so it reads the same settings as the program that installed it.
 - **One repeating piece no longer costs a whole recording.** When an offline model (Qwen3-ASR) began to repeat itself
   on a piece, transcribe.cpp stopped the decode and kept the text up to there, but `gleann-asr-helper` reported it as
   an error and the file pass gave up: a 15-minute recording ended as HTTP 500 after ten minutes of work. The helper now

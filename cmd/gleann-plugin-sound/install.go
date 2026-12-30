@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/spf13/cobra"
 	"github.com/tevfik/gleann-plugin-sound/internal/config"
@@ -207,27 +208,97 @@ func installPlugin(cmd *cobra.Command, port int) error {
 	return nil
 }
 
+// readRegistry reads plugins.json as raw JSON: the whole object and its list
+// of entries, both empty when there is no file yet.
+func readRegistry(path string) (top map[string]json.RawMessage, entries []json.RawMessage, err error) {
+	top = map[string]json.RawMessage{}
+	data, err := os.ReadFile(path)
+	if os.IsNotExist(err) || err == nil && len(data) == 0 {
+		return top, nil, nil
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := json.Unmarshal(data, &top); err != nil {
+		return nil, nil, fmt.Errorf("%s is not valid JSON: %w", path, err)
+	}
+	if raw, ok := top["plugins"]; ok {
+		if err := json.Unmarshal(raw, &entries); err != nil {
+			return nil, nil, fmt.Errorf("the \"plugins\" list in %s is malformed: %w", path, err)
+		}
+	}
+	return top, entries, nil
+}
+
+// writeRegistry puts entries into top and replaces the file.
+func writeRegistry(path string, top map[string]json.RawMessage, entries []json.RawMessage) error {
+	if entries == nil {
+		entries = []json.RawMessage{}
+	}
+	var err error
+	if top["plugins"], err = json.Marshal(entries); err != nil {
+		return err
+	}
+	out, err := json.MarshalIndent(top, "", "  ")
+	if err != nil {
+		return err
+	}
+	return writeFileAtomic(path, out, 0o600)
+}
+
+func newUninstallPluginCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "uninstall",
+		Short: "Remove gleann-plugin-sound from ~/.gleann/plugins.json",
+		Long: `Removes the entry of gleann-plugin-sound from the gleann plugin registry, so
+that gleann no longer starts it or sends it audio files. The other entries stay.
+
+The program, its settings and its models are not touched, and a background
+server goes on running ('gleann-plugin-sound plugin-serve disable' stops it).
+Uninstall in 'gleann-plugin-sound tui' removes those too, as you choose.`,
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			path := filepath.Join(datadir.Dir(), "plugins.json")
+			removed, err := uninstallPlugin(path)
+			switch {
+			case err != nil:
+				return err
+			case removed:
+				fmt.Printf("Plugin 'gleann-plugin-sound' removed from %s\n", path)
+			default:
+				fmt.Printf("Plugin 'gleann-plugin-sound' is not registered in %s\n", path)
+			}
+			return nil
+		},
+	}
+}
+
+// uninstallPlugin removes this plugin's entries (also under its old name) and
+// reports whether there were any.
+func uninstallPlugin(path string) (bool, error) {
+	top, entries, err := readRegistry(path)
+	if err != nil {
+		return false, err
+	}
+	kept := slices.DeleteFunc(slices.Clone(entries), func(raw json.RawMessage) bool {
+		var id struct{ Name string }
+		_ = json.Unmarshal(raw, &id) // an entry that cannot be read is not ours
+		return id.Name == "gleann-plugin-sound" || id.Name == "gleann-sound"
+	})
+	if len(kept) == len(entries) {
+		return false, nil
+	}
+	return true, writeRegistry(path, top, kept)
+}
+
 // refreshPlugin brings the registered entry up to date after this program was
 // replaced: what depends on the version, and nothing the user may have changed.
 // Without an entry it does nothing.
 func refreshPlugin() error {
 	path := filepath.Join(datadir.Dir(), "plugins.json")
-	data, err := os.ReadFile(path)
-	if os.IsNotExist(err) || err == nil && len(data) == 0 {
-		return nil
-	}
+	top, entries, err := readRegistry(path)
 	if err != nil {
 		return err
-	}
-	top := map[string]json.RawMessage{}
-	var entries []json.RawMessage
-	if err := json.Unmarshal(data, &top); err != nil {
-		return fmt.Errorf("%s is not valid JSON: %w", path, err)
-	}
-	if raw, ok := top["plugins"]; ok {
-		if err := json.Unmarshal(raw, &entries); err != nil {
-			return fmt.Errorf("the \"plugins\" list in %s is malformed: %w", path, err)
-		}
 	}
 	for i, raw := range entries {
 		entry := map[string]json.RawMessage{}
@@ -248,14 +319,7 @@ func refreshPlugin() error {
 		if entries[i], err = json.Marshal(entry); err != nil {
 			return err
 		}
-		if top["plugins"], err = json.Marshal(entries); err != nil {
-			return err
-		}
-		out, err := json.MarshalIndent(top, "", "  ")
-		if err != nil {
-			return err
-		}
-		if err := writeFileAtomic(path, out, 0o600); err != nil {
+		if err := writeRegistry(path, top, entries); err != nil {
 			return err
 		}
 		fmt.Printf("Plugin entry updated to v%s\n", httpserver.PluginVersion)

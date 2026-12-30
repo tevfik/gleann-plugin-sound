@@ -1,9 +1,6 @@
 package tui
 
-import (
-	"fmt"
-	"os"
-)
+import "fmt"
 
 // DefaultServePort is the port gleann's plugins.json entry points at.
 const DefaultServePort = 8767
@@ -44,7 +41,5 @@ func runServeToggle() {
 			fmt.Println("  Linux logs: journalctl --user -u gleann-plugin-sound-serve -f")
 		}
 	}
-	fmt.Println("\nPress enter to return to menu...")
-	buf := make([]byte, 1)
-	_, _ = os.Stdin.Read(buf)
+	waitForEnter()
 }

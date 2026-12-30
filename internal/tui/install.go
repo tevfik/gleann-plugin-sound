@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"cmp"
 	"fmt"
 	"io"
 	"os"
@@ -10,75 +11,148 @@ import (
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	"github.com/tevfik/gleann-plugin-sound/internal/buildinfo"
 	"github.com/tevfik/gleann-plugin-sound/internal/config"
+	"github.com/tevfik/gleann-plugin-sound/internal/datadir"
 )
 
 // ── Install Model ──────────────────────────────────────────────
 
-type installPhase int
-
-const (
-	installConfirm installPhase = iota
-	installRunning
-	installDone
-)
-
+// InstallModel is the list of what to install or remove. It only collects the
+// choice: the steps run in the plain terminal after the screen has closed
+// (runSteps), as some ask for a password or take a while.
 type InstallModel struct {
-	phase     installPhase
 	width     int
 	height    int
 	cancelled bool
-	done      bool
+	done      bool // enter was pressed: run the selected steps
 	uninstall bool
 
 	// Options (toggleable).
 	options []installOpt
 	cursor  int
-
-	// Result log.
-	log []string
-	err string
 }
 
 type installOpt struct {
+	id       string
 	label    string
 	desc     string
 	selected bool
-	// hidden options are neither shown nor run: what the server build has no
-	// use for. They keep their place, as the steps go by position.
+	// hidden options are neither shown nor run: what this build has no use for.
 	hidden bool
+	// run does the step and says what it did, one line per result.
+	run func() ([]string, error)
+}
+
+// onnxBuild reports whether this binary uses ONNX Runtime at all. A variable
+// so tests cover both.
+var onnxBuild = buildinfo.SpeakerNames
+
+// did turns a step that only fails or not into one with a result line.
+func did(text string, step func() error) func() ([]string, error) {
+	return func() ([]string, error) {
+		if err := step(); err != nil {
+			return nil, err
+		}
+		return []string{text}, nil
+	}
 }
 
 func NewInstallModel() InstallModel {
 	// Pre-select daemon option if it's already installed/running.
 	daemonPreSelected := desktopBuild && isDaemonRunning()
 
-	return InstallModel{
-		phase: installConfirm,
-		options: []installOpt{
-			{label: "Copy binary to ~/.local/bin", desc: "Install gleann-plugin-sound to PATH", selected: true},
-			{label: "Shell completions", desc: "bash, zsh, fish autocompletion", selected: true},
-			{label: "Setup input group", desc: "udev rules for evdev keyboard access (requires sudo)", selected: desktopBuild, hidden: !desktopBuild},
-			{label: "Install ONNX Runtime system-wide", desc: "Copy libonnxruntime to /usr/local/lib (requires sudo)", selected: true},
-			{label: "Start dictate daemon at login", desc: "Auto-start push-to-talk on login (systemd/launchd/schtasks)", selected: daemonPreSelected, hidden: !desktopBuild},
-		},
-	}
+	// The entry in plugins.json names the program that wrote it: the copy, once
+	// it has been made.
+	copied := false
+	return InstallModel{options: []installOpt{
+		{id: "binary", label: "Copy binary to ~/.local/bin", desc: "Puts gleann-plugin-sound on the PATH", selected: true,
+			run: did("Binary installed to "+installedBinary(), func() error {
+				err := installBinary()
+				copied = err == nil
+				return err
+			})},
+		{id: "register", label: "Register with gleann", desc: "Adds the plugin to plugins.json, so gleann transcribes audio files", selected: true,
+			run: func() ([]string, error) { // install says itself what it did
+				if copied {
+					return nil, runProgram(installedBinary(), "install")
+				}
+				return nil, runSelf("install")
+			}},
+		{id: "completions", label: "Shell completions", desc: "bash, zsh, fish", selected: true,
+			run: func() ([]string, error) {
+				done := installCompletions()
+				if len(done) == 0 {
+					return nil, fmt.Errorf("no shell completions installed")
+				}
+				return done, nil
+			}},
+		{id: "input", label: "Setup input group", desc: "udev rules for evdev keyboard access (requires sudo)", selected: desktopBuild, hidden: !desktopBuild,
+			run: did("Input group configured (re-login to activate)", setupInputGroup)},
+		{id: "onnx", label: "Install ONNX Runtime system-wide", desc: "Copies libonnxruntime to /usr/local/lib (requires sudo)", selected: onnxBuild, hidden: !onnxBuild,
+			run: did("ONNX Runtime installed system-wide", installONNXRuntimeSystemWide)},
+		{id: "daemon", label: "Start dictate daemon at login", desc: "Push-to-talk in the background (systemd/launchd/schtasks)", selected: daemonPreSelected, hidden: !desktopBuild,
+			run: did("Dictate daemon installed & started", installDaemon)},
+	}}
 }
 
 func NewUninstallModel() InstallModel {
-	return InstallModel{
-		phase:     installConfirm,
-		uninstall: true,
-		options: []installOpt{
-			{label: "Remove binary from ~/.local/bin", desc: "Uninstall gleann-plugin-sound", selected: true},
-			{label: "Remove shell completions", desc: "Remove bash, zsh, fish completions", selected: true},
-			{label: "Remove system-wide ONNX Runtime", desc: "Remove libonnxruntime from /usr/local/lib (requires sudo)", selected: false},
-			{label: "Stop & remove dictate daemon", desc: "Remove auto-start service", selected: true},
-			{label: "Remove config", desc: "Delete ~/.gleann/sound.json", selected: false},
-			{label: "Remove models", desc: "Delete ~/.gleann/models/ (frees disk space)", selected: false},
-		},
+	return InstallModel{uninstall: true, options: []installOpt{
+		// The first step needs the binary, so it is removed later.
+		{id: "register", label: "Remove from gleann", desc: "Takes the plugin out of plugins.json", selected: true,
+			run: did("Removed from plugins.json", func() error { return runSelf("uninstall") })},
+		{id: "serve", label: "Stop & remove the background plugin server", desc: "What Serve (Enable) started; it starts at login", selected: ServeEnabled(),
+			run: did("Stopped & removed the background plugin server", DisableServe)},
+		{id: "daemon", label: "Stop & remove dictate daemon", desc: "Push-to-talk in the background", selected: desktopBuild, hidden: !desktopBuild,
+			run: did("Stopped & removed dictate daemon", removeDaemon)},
+		{id: "completions", label: "Remove shell completions", desc: "bash, zsh, fish", selected: true,
+			run: func() ([]string, error) { return removeCompletions(), nil }},
+		{id: "binary", label: "Remove binary from ~/.local/bin", desc: "Deletes " + installedBinary(), selected: true,
+			run: did("Removed binary", func() error { return removeFile(installedBinary()) })},
+		{id: "onnx", label: "Remove system-wide ONNX Runtime", desc: "Removes libonnxruntime from /usr/local/lib (requires sudo)", hidden: !onnxBuild,
+			run: did("Removed system-wide ONNX Runtime library", removeONNXRuntimeSystemWide)},
+		{id: "config", label: "Remove config", desc: "Deletes " + config.ConfigPath(),
+			run: did("Removed config", func() error { return removeFile(config.ConfigPath()) })},
+		{id: "models", label: "Remove speech models", desc: "Deletes the models of this plugin's catalog; those of other plugins and your own files stay",
+			run: removeModels},
+	}}
+}
+
+// installedBinary is where the Install screen puts the program.
+func installedBinary() string {
+	p := filepath.Join(expandPath("~/.local/bin"), "gleann-plugin-sound")
+	if runtime.GOOS == "windows" {
+		p += ".exe"
 	}
+	return p
+}
+
+// removeFile deletes path; one that is not there is no error.
+func removeFile(path string) error {
+	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	return nil
+}
+
+// removeModels deletes the downloaded speech models. The directory is shared
+// with other gleann plugins, so what is not in the catalog stays.
+func removeModels() ([]string, error) {
+	n, err := config.RemoveDownloadedModels()
+	if err != nil {
+		return nil, err
+	}
+	out := []string{fmt.Sprintf("Removed %d speech model files", n)}
+	var left []string
+	if ents, err := os.ReadDir(config.ModelsDir()); err == nil {
+		for _, e := range ents {
+			left = append(left, e.Name())
+		}
+	}
+	if len(left) > 0 {
+		out = append(out, "Left in "+config.ModelsDir()+": "+strings.Join(left, ", "))
+	}
+	return out, nil
 }
 
 func (m InstallModel) Init() tea.Cmd {
@@ -95,30 +169,11 @@ func (m InstallModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.width = msg.Width
 		m.height = msg.Height
-		return m, nil
-
 	case tea.KeyMsg:
-		if msg.String() == "ctrl+c" {
-			m.cancelled = true
-			return m, tea.Quit
-		}
-		if msg.String() == "esc" {
-			if m.phase == installDone {
-				m.done = true
-				return m, tea.Quit
-			}
-			m.cancelled = true
-			return m, tea.Quit
-		}
-		return m.handleKey(msg)
-	}
-	return m, nil
-}
-
-func (m InstallModel) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
-	switch m.phase {
-	case installConfirm:
 		switch msg.String() {
+		case "ctrl+c", "esc", "q":
+			m.cancelled = true
+			return m, tea.Quit
 		case "up", "k":
 			m.moveCursor(-1)
 		case "down", "j":
@@ -126,16 +181,6 @@ func (m InstallModel) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		case " ":
 			m.options[m.cursor].selected = !m.options[m.cursor].selected
 		case "enter":
-			if m.uninstall {
-				m.runUninstall()
-			} else {
-				m.runInstall()
-			}
-			m.phase = installDone
-		}
-	case installDone:
-		switch msg.String() {
-		case "enter", "q":
 			m.done = true
 			return m, tea.Quit
 		}
@@ -154,131 +199,59 @@ func (m *InstallModel) moveCursor(dir int) {
 	}
 }
 
-// ── Install logic ──────────────────────────────────────────────
-
-func (m *InstallModel) runInstall() {
-	// Option 0: Copy binary.
-	if m.options[0].selected {
-		if err := installBinary(); err != nil {
-			m.log = append(m.log, fmt.Sprintf("✗ Binary install: %v", err))
-		} else {
-			m.log = append(m.log, "✓ Binary installed to ~/.local/bin/gleann-plugin-sound")
+// chosen are the options to run.
+func (m InstallModel) chosen() []installOpt {
+	var out []installOpt
+	for _, o := range m.options {
+		if o.selected && !o.hidden {
+			out = append(out, o)
 		}
 	}
+	return out
+}
 
-	// Option 1: Shell completions.
-	if m.options[1].selected {
-		results := installCompletions()
-		for _, r := range results {
-			m.log = append(m.log, "✓ "+r)
-		}
-		if len(results) == 0 {
-			m.log = append(m.log, "✗ No shell completions installed")
-		}
-	}
+// ── Steps ──────────────────────────────────────────────────────
 
-	// Option 2: Input group.
-	if m.options[2].selected {
-		if err := setupInputGroup(); err != nil {
-			m.log = append(m.log, fmt.Sprintf("✗ Input group: %v", err))
-		} else {
-			m.log = append(m.log, "✓ Input group configured (re-login to activate)")
+// runSteps does what was selected and prints the result of each step.
+func (m InstallModel) runSteps(out io.Writer) {
+	for _, o := range m.chosen() {
+		fmt.Fprintf(out, "\n%s\n", o.label)
+		lines, err := o.run()
+		for _, l := range lines {
+			fmt.Fprintln(out, "  ✓ "+l)
+		}
+		if err != nil {
+			fmt.Fprintf(out, "  ✗ %v\n", err)
 		}
 	}
-
-	// Option 3: ONNX Runtime system-wide.
-	if m.options[3].selected {
-		if err := installONNXRuntimeSystemWide(); err != nil {
-			m.log = append(m.log, fmt.Sprintf("✗ ONNX Runtime System-wide: %v", err))
-		} else {
-			m.log = append(m.log, "✓ ONNX Runtime installed system-wide in /usr/local/lib")
-		}
+	if m.uninstall {
+		return
 	}
-
-	// Option 4: Dictate daemon.
-	if m.options[4].selected {
-		if err := installDaemon(); err != nil {
-			m.log = append(m.log, fmt.Sprintf("✗ Daemon: %v", err))
-		} else {
-			m.log = append(m.log, "✓ Dictate daemon installed & started")
-		}
-	}
-
-	// Update config.
 	cfg := config.Load()
 	if cfg == nil {
 		cfg = &config.Config{}
 	}
-	cfg.InstallPath = filepath.Join(expandPath("~/.local/bin"), "gleann-plugin-sound")
-	cfg.CompletionsInstalled = m.options[1].selected
-	cfg.ONNXRuntimeSystemWide = m.options[3].selected
-	// What this build does not offer keeps the value another build wrote.
-	if !m.options[2].hidden {
-		cfg.InputGroupSetup = m.options[2].selected
-	}
-	if !m.options[4].hidden {
-		cfg.DaemonEnabled = m.options[4].selected
+	for _, o := range m.options {
+		if o.hidden { // what this build does not offer keeps the value another build wrote
+			continue
+		}
+		switch o.id {
+		case "binary":
+			if o.selected {
+				cfg.InstallPath = installedBinary()
+			}
+		case "completions":
+			cfg.CompletionsInstalled = o.selected
+		case "input":
+			cfg.InputGroupSetup = o.selected
+		case "onnx":
+			cfg.ONNXRuntimeSystemWide = o.selected
+		case "daemon":
+			cfg.DaemonEnabled = o.selected
+		}
 	}
 	if err := config.Save(cfg); err != nil {
-		m.log = append(m.log, fmt.Sprintf("✗ Settings: %v", err))
-	}
-}
-
-func (m *InstallModel) runUninstall() {
-	// Option 0: Remove binary.
-	if m.options[0].selected {
-		path := filepath.Join(expandPath("~/.local/bin"), "gleann-plugin-sound")
-		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
-			m.log = append(m.log, fmt.Sprintf("✗ Remove binary: %v", err))
-		} else {
-			m.log = append(m.log, "✓ Removed binary")
-		}
-	}
-
-	// Option 1: Remove shell completions.
-	if m.options[1].selected {
-		removed := removeCompletions()
-		for _, r := range removed {
-			m.log = append(m.log, "✓ "+r)
-		}
-	}
-
-	// Option 2: Remove system-wide ONNX Runtime.
-	if m.options[2].selected {
-		if err := removeONNXRuntimeSystemWide(); err != nil {
-			m.log = append(m.log, fmt.Sprintf("✗ Remove system-wide ONNX Runtime: %v", err))
-		} else {
-			m.log = append(m.log, "✓ Removed system-wide ONNX Runtime library")
-		}
-	}
-
-	// Option 3: Stop & remove daemon.
-	if m.options[3].selected {
-		if err := removeDaemon(); err != nil {
-			m.log = append(m.log, fmt.Sprintf("✗ Remove daemon: %v", err))
-		} else {
-			m.log = append(m.log, "✓ Stopped & removed dictate daemon")
-		}
-	}
-
-	// Option 4: Remove config.
-	if m.options[4].selected {
-		path := config.ConfigPath()
-		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
-			m.log = append(m.log, fmt.Sprintf("✗ Remove config: %v", err))
-		} else {
-			m.log = append(m.log, "✓ Removed config")
-		}
-	}
-
-	// Option 5: Remove models.
-	if m.options[5].selected {
-		dir := config.ModelsDir()
-		if err := os.RemoveAll(dir); err != nil {
-			m.log = append(m.log, fmt.Sprintf("✗ Remove models: %v", err))
-		} else {
-			m.log = append(m.log, "✓ Removed models directory")
-		}
+		fmt.Fprintf(out, "  ✗ Settings: %v\n", err)
 	}
 }
 
@@ -299,10 +272,7 @@ func installBinary() error {
 		return fmt.Errorf("resolve symlinks: %w", err)
 	}
 
-	dst := filepath.Join(targetDir, "gleann-plugin-sound")
-	if runtime.GOOS == "windows" {
-		dst += ".exe"
-	}
+	dst := installedBinary()
 
 	// Don't copy onto itself.
 	if abs, _ := filepath.Abs(dst); abs == exe {
@@ -383,6 +353,17 @@ func removeCompletions() []string {
 
 // ── Input group setup ──────────────────────────────────────────
 
+// sudo runs a command as root in this terminal, where it can ask for the
+// password.
+func sudo(args ...string) error {
+	cmd := exec.Command("sudo", args...)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	if err := runForeground(cmd); err != nil {
+		return fmt.Errorf("sudo %s: %w", strings.Join(args, " "), err)
+	}
+	return nil
+}
+
 func setupInputGroup() error {
 	if runtime.GOOS != "linux" {
 		return fmt.Errorf("input group setup is only supported on Linux")
@@ -391,15 +372,14 @@ func setupInputGroup() error {
 	// Create udev rule.
 	rule := `KERNEL=="event*", SUBSYSTEM=="input", MODE="0660", GROUP="input", TAG+="uaccess"`
 	cmd := exec.Command("sudo", "tee", "/etc/udev/rules.d/99-gleann-plugin-sound-input.rules")
-	cmd.Stdin = strings.NewReader(rule)
-	cmd.Stdout = nil
-	if err := cmd.Run(); err != nil {
+	cmd.Stdin, cmd.Stderr = strings.NewReader(rule), os.Stderr // sudo asks on the terminal itself
+	if err := runForeground(cmd); err != nil {
 		return fmt.Errorf("create udev rule: %w", err)
 	}
 
 	// Reload udev.
-	_ = exec.Command("sudo", "udevadm", "control", "--reload-rules").Run()
-	_ = exec.Command("sudo", "udevadm", "trigger", "--subsystem-match=input").Run()
+	_ = sudo("udevadm", "control", "--reload-rules")
+	_ = sudo("udevadm", "trigger", "--subsystem-match=input")
 
 	// Add user to input group.
 	user := os.Getenv("USER")
@@ -407,9 +387,8 @@ func setupInputGroup() error {
 		user = os.Getenv("LOGNAME")
 	}
 	if user != "" {
-		_ = exec.Command("sudo", "usermod", "-aG", "input", user).Run()
+		return sudo("usermod", "-aG", "input", user)
 	}
-
 	return nil
 }
 
@@ -521,46 +500,6 @@ func installSystemdService(binPath string, args []string) error {
 		return fmt.Errorf("create systemd dir: %w", err)
 	}
 
-	execStart := binPath
-	for _, a := range args {
-		execStart += " " + a
-	}
-
-	// Capture current session environment for X11 display access.
-	// Without these, robotgo (which uses X11/XTest) will SIGSEGV.
-	display := os.Getenv("DISPLAY")
-	if display == "" {
-		display = ":0"
-	}
-	xauth := os.Getenv("XAUTHORITY")
-	xdgRuntime := os.Getenv("XDG_RUNTIME_DIR")
-
-	var envLines string
-	envLines += fmt.Sprintf("Environment=DISPLAY=%s\n", display)
-	if xauth != "" {
-		envLines += fmt.Sprintf("Environment=XAUTHORITY=%s\n", xauth)
-	}
-	if xdgRuntime != "" {
-		envLines += fmt.Sprintf("Environment=XDG_RUNTIME_DIR=%s\n", xdgRuntime)
-	}
-
-	unit := fmt.Sprintf(`[Unit]
-Description=gleann-plugin-sound dictation daemon
-After=graphical-session.target
-PartOf=graphical-session.target
-StartLimitIntervalSec=120
-StartLimitBurst=5
-
-[Service]
-Type=simple
-ExecStart=%s
-Restart=on-failure
-RestartSec=5
-%s
-[Install]
-WantedBy=default.target
-`, execStart, envLines)
-
 	// Units from the project's earlier name run the same daemon (usually from
 	// a path that no longer exists); remove them so two never fight over the hotkey.
 	for _, legacy := range []string{"gleann-sound-dictate.service"} {
@@ -569,7 +508,7 @@ WantedBy=default.target
 	}
 
 	servicePath := filepath.Join(serviceDir, "gleann-plugin-sound-dictate.service")
-	if err := os.WriteFile(servicePath, []byte(unit), 0o644); err != nil {
+	if err := os.WriteFile(servicePath, []byte(dictateUnit(binPath, args)), 0o644); err != nil {
 		return fmt.Errorf("write service file: %w", err)
 	}
 
@@ -585,6 +524,45 @@ WantedBy=default.target
 	}
 
 	return nil
+}
+
+// dictateUnit is the text of the user unit that runs binPath with args.
+func dictateUnit(binPath string, args []string) string {
+	execStart := quoteSystemd(binPath)
+	for _, a := range args {
+		execStart += " " + quoteSystemd(a)
+	}
+
+	// Capture current session environment for X11 display access.
+	// Without these, robotgo (which uses X11/XTest) will SIGSEGV.
+	var env string
+	add := func(name, value string) {
+		if value != "" {
+			// %% is a literal percent sign in a unit file.
+			env += "Environment=" + quoteSystemd(name+"="+strings.ReplaceAll(value, "%", "%%")) + "\n"
+		}
+	}
+	add("DISPLAY", cmp.Or(os.Getenv("DISPLAY"), ":0"))
+	add("XAUTHORITY", os.Getenv("XAUTHORITY"))
+	add("XDG_RUNTIME_DIR", os.Getenv("XDG_RUNTIME_DIR"))
+	add(datadir.Env, configDir())
+
+	return fmt.Sprintf(`[Unit]
+Description=gleann-plugin-sound dictation daemon
+After=graphical-session.target
+PartOf=graphical-session.target
+StartLimitIntervalSec=120
+StartLimitBurst=5
+
+[Service]
+Type=simple
+ExecStart=%s
+Restart=on-failure
+RestartSec=5
+%s
+[Install]
+WantedBy=default.target
+`, execStart, env)
 }
 
 func removeSystemdService() error {
@@ -608,13 +586,25 @@ func installLaunchdPlist(binPath string, args []string) error {
 		return fmt.Errorf("create LaunchAgents dir: %w", err)
 	}
 
-	allArgs := append([]string{binPath}, args...)
-	var progArgs string
-	for _, a := range allArgs {
-		progArgs += fmt.Sprintf("\t\t<string>%s</string>\n", a)
+	plistPath := filepath.Join(agentsDir, "com.gleann.sound.dictate.plist")
+	if err := os.WriteFile(plistPath, []byte(dictatePlist(binPath, args)), 0o644); err != nil {
+		return fmt.Errorf("write plist: %w", err)
 	}
 
-	plist := fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
+	if err := exec.Command("launchctl", "load", plistPath).Run(); err != nil {
+		return fmt.Errorf("load plist: %w", err)
+	}
+
+	return nil
+}
+
+// dictatePlist is the text of the LaunchAgent that runs binPath with args.
+func dictatePlist(binPath string, args []string) string {
+	var progArgs string
+	for _, a := range append([]string{binPath}, args...) {
+		progArgs += fmt.Sprintf("\t\t<string>%s</string>\n", xmlEscape(a))
+	}
+	return fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
@@ -623,7 +613,7 @@ func installLaunchdPlist(binPath string, args []string) error {
 	<key>ProgramArguments</key>
 	<array>
 %s	</array>
-	<key>RunAtLoad</key>
+%s	<key>RunAtLoad</key>
 	<true/>
 	<key>KeepAlive</key>
 	<dict>
@@ -635,18 +625,7 @@ func installLaunchdPlist(binPath string, args []string) error {
 	<key>StandardErrorPath</key>
 	<string>/tmp/gleann-plugin-sound-dictate.err</string>
 </dict>
-</plist>`, progArgs)
-
-	plistPath := filepath.Join(agentsDir, "com.gleann.sound.dictate.plist")
-	if err := os.WriteFile(plistPath, []byte(plist), 0o644); err != nil {
-		return fmt.Errorf("write plist: %w", err)
-	}
-
-	if err := exec.Command("launchctl", "load", plistPath).Run(); err != nil {
-		return fmt.Errorf("load plist: %w", err)
-	}
-
-	return nil
+</plist>`, progArgs, launchdEnv())
 }
 
 func removeLaunchdPlist() error {
@@ -723,86 +702,31 @@ func expandPath(p string) string {
 // ── View ───────────────────────────────────────────────────────
 
 func (m InstallModel) View() string {
-	var b strings.Builder
-
-	title := "Install"
+	title, verb := "Install", "install"
 	if m.uninstall {
-		title = "Uninstall"
+		title, verb = "Uninstall", "uninstall"
 	}
+	var b strings.Builder
 	b.WriteString(TitleStyle.Render(fmt.Sprintf(" gleann-plugin-sound %s ", title)))
 	b.WriteString("\n\n")
-
-	switch m.phase {
-	case installConfirm:
-		b.WriteString(m.viewConfirm())
-	case installDone:
-		b.WriteString(m.viewDone())
-	default:
-		// installRunning handled synchronously — we skip to installDone.
-	}
-
-	return b.String()
-}
-
-func (m InstallModel) viewConfirm() string {
-	var b strings.Builder
-	verb := "install"
-	if m.uninstall {
-		verb = "uninstall"
-	}
-	b.WriteString(fmt.Sprintf("  Select components to %s:\n", verb))
-	b.WriteString("  " + lipgloss.NewStyle().Foreground(ColorDimFg).Render("(space to toggle, enter to proceed)") + "\n\n")
-
+	b.WriteString(fmt.Sprintf("  Select components to %s:\n\n", verb))
 	for i, opt := range m.options {
 		if opt.hidden {
 			continue
 		}
-		cursor := "  "
-		if i == m.cursor {
-			cursor = "▸ "
-		}
-
-		check := "○"
-		checkStyle := CheckboxUnchecked
+		check := CheckboxUnchecked.Render("○")
 		if opt.selected {
-			check = "●"
-			checkStyle = CheckboxChecked
+			check = CheckboxChecked.Render("●")
 		}
-
-		label := opt.label
-		desc := "  " + DescStyle.Render(opt.desc)
-
 		if i == m.cursor {
-			b.WriteString(ActiveItemStyle.Render(fmt.Sprintf("%s%s %s", cursor, checkStyle.Render(check), label)))
+			b.WriteString(ActiveItemStyle.Render("▸ " + check + " " + opt.label))
 		} else {
-			b.WriteString(NormalItemStyle.Render(fmt.Sprintf("%s%s %s", cursor, checkStyle.Render(check), label)))
+			b.WriteString(NormalItemStyle.Render(check + " " + opt.label))
 		}
-		b.WriteString(desc)
-		b.WriteString("\n")
+		b.WriteString("\n    " + DescStyle.Render(opt.desc) + "\n")
 	}
-
 	b.WriteString("\n")
 	b.WriteString(StatusBarStyle.Render("  ↑/↓ navigate • space toggle • enter proceed • esc cancel"))
-	return b.String()
-}
-
-func (m InstallModel) viewDone() string {
-	var b strings.Builder
-
-	for _, line := range m.log {
-		if strings.HasPrefix(line, "✓") {
-			b.WriteString("  " + SuccessBadge.Render(line) + "\n")
-		} else {
-			b.WriteString("  " + ErrorBadge.Render(line) + "\n")
-		}
-	}
-
-	if m.err != "" {
-		b.WriteString("\n" + ErrorBadge.Render("  Error: "+m.err) + "\n")
-	}
-
-	b.WriteString("\n")
-	b.WriteString(StatusBarStyle.Render("  Press enter or q to return"))
 	return b.String()
 }
 
@@ -823,33 +747,17 @@ func installONNXRuntimeSystemWide() error {
 	}
 
 	switch runtime.GOOS {
-	case "linux":
-		cmdMkdir := exec.Command("sudo", "mkdir", "-p", "/usr/local/lib")
-		if err := cmdMkdir.Run(); err != nil {
-			return fmt.Errorf("failed to create /usr/local/lib: %w", err)
+	case "linux", "darwin":
+		if err := sudo("mkdir", "-p", "/usr/local/lib"); err != nil {
+			return err
 		}
-		dstPath := "/usr/local/lib/libonnxruntime.so"
-		cmdCopy := exec.Command("sudo", "cp", libPath, dstPath)
-		if err := cmdCopy.Run(); err != nil {
-			return fmt.Errorf("failed to copy library to /usr/local/lib: %w", err)
+		if runtime.GOOS == "darwin" {
+			return sudo("cp", libPath, "/usr/local/lib/libonnxruntime.dylib")
 		}
-		cmdLd := exec.Command("sudo", "ldconfig")
-		if err := cmdLd.Run(); err != nil {
-			return fmt.Errorf("failed to run ldconfig: %w", err)
+		if err := sudo("cp", libPath, "/usr/local/lib/libonnxruntime.so"); err != nil {
+			return err
 		}
-		return nil
-
-	case "darwin":
-		cmdMkdir := exec.Command("sudo", "mkdir", "-p", "/usr/local/lib")
-		if err := cmdMkdir.Run(); err != nil {
-			return fmt.Errorf("failed to create /usr/local/lib: %w", err)
-		}
-		dstPath := "/usr/local/lib/libonnxruntime.dylib"
-		cmdCopy := exec.Command("sudo", "cp", libPath, dstPath)
-		if err := cmdCopy.Run(); err != nil {
-			return fmt.Errorf("failed to copy library to /usr/local/lib: %w", err)
-		}
-		return nil
+		return sudo("ldconfig")
 
 	case "windows":
 		targetDir := expandPath("~/.local/bin")
@@ -880,13 +788,14 @@ func installONNXRuntimeSystemWide() error {
 func removeONNXRuntimeSystemWide() error {
 	switch runtime.GOOS {
 	case "linux":
-		_ = exec.Command("sudo", "rm", "-f", "/usr/local/lib/libonnxruntime.so").Run()
-		_ = exec.Command("sudo", "ldconfig").Run()
+		if err := sudo("rm", "-f", "/usr/local/lib/libonnxruntime.so"); err != nil {
+			return err
+		}
+		return sudo("ldconfig")
 	case "darwin":
-		_ = exec.Command("sudo", "rm", "-f", "/usr/local/lib/libonnxruntime.dylib").Run()
+		return sudo("rm", "-f", "/usr/local/lib/libonnxruntime.dylib")
 	case "windows":
-		path := filepath.Join(expandPath("~/.local/bin"), "onnxruntime.dll")
-		_ = os.Remove(path)
+		return removeFile(filepath.Join(expandPath("~/.local/bin"), "onnxruntime.dll"))
 	}
 	return nil
 }

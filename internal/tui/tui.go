@@ -2,10 +2,13 @@
 package tui
 
 import (
+	"bufio"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"os/signal"
+	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/tevfik/gleann-plugin-sound/internal/buildinfo"
@@ -49,11 +52,11 @@ func Run() error {
 		case ScreenDaemonToggle:
 			runDaemonToggle()
 		case ScreenInstall:
-			if err := runInstall(); err != nil {
+			if err := runInstall(NewInstallModel()); err != nil {
 				return err
 			}
 		case ScreenUninstall:
-			if err := runUninstall(); err != nil {
+			if err := runInstall(NewUninstallModel()); err != nil {
 				return err
 			}
 		case ScreenTest:
@@ -93,24 +96,41 @@ func runSetup() error {
 	return nil
 }
 
-func runInstall() error {
-	m := NewInstallModel()
-	p := tea.NewProgram(m, tea.WithAltScreen())
-	_, err := p.Run()
+// runInstall shows the Install or Uninstall screen and does what was selected
+// there in the plain terminal, where sudo can ask for a password.
+func runInstall(m InstallModel) error {
+	result, err := tea.NewProgram(m, tea.WithAltScreen()).Run()
 	if err != nil {
 		return fmt.Errorf("install: %w", err)
 	}
+	if m = result.(InstallModel); !m.Done() || len(m.chosen()) == 0 {
+		return nil
+	}
+	if m.uninstall {
+		fmt.Println()
+		for _, o := range m.chosen() {
+			fmt.Println("  • " + o.label)
+		}
+		if !confirm(os.Stdin, "Do this now?") {
+			return nil
+		}
+	}
+	m.runSteps(os.Stdout)
+	waitForEnter()
 	return nil
 }
 
-func runUninstall() error {
-	m := NewUninstallModel()
-	p := tea.NewProgram(m, tea.WithAltScreen())
-	_, err := p.Run()
-	if err != nil {
-		return fmt.Errorf("uninstall: %w", err)
-	}
-	return nil
+// confirm asks a yes/no question; anything but yes is no.
+func confirm(in io.Reader, question string) bool {
+	fmt.Print(question + " [y/N] ")
+	line, _ := bufio.NewReader(in).ReadString('\n')
+	a := strings.ToLower(strings.TrimSpace(line))
+	return a == "y" || a == "yes"
+}
+
+func waitForEnter() {
+	fmt.Println("\nPress enter to return to menu...")
+	_, _ = bufio.NewReader(os.Stdin).ReadString('\n')
 }
 
 // runSpeakers shows the voice manager; adding or re-recording a voice hands the
@@ -135,30 +155,30 @@ func runSpeakers() {
 // runSubcommand runs another gleann-plugin-sound command in this terminal and
 // waits for enter before the TUI redraws.
 func runSubcommand(args ...string) {
-	exe, err := os.Executable()
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-		return
-	}
-	cmd := exec.Command(exe, args...)
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
-	if err := runForeground(cmd); err != nil {
+	if err := runSelf(args...); err != nil {
 		fmt.Fprintf(os.Stderr, "\n%v\n", err)
 	}
-	fmt.Println("\nPress enter to return to menu...")
-	buf := make([]byte, 1)
-	_, _ = os.Stdin.Read(buf)
+	waitForEnter()
+}
+
+// runSelf runs another gleann-plugin-sound command in this terminal.
+func runSelf(args ...string) error {
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	return runProgram(exe, args...)
+}
+
+func runProgram(exe string, args ...string) error {
+	cmd := exec.Command(exe, args...)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	return runForeground(cmd)
 }
 
 // runCLIMode launches a gleann-plugin-sound subcommand (dictate, listen, plugin-serve, test)
 // in the current terminal with config-derived flags, then returns to the TUI.
 func runCLIMode(cfg *config.Config, mode string) {
-	exe, err := os.Executable()
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-		return
-	}
-
 	args := []string{mode}
 	if cfg != nil {
 		if cfg.DefaultModel != "" {
@@ -184,16 +204,7 @@ func runCLIMode(cfg *config.Config, mode string) {
 		}
 	}
 
-	cmd := exec.Command(exe, args...)
-	cmd.Stdin = os.Stdin
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
-	_ = runForeground(cmd)
-
-	// Wait for user to acknowledge before returning to TUI.
-	fmt.Println("\nPress enter to return to menu...")
-	buf := make([]byte, 1)
-	_, _ = os.Stdin.Read(buf)
+	runSubcommand(args...)
 }
 
 func runDaemonToggle() {
@@ -215,9 +226,7 @@ func runDaemonToggle() {
 			fmt.Println("  Logs: journalctl --user -u gleann-plugin-sound-dictate -f")
 		}
 	}
-	fmt.Println("\nPress enter to return to menu...")
-	buf := make([]byte, 1)
-	_, _ = os.Stdin.Read(buf)
+	waitForEnter()
 }
 
 // runForeground runs cmd in this terminal. Ctrl+C reaches the whole

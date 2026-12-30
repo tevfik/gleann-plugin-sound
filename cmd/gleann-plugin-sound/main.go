@@ -127,6 +127,7 @@ Common tasks:
 		newBenchmarkCmd(),
 		newPluginServeCmd(),
 		newInstallPluginCmd(),
+		newUninstallPluginCmd(),
 		newSpeakersCmd(),
 		newLiveClientCmd(),
 		newModelsCmd(),
