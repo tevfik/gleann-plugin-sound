@@ -27,10 +27,10 @@ jobs:
     name: Test before release
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
 
@@ -71,10 +71,10 @@ jobs:
             ort-arch: aarch64
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
 
@@ -150,7 +150,7 @@ jobs:
             gleann-sound-server-${{ steps.version.outputs.version }}-linux-${{ matrix.arch }}
 
       - name: Keep for the release job
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: release-onnx-linux-${{ matrix.arch }}
           path: dist/*
@@ -167,10 +167,10 @@ jobs:
     env:
       CGO_ENABLED: "0"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
 
@@ -197,7 +197,7 @@ jobs:
       # The name matches the pattern the release job collects (…-windows-…)
       # and not the one of the macOS files that are added later.
       - name: Keep for the release job
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: release-server-windows-amd64-and-darwin
           path: dist/*
@@ -223,7 +223,7 @@ jobs:
             arch: arm64
             cmake-extra: ""
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install build dependencies
         run: |
@@ -267,7 +267,7 @@ jobs:
           tar czf "dist/gleann-asr-helper-${{ steps.version.outputs.version }}-linux-${{ matrix.arch }}.tar.gz" -C out gleann-asr-helper
 
       - name: Keep for the release job
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: release-asr-helper-linux-${{ matrix.arch }}
           path: dist/*
@@ -285,10 +285,10 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Collect the archives
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           pattern: release-*-{linux,windows}-*
           path: assets
@@ -343,7 +343,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # The published files are the input: checksums.txt must describe what
       # users download, also when this job runs hours later.
@@ -353,7 +353,7 @@ jobs:
           cd assets && sha256sum --check --strict checksums.txt
 
       - name: Collect the macOS archives
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           pattern: release-*-darwin-*
           path: macos
