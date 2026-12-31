@@ -40,7 +40,8 @@ Captures audio from the selected source (microphone, speaker/loopback, or both)
 and prints one JSON line per utterance. A streaming model (Nemotron) is fed
 audio continuously (cache-aware streaming, ~0.6 s chunks), so text follows
 speech with sub-second latency; an utterance ends after a pause. --partials also
-prints provisional lines as words arrive.
+prints provisional lines as words arrive. TinyASR does the same when the
+language is given (--language tr); its words are final when the sentence ends.
 
 Any other model, and a server (openai backend), transcribes each utterance
 when the pause that ends it is heard.

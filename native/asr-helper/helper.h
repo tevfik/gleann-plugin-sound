@@ -17,5 +17,6 @@ int read_request(int op, char * lang, size_t lang_len, uint32_t * n, float ** pc
 int is_tinyasr(const char * path);
 int tinyasr_caps(const char * path);
 int tinyasr_serve(const char * path, const char * lang);
+int tinyasr_stream(const char * path, const char * lang);
 
 #endif

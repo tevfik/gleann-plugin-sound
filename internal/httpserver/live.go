@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/subtle"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/tevfik/gleann-plugin-sound/internal/core"
 	"github.com/tevfik/gleann-plugin-sound/internal/pipeline"
+	"github.com/tevfik/gleann-plugin-sound/internal/remote"
 )
 
 // DefaultMaxLive is the number of concurrent /live sessions.
@@ -259,7 +261,11 @@ func (s *Server) handleLive(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		status := http.StatusInternalServerError
+		if ule := (*remote.UnsupportedLanguageError)(nil); errors.As(err, &ule) && r.URL.Query().Get("lang") != "" {
+			status = http.StatusBadRequest // the caller's language, as in /convert
+		}
+		writeError(w, status, err.Error())
 		return
 	}
 	defer stream.Close()

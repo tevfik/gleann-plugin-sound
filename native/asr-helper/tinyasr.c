@@ -1,4 +1,5 @@
-// TinyASR language packs (https://github.com/dkaraush/tinyasr) behind the protocol of main.c, mode "offline".
+// TinyASR language packs (https://github.com/dkaraush/tinyasr) behind the protocol of main.c, modes "offline" and
+// "stream" (one language, text while the speaker talks).
 //
 // The model is a directory of packs (tinyasr-tr-az.tzf.gz, tinyasr-en-ru-uk.tzf.gz, ...) with the two files they need
 // next to them: silero_vad.onnx and tinylid.bin (each plain or .gz). It may also be one pack of such a directory. A
@@ -12,6 +13,7 @@
 int is_tinyasr(const char * path) { (void) path; return 0; }
 int tinyasr_caps(const char * path) { (void) path; return 1; }
 int tinyasr_serve(const char * path, const char * lang) { (void) path; (void) lang; return 1; }
+int tinyasr_stream(const char * path, const char * lang) { (void) path; (void) lang; return 1; }
 
 #else
 
@@ -253,7 +255,7 @@ static const char * hear(const float * pcm, uint32_t n, const char ** none) {
 
 int tinyasr_caps(const char * path) {
     if (!open_dir(path)) return 1;
-    fputs("{\"caps\":true,\"proto\":2,\"arch\":\"tinyasr\",\"streaming\":false,\"detect\":true,\"max_audio_ms\":0,\"languages\":[", stdout);
+    fputs("{\"caps\":true,\"proto\":2,\"arch\":\"tinyasr\",\"streaming\":false,\"live\":true,\"detect\":true,\"max_audio_ms\":0,\"languages\":[", stdout);
     int n = 0;
     for (int i = 0; i < g.n; ++i)
         for (int k = 0; k < g.packs[i].n_langs; ++k) {
@@ -267,6 +269,14 @@ int tinyasr_caps(const char * path) {
     fputs("]}\n", stdout);
     fflush(stdout);
     return 0;
+}
+
+// pack_code is lang as the loaded pack writes it: a pack may name variants ("uz-Latn"), which a plain "uz" selects; a
+// region form ("tr-TR") selects none, so only its language is passed on.
+static void pack_code(const struct pack * p, const char * lang, char code[32]) {
+    int exact = 0;
+    for (uint32_t i = 0; i < tinyasr_lang_count(p->m) && !exact; ++i) exact = strcasecmp(tinyasr_lang(p->m, i), lang) == 0;
+    snprintf(code, 32, "%.*s", exact ? 31 : (int) strcspn(lang, "-_"), lang);
 }
 
 // transcribe answers one request. "pieces" are the library's own results, one JSON array of timed words per stretch of
@@ -288,11 +298,8 @@ static void transcribe(const float * pcm, uint32_t n, const char * lang) {
         return;
     }
     if (!load(p)) { reply_error(g.err); return; }
-    // The pack's own code: it may name variants ("uz-Latn"), which a plain "uz" selects; a region form selects none.
     char code[32];
-    int  exact = 0;
-    for (uint32_t i = 0; i < tinyasr_lang_count(p->m) && !exact; ++i) exact = strcasecmp(tinyasr_lang(p->m, i), lang) == 0;
-    snprintf(code, sizeof code, "%.*s", exact ? 31 : (int) strcspn(lang, "-_"), lang);
+    pack_code(p, lang, code);
     char err[256] = "";
     tinyasr_file * f = tinyasr_file_new(p->m, code, 0, err, sizeof err);
     if (!f) { reply_error(err); return; }
@@ -337,6 +344,51 @@ int tinyasr_serve(const char * path, const char * lang) {
             reply_error("unknown opcode");
         }
     }
+    return 0;
+}
+
+// tinyasr_stream serves one live session in one language. The answers carry the library's own events,
+// {"events":[{"type":"commit","words":[..]},{"type":"partial","open":[..],"tail":[..]},..]}: committed words are final,
+// a partial replaces the one before it. Every utterance is a library session of its own.
+int tinyasr_stream(const char * path, const char * lang) {
+    if (!lang) { fputs("tinyasr: a live session needs a language\n", stderr); return 1; }
+    if (!open_dir(path)) return 1;
+    g.vad = read_beside("silero_vad.onnx");
+    if (!g.vad.p) { fprintf(stderr, "tinyasr: silero_vad.onnx.gz is missing in %s\n", g.dir); return 1; }
+    struct pack * p = find(lang);
+    if (!p) { fprintf(stderr, "tinyasr: no language pack for \"%.20s\"\n", lang); return 1; }
+    if (!load(p)) { fprintf(stderr, "tinyasr: %s\n", g.err); return 1; }
+    char code[32], err[256] = "";
+    pack_code(p, lang, code);
+    fputs("{\"ready\":true,\"mode\":\"stream\",\"proto\":2}\n", stdout);
+    fflush(stdout);
+    tinyasr_session * s = NULL;
+    int op;
+    while ((op = getchar()) != EOF && op != 'Q') {
+        if (op == 'A') {
+            char     none[1];
+            uint32_t n;
+            float *  pcm;
+            if (!read_request(op, none, sizeof none, &n, &pcm)) break;
+            if (!s) s = tinyasr_session_new(p->m, code, NULL, 0, 0, err, sizeof err);
+            if (s) { printf("{\"events\":%s}\n", tinyasr_session_push(s, pcm, n)); fflush(stdout); }
+            else reply_error(err);
+            free(pcm);
+        } else if (op == 'F') {
+            printf("{\"events\":%s,\"final\":true}\n", s ? tinyasr_session_finish(s) : "[]");
+            fflush(stdout);
+            tinyasr_session_free(s);
+            s = NULL;
+        } else if (op == 'R') {
+            tinyasr_session_free(s);
+            s = NULL;
+            fputs("{\"ok\":true}\n", stdout);
+            fflush(stdout);
+        } else if (op != '\n') {
+            reply_error("unknown opcode");
+        }
+    }
+    tinyasr_session_free(s);
     return 0;
 }
 

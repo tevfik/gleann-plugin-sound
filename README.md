@@ -9,7 +9,7 @@ Audio is processed **locally** by default — no cloud APIs required. The option
 
 ## Key Features
 
-- **Two Backends** — `tc` runs a GGUF model on this machine in the `gleann-asr-helper` sidecar (Nemotron 3.5 streaming types while you speak; Whisper, Qwen3-ASR and the other models transcribe.cpp loads answer after each pause); `openai` sends VAD-cut speech to any server with `POST /v1/audio/transcriptions` (vLLM, Speaches, OpenVINO model server, OpenAI) and is the only backend that sends audio off the machine. Selectable via `--backend`, `sound.json` or the TUI
+- **Two Backends** — `tc` runs a GGUF model on this machine in the `gleann-asr-helper` sidecar (TinyASR and Nemotron 3.5 streaming write while you speak; Whisper, Qwen3-ASR and the other models transcribe.cpp loads answer after each pause); `openai` sends VAD-cut speech to any server with `POST /v1/audio/transcriptions` (vLLM, Speaches, OpenVINO model server, OpenAI) and is the only backend that sends audio off the machine. Selectable via `--backend`, `sound.json` or the TUI
 - **Two Builds** — a pure-Go server build for a machine without a desktop, and a desktop build with dictation and the live microphone (see [Two builds](#two-builds-server-and-desktop))
 - **Execution Modes** — File transcription, live streaming, voice dictation, plugin server (HTTP + live WebSocket), speaker enrolment, interactive TUI, diagnostic test
 - **Push-to-Talk Dictation** — Global hotkey captures speech and injects text as keystrokes
@@ -145,7 +145,8 @@ The TUI wizard guides you through:
    change in it
 
 The *Recommended* preset selects the TinyASR language packs of the language you choose and of English, 30–40 MB each, and
-no refiner; for a language TinyASR has no pack for it selects Whisper small. Live text appears after each pause.
+no refiner; for a language TinyASR has no pack for it selects Whisper small. Live text follows the speaker and settles at
+the end of each sentence (Whisper: it appears after each pause).
 
 The *Words while you speak* preset selects Nemotron 3.5 streaming Q8 and Qwen3-ASR-1.7B Q8 as the refiner: about 3 GB of
 downloads. Measured on conversational Turkish it makes 17 % word errors against 39 % for the live words alone. Dictation
@@ -295,8 +296,8 @@ Each `/live` session starts its own sidecar (about 0.8 GB of RAM); at most `--ma
 ## Meeting pipeline: live, refined, with names
 
 The setup for words while somebody speaks, checked after each utterance (measured on 40 FLEURS Turkish clips, CPU only,
-i9-13900H; WER = word error rate). For recordings, and where text after each pause is enough,
-[TinyASR](#tinyasr-language-packs) is faster and was more accurate:
+i9-13900H; WER = word error rate). [TinyASR](#tinyasr-language-packs) is faster and was more accurate, live and for
+recordings; its live words can still change until the sentence ends:
 
 | Stage | Model | WER | Speed |
 |-------|-------|-----|-------|
@@ -871,15 +872,19 @@ reaches the model. On a laptop CPU the real-time factor is ~0.15–0.25.
 `dictate` uses the same engine: hold the hotkey and the words are typed as you
 speak, and the last ones appear right after you release it.
 
-A model that does not stream (Whisper, Qwen3-ASR) and the `openai` backend get each utterance when the pause
-that ends it is heard, so their text follows phrase by phrase.
+TinyASR also writes along when it is told the language (`--language tr`), but goes over the sentence again while it hears
+more of it: the words show at once as provisional text (`listen --partials`, `partial` events of `/live`) and are final
+when the sentence ends. `dictate` types only final words, so sentence by sentence.
+
+A model that does not stream (Whisper, Qwen3-ASR), TinyASR without one given language (`auto`, `tr,en`) and the `openai`
+backend get each utterance when the pause that ends it is heard, so their text follows phrase by phrase.
 
 ### Live WebSocket endpoint (phone / remote microphone)
 
 `plugin-serve` also exposes `GET /live`, a WebSocket for streaming audio from
 another device (a phone app, a browser, a meeting recorder) and getting words back
-in real time. A streaming model (Nemotron) returns words as they are spoken; the other models and the `openai`
-backend return them after each pause.
+in real time. Nemotron, and TinyASR with a language (`lang=tr`), return words as they are spoken; the other models and
+the `openai` backend return them after each pause.
 
 ```bash
 # Accept connections from the network; a token is mandatory when not on loopback
@@ -928,7 +933,8 @@ With a streaming model (Nemotron) there are two typing modes:
 - **Live (`--refine-model=off`)** — words are typed about a second after you say them and
   cannot be corrected afterwards.
 
-With any other model, or the `openai` backend, each phrase is typed after the pause that ends it.
+TinyASR types each sentence when it ends. With any other model, or the `openai` backend, each phrase is typed after the
+pause that ends it.
 Only one dictation process may run at a time.
 
 **Only my voice** (onnx build; TUI → Speakers → "Dictate: only my voice"): dictation types only
@@ -1222,7 +1228,10 @@ gleann-plugin-sound transcribe -f meeting.mp3 --model ~/.gleann/models/tinyasr -
   | Whisper small | 19.1 % / 17.9 % | 254 s |
   | Whisper base | 33.9 % / 31.9 % | 115 s |
 
-- Live text comes after each pause, as with Whisper; Nemotron is the model that types while you speak.
+- Live text comes while somebody speaks when the language is given (see [Live Streaming](#live-streaming)); without one
+  it comes after each pause, as with Whisper. Measured on the six recordings above through `/live`:
+  a word shows 0.2 s after it is spoken (typical), the final text has 11.6 % word errors, and one session takes about
+  0.4 CPU cores. The provisional words are often rewritten before they settle.
 
 ### Coming from 1.5 or earlier
 

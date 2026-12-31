@@ -187,6 +187,7 @@ type Engine struct {
 	piece  PieceFunc
 	closer func() error
 	check  func(ctx context.Context, pcm []int16) error // see SetRecordingCheck
+	live   func(lang string) (core.LiveStream, error)   // see SetLive
 }
 
 // PieceFunc transcribes one piece of 16 kHz mono audio in lang ("": the model
@@ -208,6 +209,11 @@ func NewPieces(piece PieceFunc, closer func() error) *Engine {
 func (e *Engine) SetRecordingCheck(check func(ctx context.Context, pcm []int16) error) {
 	e.check = check
 }
+
+// SetLive makes open start the live sessions of one known language, for a model
+// that also writes while the speaker talks. A session that has to find out its
+// language first still works utterance by utterance.
+func (e *Engine) SetLive(open func(lang string) (core.LiveStream, error)) { e.live = open }
 
 var (
 	_ core.Transcriber             = (*Engine)(nil)
@@ -463,11 +469,15 @@ func (e *Engine) TranscribePCMLang(ctx context.Context, pcm []int16, fc pipeline
 	return segs, sess.Language(), err
 }
 
-// NewLiveStream starts a buffering session (see liveStream).
+// NewLiveStream starts a session in the engine's language.
 func (e *Engine) NewLiveStream() (core.LiveStream, error) { return e.NewLiveStreamLang(e.lang) }
 
-// NewLiveStreamLang starts a session with its own language.
+// NewLiveStreamLang starts a session with its own language: a buffering one
+// (see liveStream) unless SetLive has a better one for the language.
 func (e *Engine) NewLiveStreamLang(lang string) (core.LiveStream, error) {
+	if langs := parseLanguages(lang); e.live != nil && len(langs) == 1 {
+		return e.live(langs[0])
+	}
 	return &liveStream{sess: e.newSession(lang)}, nil
 }
 

@@ -110,6 +110,8 @@ type reply struct {
 	// Pieces are the timed words of a TinyASR answer, one list per stretch of
 	// speech; Text is empty then (see words).
 	Pieces [][]word `json:"pieces"`
+	// Events answer 'A' and 'F' of a TinyASR session (see tinyStream).
+	Events []event `json:"events"`
 	// Probs answers 'V': the speech probability of every frame that became
 	// complete with the audio just fed.
 	Probs []float32 `json:"probs"`

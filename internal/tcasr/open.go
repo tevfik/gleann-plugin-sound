@@ -25,6 +25,9 @@ type Caps struct {
 	Detect     bool     `json:"detect"`       // names the language it hears
 	MaxAudioMS int64    `json:"max_audio_ms"` // longest piece, 0: no limit
 	Languages  []string `json:"languages"`    // empty: the model does not say
+	// Live: the helper can also run the model in stream mode, in one language
+	// (TinyASR; a helper from before that does not say so).
+	Live bool `json:"live"`
 
 	IsCaps bool `json:"caps"`
 }
@@ -83,7 +86,8 @@ const archTinyASR = "tinyasr"
 // it: the streaming Engine for a model that streams (text while the speaker
 // talks), otherwise an engine that cuts audio into pieces at pauses and has
 // the helper transcribe each piece - Whisper, Qwen3-ASR and every other
-// transcribe.cpp model that takes a whole utterance, and TinyASR.
+// transcribe.cpp model that takes a whole utterance, and TinyASR, which also
+// streams live audio when it is told the language.
 func Open(model string) (core.Transcriber, error) {
 	if _, err := os.Stat(model); err != nil {
 		return nil, fmt.Errorf("tc backend: model %s: %w", model, err)
@@ -115,13 +119,21 @@ func Open(model string) (core.Transcriber, error) {
 		}
 		return slices.Contains(caps.Languages, lang), caps.Languages
 	}
+	// refuse is the error for a language the model does not have.
+	refuse := func(lang string) error {
+		ok, known := knows(lang)
+		if ok {
+			return nil
+		}
+		detail := "the model knows " + strings.Join(known, ", ")
+		if caps.Arch == archTinyASR {
+			detail = missingPack(lang)
+		}
+		return &remote.UnsupportedLanguageError{Language: lang, Detail: detail, Local: true}
+	}
 	piece := func(ctx context.Context, pcm []int16, lang string) (string, string, error) {
-		if ok, known := knows(lang); !ok {
-			detail := "the model knows " + strings.Join(known, ", ")
-			if caps.Arch == archTinyASR {
-				detail = missingPack(lang)
-			}
-			return "", "", &remote.UnsupportedLanguageError{Language: lang, Detail: detail, Local: true}
+		if err := refuse(lang); err != nil {
+			return "", "", err
 		}
 		return ref.RefineLang(ctx, pcm, lang)
 	}
@@ -135,6 +147,14 @@ func Open(model string) (core.Transcriber, error) {
 				return nil // the pieces report a helper that does not work
 			}
 			return &remote.UnsupportedLanguageError{Language: lang, Detail: missingPack(lang), Local: true, Heard: true}
+		})
+	}
+	if caps.Live {
+		eng.SetLive(func(lang string) (core.LiveStream, error) {
+			if err := refuse(lang); err != nil {
+				return nil, err
+			}
+			return newTinyStream(model, lang)
 		})
 	}
 	return eng, nil

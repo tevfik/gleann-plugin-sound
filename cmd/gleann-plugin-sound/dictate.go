@@ -49,8 +49,9 @@ func newDictateCmd() *cobra.Command {
 
 Registers a global hotkey. Hold it and speak; the recognised words are typed
 into the focused window as keystrokes. With a streaming model (Nemotron)
-words appear about a second after you say them; with any other model, or a
-server (openai backend), each phrase is typed after the pause that ends it.
+words appear about a second after you say them; TinyASR types each sentence
+when it ends; with any other model, or a server (openai backend), each phrase
+is typed after the pause that ends it.
 
 If a refine model is configured (refine_model in sound.json or --refine-model)
 a streaming model switches to accurate mode: after each pause the

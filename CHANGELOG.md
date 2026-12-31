@@ -35,6 +35,13 @@
   installed ones, so a Spanish talk came out as English that nobody said. Such a file now ends with an error that names
   the language and the pack to download (`models download tinyasr-en-es-it-pt`), and gleann sends it again with a later
   sync. Pieces of a live session are transcribed as before.
+- **TinyASR writes while somebody speaks.** In a live session with one given language (`/live?lang=tr`, `listen`,
+  `dictate`) the words show as provisional text while they are spoken and are final when the sentence ends; until now
+  they came after the pause. On 17 minutes of read Turkish
+  a word shows 0.2 s after it is spoken instead of 5 s, with the same accuracy (11.6 % word errors, 11.4 % before), for
+  0.4 CPU cores a session instead of 0.05. Each session has a helper process of its own. Without a language, with several,
+  or with an older helper the text comes after each pause as before. `/live` answers 400 for a `lang` the model does not
+  have.
 - **`tc` runs any transcribe.cpp model.** The backend asks `gleann-asr-helper` what a GGUF model can do: one that
   streams (Nemotron) works as before, every other one (Whisper, Qwen3-ASR, ...) gets the audio in pieces cut at pauses,
   the way the `openai` backend sends them to a server: files with speaker names and corrections, live text after each

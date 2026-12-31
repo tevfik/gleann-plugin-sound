@@ -6,6 +6,7 @@
 // plugin down, and stopping the process gives all of a model's memory back.
 //
 //   gleann-asr-helper stream  <model.gguf> <language> [att_right]   cache-aware streaming (Nemotron)
+//   gleann-asr-helper stream  <TinyASR packs> <language>             the same with TinyASR; its caps say "live":true
 //   gleann-asr-helper offline <model.gguf> <language>               whole-utterance transcription (Whisper, Qwen3-ASR, ...)
 //                                                                   (or a directory of TinyASR language packs)
 //   gleann-asr-helper vad     <model.gguf>                          voice activity detection (Silero VAD)
@@ -20,6 +21,7 @@
 //
 //   'A' u32 n, n x int16 LE   stream: feed PCM        -> {"text":"<utterance so far>","committed":"..","tentative":"..","ms":N}
 //   'F'                       stream: finalize+reset  -> {"text":"<final utterance>","committed":"..","tentative":"","ms":N,"final":true}
+//                             TinyASR answers 'A' and 'F' with {"events":[..]} instead (tinyasr.c)
 //   'R'                       stream: discard utterance and start a new one -> {"ok":true}
 //   'T' u32 n, n x int16 LE   offline: transcribe     -> {"text":"..","language":"<the model's own guess, if it made one>"}
 //                                                        plus "cut":"truncated"|"repetition" when the decode stopped
@@ -199,9 +201,7 @@ int main(int argc, char ** argv) {
     const int stream_mode = strcmp(argv[1], "stream") == 0;
     const char * lang = argv[3];
     if (is_tinyasr(argv[2])) {
-        if (!stream_mode) return tinyasr_serve(argv[2], lang_or_null(lang));
-        fprintf(stderr, "a TinyASR language pack has no stream mode here\n");
-        return 1;
+        return stream_mode ? tinyasr_stream(argv[2], lang_or_null(lang)) : tinyasr_serve(argv[2], lang_or_null(lang));
     }
     const int att_right = argc > 4 ? atoi(argv[4]) : -1;
 

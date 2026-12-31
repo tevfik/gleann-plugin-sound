@@ -23,6 +23,28 @@ func TestReplyText(t *testing.T) {
 	}
 }
 
+// Committed words come out once, with a space between sentences; the open ones
+// stay pending until then.
+func TestTinyStreamUpdate(t *testing.T) {
+	s := &tinyStream{}
+	for _, c := range []struct{ line, delta, pending string }{
+		{`{"events":[]}`, "", ""},
+		{`{"events":[{"type":"partial","open":[],"tail":[{"text":"One"}]}]}`, "", "One"},
+		{`{"events":[{"type":"partial","open":[{"text":"One"}],"tail":[{"text":"two"},{"text":"!","join":true}]}]}`, "", "One two!"},
+		{`{"events":[{"type":"eou","at":1.5,"p":0.2}]}`, "", "One two!"},
+		{`{"events":[{"type":"commit","words":[{"text":"One"},{"text":"two."}]},{"type":"partial","open":[],"tail":[{"text":"Three"}]}]}`, "One two.", "Three"},
+		{`{"events":[{"type":"commit","words":[{"text":"Three."}]},{"type":"commit","words":[{"text":"Four."}]}]}`, " Three. Four.", ""},
+	} {
+		var r reply
+		if err := json.Unmarshal([]byte(c.line), &r); err != nil {
+			t.Fatal(err)
+		}
+		if u := s.update(r.Events); u.Delta != c.delta || u.Pending != c.pending {
+			t.Errorf("%s: %q and %q, want %q and %q", c.line, u.Delta, u.Pending, c.delta, c.pending)
+		}
+	}
+}
+
 // With real packs (GLEANN_TEST_TINYASR, a directory) and a helper that has
 // TinyASR: its languages are listed and one without a pack names its download.
 func TestTinyASRPacks(t *testing.T) {
@@ -49,5 +71,16 @@ func TestTinyASRPacks(t *testing.T) {
 	}
 	if text, _, err := r.RefineLang(t.Context(), make([]int16, 16000), caps.Languages[0]); err != nil || text != "" {
 		t.Errorf("after the refused language: %q, %v", text, err)
+	}
+	s, err := newTinyStream(dir, caps.Languages[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if u, err := s.Accept(t.Context(), make([]int16, 16000)); err != nil || u.Delta+u.Pending != "" {
+		t.Errorf("live silence: %+v, %v", u, err)
+	}
+	if u, err := s.Flush(t.Context()); err != nil || u.Delta != "" {
+		t.Errorf("end of live silence: %+v, %v", u, err)
 	}
 }

@@ -25,13 +25,13 @@ import (
 // protoHelper installs a stand-in sidecar that speaks the helper's protocol:
 // this test binary, started through a shell script. kind is what its "caps"
 // says ("stream", "offline") or "old" for a helper from before caps and 'U'; "cut" is an offline model
-// whose every decode stops early; "packs" is TinyASR, hearing French without a pack for it.
+// whose every decode stops early; "packs" is TinyASR, hearing French without a pack for it; "live packs" also streams.
 // It returns a model file.
 func protoHelper(t *testing.T, kind string) string {
 	t.Helper()
 	dir := t.TempDir()
 	p := filepath.Join(dir, "gleann-asr-helper")
-	script := fmt.Sprintf("#!/bin/sh\nTC_FAKE_HELPER=%s exec %q -test.run=TestFakeHelperProcess -- \"$@\"\n", kind, os.Args[0])
+	script := fmt.Sprintf("#!/bin/sh\nTC_FAKE_HELPER='%s' exec %q -test.run=TestFakeHelperProcess -- \"$@\"\n", kind, os.Args[0])
 	if err := os.WriteFile(p, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -59,10 +59,10 @@ func TestFakeHelperProcess(t *testing.T) {
 	old := kind == "old"
 	if len(args) == 2 && args[0] == "caps" && !old {
 		arch := "fake"
-		if kind == "packs" {
+		if kind == "packs" || kind == "live packs" {
 			arch = archTinyASR
 		}
-		fmt.Printf("{\"caps\":true,\"proto\":2,\"arch\":%q,\"streaming\":%v,\"detect\":true,\"max_audio_ms\":0,\"languages\":[\"tr\",\"en\"]}\n", arch, kind == "stream")
+		fmt.Printf("{\"caps\":true,\"proto\":2,\"arch\":%q,\"streaming\":%v,\"live\":%v,\"detect\":true,\"max_audio_ms\":0,\"languages\":[\"tr\",\"en\"]}\n", arch, kind == "stream", kind == "live packs")
 		os.Exit(0)
 	}
 	if len(args) >= 2 && args[0] == "vad" && !old {
@@ -82,6 +82,10 @@ func TestFakeHelperProcess(t *testing.T) {
 		op, err := in.ReadByte()
 		if err != nil || op == 'Q' {
 			os.Exit(0)
+		}
+		if args[0] == "stream" && kind == "live packs" {
+			fakeSession(in, op)
+			continue
 		}
 		lang := args[2] // the language the helper was started with
 		if op == 'U' {
@@ -107,6 +111,62 @@ func TestFakeHelperProcess(t *testing.T) {
 			continue
 		}
 		fmt.Printf("{\"text\":\"%c %s %d\",\"language\":\"en\"}\n", op, lang, n)
+	}
+}
+
+// fakeSession answers one request of a TinyASR session: a word that is still
+// open for every 'A', the sentence for 'F'.
+func fakeSession(in io.Reader, op byte) {
+	switch op {
+	case 'A':
+		var n uint32
+		_ = binary.Read(in, binary.LittleEndian, &n)
+		_, _ = io.CopyN(io.Discard, in, int64(n)*2)
+		fmt.Println(`{"events":[{"type":"partial","open":[{"text":"Good"}],"tail":[{"text":"mor"}]}]}`)
+	case 'F':
+		fmt.Println(`{"events":[{"type":"eou","at":1.0,"p":0.9},{"type":"commit","words":[{"text":"Good"},{"text":"morning."}]}],"final":true}`)
+	default:
+		fmt.Println(`{"ok":true}`)
+	}
+}
+
+// A live session with one language streams when the helper can; without a
+// language, or with a helper from before, it works piece by piece.
+func TestTinyASRStreamsLiveAudio(t *testing.T) {
+	ctx := context.Background()
+	for _, c := range []struct {
+		kind, lang string
+		streams    bool
+	}{{"live packs", "tr", true}, {"live packs", "tr-TR", true}, {"live packs", "auto", false}, {"live packs", "tr,en", false}, {"packs", "tr", false}} {
+		eng, err := Open(protoHelper(t, c.kind))
+		if err != nil {
+			t.Fatal(err)
+		}
+		s, err := eng.(core.LanguageLiveTranscriber).NewLiveStreamLang(c.lang)
+		if err != nil {
+			t.Fatalf("%s %q: %v", c.kind, c.lang, err)
+		}
+		if _, ok := s.(*tinyStream); ok != c.streams {
+			t.Errorf("%s %q: %T, streaming wanted: %v", c.kind, c.lang, s, c.streams)
+		}
+		for range 2 { // an utterance leaves nothing behind for the next
+			if !c.streams {
+				break
+			}
+			if u, err := s.Accept(ctx, make([]int16, 1600)); err != nil || u.Delta != "" || u.Pending != "Good mor" {
+				t.Errorf("while speaking: %+v, %v", u, err)
+			}
+			if u, err := s.Flush(ctx); err != nil || u.Delta != "Good morning." || u.Pending != "" {
+				t.Errorf("at the end: %+v, %v", u, err)
+			}
+			s.Reset()
+		}
+		_ = s.Close()
+		var ule *remote.UnsupportedLanguageError
+		if _, err := eng.(core.LanguageLiveTranscriber).NewLiveStreamLang("de"); c.kind == "live packs" && !errors.As(err, &ule) {
+			t.Errorf("de: %v, want an UnsupportedLanguageError", err)
+		}
+		_ = eng.Close()
 	}
 }
 
