@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [1.5.3] — 2026-12-31
+
 ### Added
 
 - **A server build.** The plugin now comes in two builds. The server build transcribes files and streams for other
