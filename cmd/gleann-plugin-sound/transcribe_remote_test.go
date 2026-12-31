@@ -5,11 +5,13 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -209,6 +211,29 @@ func TestTranscribeRemoteWithoutEnrolledVoicesIsUnlabelled(t *testing.T) {
 	segs := runTranscribe(t, srv.URL)
 	if len(segs) != 1 || segs[0].Speaker != "" {
 		t.Fatalf("segments = %+v", segs)
+	}
+}
+
+// Names that cannot be had end the run only when --speakers asked for them.
+func TestSpeakersThatCannotBeNamed(t *testing.T) {
+	broken := errors.New("no ONNX Runtime")
+	old := speakerLabelerFor
+	speakerLabelerFor = func(bool) (core.SpeakerLabeler, func(), error) { return nil, nil, broken }
+	t.Cleanup(func() { speakerLabelerFor = old })
+	for args, want := range map[string]error{"": nil, "--speakers=false": nil, "--speakers": broken} {
+		cmd := &cobra.Command{}
+		cmd.Flags().Bool("speakers", false, "")
+		if err := cmd.ParseFlags(strings.Fields(args)); err != nil {
+			t.Fatal(err)
+		}
+		labeler, closeSp, err := speakersFor(cmd)
+		if labeler != nil || !errors.Is(err, want) || closeSp == nil {
+			t.Errorf("%q: labeler %v, err %v, want %v and a close func", args, labeler, err, want)
+		}
+	}
+	srv, _ := fakeServer(t)
+	if segs := runTranscribe(t, srv.URL); len(segs) != 1 || segs[0].Speaker != "" {
+		t.Errorf("segments = %+v, want the transcript without names", segs)
 	}
 }
 

@@ -125,15 +125,13 @@ Register this plugin with 'gleann-plugin-sound install' before use.`,
 			srv.SetSpeakerMethod(method)
 			refineFlag, _ := cmd.Flags().GetString("refine-model")
 			refineModel := resolveRefineModelFor(backend, refineFlag)
-			if sp, _ := cmd.Flags().GetBool("speakers"); sp || !cmd.Flags().Changed("speakers") {
-				labeler, closeSp, lerr := newSpeakerLabeler(sp)
-				if lerr != nil {
-					return fmt.Errorf("speakers: %w", lerr)
-				}
-				defer closeSp()
-				if labeler != nil {
-					srv.SetSpeakers(labeler)
-				}
+			labeler, closeSp, lerr := speakersFor(cmd)
+			if lerr != nil {
+				return lerr
+			}
+			defer closeSp()
+			if labeler != nil {
+				srv.SetSpeakers(labeler)
 			}
 			if refineModel != "" {
 				idleExit, ierr := resolveRefineIdleExit(cmd)

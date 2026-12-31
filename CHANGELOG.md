@@ -120,6 +120,10 @@
 
 ### Fixed
 
+- **Missing speaker names no longer cost the transcript.** With enrolled voices `transcribe` and `listen` ended with an
+  error, and `plugin-serve` did not start at all, when ONNX Runtime or the voice model was missing and could not be
+  downloaded, or when `speakers.json` was damaged. They now log a warning and go on without names; only `--speakers`,
+  which asks for them, still ends with the error.
 - **Uninstall no longer deletes what is not ours.** "Remove models" deleted the whole `~/.gleann/models` directory, which
   gleann and the document plugin use too. It now removes the files of the plugin's own catalogue and the TinyASR packs,
   and nothing else. The row says what it removes, and the uninstall lists what goes and asks before it begins.

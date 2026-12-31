@@ -246,14 +246,12 @@ Press Ctrl+C to stop.`,
 					return fmt.Errorf("refiner: %w", rerr)
 				}
 			}
-			if sp, _ := cmd.Flags().GetBool("speakers"); sp || !cmd.Flags().Changed("speakers") {
-				labeler, closeSp, lerr := newSpeakerLabeler(sp)
-				if lerr != nil {
-					return fmt.Errorf("speakers: %w", lerr)
-				}
-				defer closeSp()
-				liveCfg.Speakers = labeler
+			labeler, closeSp, lerr := speakersFor(cmd)
+			if lerr != nil {
+				return lerr
 			}
+			defer closeSp()
+			liveCfg.Speakers = labeler
 			log.Println("[listen] native streaming: words appear ~1 s after they are spoken")
 			if refiner != nil {
 				defer refiner.Close()

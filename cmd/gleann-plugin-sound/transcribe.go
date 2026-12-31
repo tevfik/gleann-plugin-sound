@@ -234,14 +234,34 @@ func newFileConfig(cmd *cobra.Command) (pipeline.FileConfig, func(), error) {
 		return fc, closeFC, merr
 	}
 	fc.SpeakerMethod = method
-	if sp, _ := cmd.Flags().GetBool("speakers"); sp || !cmd.Flags().Changed("speakers") {
-		labeler, closeSp, lerr := speakerLabelerFor(sp)
-		if lerr != nil {
-			return fc, closeFC, fmt.Errorf("speakers: %w", lerr)
-		}
-		fc.Speakers, closeFC = labeler, closeSp
+	var err error
+	if fc.Speakers, closeFC, err = speakersFor(cmd); err != nil {
+		return fc, func() {}, err
 	}
 	return fc, closeFC, nil
+}
+
+// speakersFor opens the speaker names a command was asked for with --speakers,
+// or gets by itself because voices are enrolled; nil without either and with
+// --speakers=false. Names that nobody asked for must not cost the transcript:
+// when they cannot be had (ONNX Runtime or the voice model is missing and there
+// is no network, a damaged speakers.json), that is a warning. The returned func
+// is never nil.
+func speakersFor(cmd *cobra.Command) (core.SpeakerLabeler, func(), error) {
+	none := func() {}
+	asked, _ := cmd.Flags().GetBool("speakers")
+	if !asked && cmd.Flags().Changed("speakers") {
+		return nil, none, nil
+	}
+	labeler, closeSp, err := speakerLabelerFor(asked)
+	switch {
+	case err != nil && asked:
+		return nil, none, fmt.Errorf("speakers: %w", err)
+	case err != nil:
+		log.Printf("[speakers] going on without speaker names, although voices are enrolled: %v", err)
+		return nil, none, nil
+	}
+	return labeler, closeSp, nil
 }
 
 // speakerLabelerFor is newSpeakerLabeler; a variable so tests need no model.
