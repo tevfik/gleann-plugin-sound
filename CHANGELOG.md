@@ -124,6 +124,11 @@
 
 ### Fixed
 
+- **Whisper writes the same text for the same recording.** Where it is unsure Whisper draws words at random, so a file
+  that was indexed again came out a little different each time. `gleann-asr-helper` fixes the seed now.
+- Without a speech model on the machine the error says so and names the download, instead of a path nobody typed. A
+  helper that ends while it loads a model, as one from an earlier release does with TinyASR, is named together with the
+  command that gets the right one; the message was `EOF`.
 - **Missing speaker names no longer cost the transcript.** With enrolled voices `transcribe` and `listen` ended with an
   error, and `plugin-serve` did not start at all, when ONNX Runtime or the voice model was missing and could not be
   downloaded, or when `speakers.json` was damaged. They now log a warning and go on without names; only `--speakers`,

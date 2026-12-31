@@ -17,6 +17,7 @@ import (
 	"bytes"
 	"fmt"
 	"os"
+	"path/filepath"
 	"runtime/debug"
 	"strings"
 
@@ -172,5 +173,12 @@ func resolveModelPath(raw string) (string, error) {
 		}
 	}
 
-	return "", fmt.Errorf("model %q not found on disk (searched %s and %s); download it with 'gleann-plugin-sound models download' or run 'gleann-plugin-sound tui'", raw, expanded, inModels)
+	if expanded == config.TinyASRPath() { // the default when nothing is installed or configured
+		return "", fmt.Errorf("no speech model is installed (%s does not exist); get the one for your language with 'gleann-plugin-sound models download --default'", expanded)
+	}
+	searched := expanded
+	if !filepath.IsAbs(expanded) {
+		searched += " and " + inModels
+	}
+	return "", fmt.Errorf("model %q not found on disk (searched %s); 'gleann-plugin-sound models list' shows the models and 'gleann-plugin-sound models download --default' gets the default one", raw, searched)
 }

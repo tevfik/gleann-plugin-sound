@@ -299,6 +299,10 @@ func startHelperCtx(ctx context.Context, mode, model, lang string, attRight int)
 			if r.err == nil {
 				r.err = errors.New("unexpected first message")
 			}
+			if errors.Is(r.err, io.EOF) || errors.Is(r.err, os.ErrClosed) { // it ended without a word on stdout
+				r.err = fmt.Errorf("%s ended while loading it (a helper older than the model's kind does that: "+
+					"'gleann-plugin-sound helper install' gets the one of this release; GLEANN_ASR_DEBUG=1 shows its messages): %w", bin, r.err)
+			}
 			return nil, fmt.Errorf("asr helper (%s) failed to load %s: %w", mode, model, r.err)
 		}
 		h.proto = r.r.Proto

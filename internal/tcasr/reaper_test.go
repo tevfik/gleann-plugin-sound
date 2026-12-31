@@ -5,6 +5,7 @@ package tcasr
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -53,5 +54,21 @@ func TestIdleSidecarDeathClearsAlive(t *testing.T) {
 	}
 	if err := r.Close(); err != nil { // must not hang or double-Wait
 		t.Fatal(err)
+	}
+}
+
+// A helper that ends while it loads a model, as one from before a kind of model
+// does, is named with the way to a newer one. How the end shows (EOF, or a pipe
+// the reaper closed first) depends on timing, hence the repeats.
+func TestHelperThatEndsWhileLoading(t *testing.T) {
+	p := fakeHelper(t)
+	if err := os.WriteFile(p, []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for range 20 {
+		_, err := startHelper("offline", "tinyasr", "tr", -1)
+		if err == nil || !strings.Contains(err.Error(), p) || !strings.Contains(err.Error(), "helper install") {
+			t.Fatalf("error = %v, want the helper's path and 'helper install'", err)
+		}
 	}
 }

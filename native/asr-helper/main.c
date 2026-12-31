@@ -43,6 +43,7 @@
 #include "transcribe.h"
 #include "transcribe/parakeet.h"
 #include "transcribe/vad.h"
+#include "transcribe/whisper.h"
 
 #include <stdint.h>
 #include <stdio.h>
@@ -219,6 +220,13 @@ int main(int argc, char ** argv) {
         }
     }
 #endif
+    // Whisper draws words at random where it is unsure. A fixed seed gives the same recording the same text each time.
+    struct transcribe_whisper_run_ext whisper;
+    transcribe_whisper_run_ext_init(&whisper);
+    whisper.seed = 1;
+    const bool is_whisper = !stream_mode &&
+        transcribe_model_accepts_ext_kind(transcribe_get_model(s), TRANSCRIBE_EXT_SLOT_RUN, whisper.ext.kind);
+
     printf("{\"ready\":true,\"mode\":\"%s\",\"proto\":2}\n", stream_mode ? "stream" : "offline");
     fflush(stdout);
 
@@ -241,6 +249,7 @@ int main(int argc, char ** argv) {
                 transcribe_run_params_init(&rp);
                 rp.timestamps = TRANSCRIBE_TIMESTAMPS_AUTO;
                 rp.language = lang_or_null(op == 'U' ? call_lang : lang);
+                if (is_whisper) rp.family = &whisper.ext;
                 st = transcribe_run(s, pcm, (int) n, &rp);
                 // A decode that ran out of room or began to repeat itself stops early and keeps what it had (the
                 // repeats dropped): that is a result, not a failure. One such piece must not cost a whole recording.
