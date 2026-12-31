@@ -6,6 +6,8 @@ import (
 	"log"
 	"os"
 	"os/signal"
+	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -13,6 +15,7 @@ import (
 	"github.com/tevfik/gleann-plugin-sound/internal/config"
 	"github.com/tevfik/gleann-plugin-sound/internal/core"
 	"github.com/tevfik/gleann-plugin-sound/internal/httpserver"
+	"github.com/tevfik/gleann-plugin-sound/internal/remote"
 	"github.com/tevfik/gleann-plugin-sound/internal/tcasr"
 	"github.com/tevfik/gleann-plugin-sound/internal/tui"
 )
@@ -40,7 +43,8 @@ backend and returns the transcribed text as markdown.
 
 It also serves GET /live, a WebSocket that streams audio from a phone, browser
 or meeting recorder (16 kHz mono PCM) and returns words in real time; see the
-README for the protocol. /live works with every backend; a streaming model
+README for the protocol. Programs that speak OpenAI's API transcribe files through
+POST /v1/audio/transcriptions. /live works with every backend; a streaming model
 (Nemotron) returns words as they are spoken, the others phrase by phrase.
 Off loopback (--host 0.0.0.0) a --token is mandatory.
 
@@ -154,13 +158,14 @@ Register this plugin with 'gleann-plugin-sound install' before use.`,
 				srv.SetPieces(piecePause, pieceMax)
 				log.Printf("[plugin-serve] /convert pieces: pause %s, at most %s (0: default)", piecePause, pieceMax)
 			}
+			srv.SetModelName(servedModel(cmd, backend, modelPath, refineModel))
 			srv.SetPluginToken(pluginToken)
 			srv.SetMaxDuration(maxDuration)
 			if err := srv.SetListen(host, token, maxLive); err != nil {
 				return err
 			}
 			if token == "" && pluginToken == "" {
-				log.Printf("[plugin-serve] WARNING: no access token configured (--token, GLEANN_SOUND_TOKEN or GLEANN_PLUGIN_TOKEN); /convert, /info, /settings and /models accept any local caller")
+				log.Printf("[plugin-serve] WARNING: no access token configured (--token, GLEANN_SOUND_TOKEN or GLEANN_PLUGIN_TOKEN); /convert, /v1, /info, /settings and /models accept any local caller")
 			}
 			if cfg != nil {
 				srv.SetCorrector(core.NewCorrector(cfg.Corrections))
@@ -276,6 +281,25 @@ run this command once more to replace it.`,
 		"Language code for transcription (e.g. tr, en). Empty = auto-detect")
 
 	return cmd
+}
+
+// servedModel names the model that transcribes files, for /v1/models: the
+// refiner when there is one, the server's model with the openai backend, else
+// the local model's file or directory. "" when no name is set.
+func servedModel(cmd *cobra.Command, backend, modelPath, refineModel string) string {
+	path := modelPath
+	switch {
+	case refineModel != "":
+		path = refineModel
+	case isRemoteBackend(backend):
+		u, _ := cmd.Flags().GetString("remote-url")
+		m, _ := cmd.Flags().GetString("remote-model")
+		return remote.Resolve(config.Load(), u, m).Model
+	}
+	if path == "" {
+		return ""
+	}
+	return strings.TrimSuffix(filepath.Base(path), ".gguf")
 }
 
 // parseMaxDuration parses the duration cap; source names the flag or

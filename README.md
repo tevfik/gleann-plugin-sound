@@ -232,7 +232,7 @@ on other CPUs than the build machine.
 | **Listen** | `gleann-plugin-sound listen` | Real-time transcription (mic / speaker), one JSON line per utterance; `--partials` for word-by-word |
 | **Dictate** | `gleann-plugin-sound dictate` | Push-to-talk; words are typed as you speak (a streaming model), or phrase by phrase |
 | **Daemon** | `gleann-plugin-sound daemon install\|remove\|status` | Run dictation in the background from login |
-| **Plugin Serve** | `gleann-plugin-sound plugin-serve` | HTTP server for `gleann index build` (`/convert`) plus the live WebSocket (`/live`) |
+| **Plugin Serve** | `gleann-plugin-sound plugin-serve` | HTTP server for `gleann index build` (`/convert`), for programs that speak OpenAI's API (`/v1/audio/transcriptions`) and the live WebSocket (`/live`) |
 | **Install** | `gleann-plugin-sound install\|uninstall` | Register as a gleann plugin, or take the entry out again |
 | **Speakers** | `gleann-plugin-sound speakers record\|enroll\|list\|remove\|test` | Enrol voices (record from the mic or from files) so meetings are transcribed with names |
 | **Update** | `gleann-plugin-sound update [--check] [--force] [--flavor server\|desktop]` | Replace this binary with the latest GitHub release of the same build, or switch builds |
@@ -732,6 +732,33 @@ gleann-plugin-sound plugin-serve --port 8767 --language tr
 
 To run it in the background from login, use `gleann-plugin-sound plugin-serve enable` (`disable`, `status`) or **Serve** in the
 TUI.
+
+#### For programs that speak OpenAI's API
+
+`plugin-serve` also answers `POST /v1/audio/transcriptions`, so a chat front end, a note taker, a subtitle tool or OpenAI's
+own client library can transcribe on this machine: give it `http://localhost:8767/v1` as the base URL and the server's
+token as the API key (any text when the server has none).
+
+```bash
+curl http://localhost:8767/v1/audio/transcriptions -H "Authorization: Bearer $TOKEN" \
+  -F file=@talk.mp3 -F model=whisper-1 -F language=tr -F response_format=srt
+```
+
+It is the transcription of `/convert`, with the same model, limits, corrections and speaker names. What differs:
+
+| | |
+|---|---|
+| `response_format` | `json` (default), `text`, `srt`, `vtt`, `verbose_json`; anything else is a 400 |
+| `language` | as on `/convert`, also `tr,en` and `auto` |
+| `model` | any name: the server has one model, and `GET /v1/models` names it |
+| `timestamp_granularities[]` | `segment`; `word` is a 400, the engines have no word times |
+| `prompt`, `temperature`, `stream` | ignored |
+| `verbose_json` | without tokens and log probabilities, which the engines do not tell; a segment has a `speaker` when voices are enrolled. `srt` and `vtt` carry the names of enrolled speakers too |
+| a recording without speech | 200 with an empty text (`/convert`: 422) |
+| errors | `{"error":{"message":…,"type":…}}` |
+
+The `openai` backend of a `gleann-plugin-sound` on another machine can use it: start the server with `--host 0.0.0.0 --token …`,
+and there set `--backend openai --remote-url http://host:8767` and the token in `GLEANN_SOUND_REMOTE_API_KEY`.
 
 #### Which settings the server uses
 

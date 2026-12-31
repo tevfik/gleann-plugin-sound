@@ -6,6 +6,9 @@
 //	GET  /info    → name, version, schema_version, capabilities, extensions
 //	POST /convert → multipart "file"; returns {"markdown","text","segments","language"}
 //
+// Programs that know OpenAI's API get the same transcription from
+// POST /v1/audio/transcriptions (openai.go).
+//
 // The plugin advertises "audio-transcription", which is how current gleann
 // routes audio (GLEANN_AUDIO_PLUGIN_URL, used with --multimodal-model), and
 // "document-extraction" for older gleann versions. Files with no speech get
@@ -198,6 +201,9 @@ type Server struct {
 	openVAD       func() (core.VADProvider, func())              // per-session voice activity detector
 	decode        func(context.Context, string) ([]int16, error) // upload decoder; nil: ffmpeg
 
+	// modelName is what /v1/models lists; "" is PluginName.
+	modelName string
+
 	host  string // listen address; loopback unless set
 	token string // access token (--token); required on every route except /health when non-empty
 	// pluginToken is the token gleann generated for this process
@@ -388,6 +394,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/health", s.handleHealth)
 	mux.HandleFunc("/info", s.handleInfo)
 	mux.HandleFunc("/convert", s.handleConvert)
+	mux.HandleFunc(transcriptionsPath, s.handleTranscriptions)
+	mux.HandleFunc("/v1/models", s.handleModelList)
 	mux.HandleFunc("/live", s.handleLive)
 	mux.HandleFunc("/settings", s.handleSettings)
 	// Model downloads for the same clients; they outlive the request, not the
@@ -772,14 +780,36 @@ func (s *Server) handleInfo(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (s *Server) handleConvert(w http.ResponseWriter, r *http.Request) {
+// transcript is a transcribed upload.
+type transcript struct {
+	filename string         // the client's name for the file
+	language string         // the language used; "" when the model did not say
+	segments []core.Segment // corrected; none when nobody speaks
+	// showScore: the request (or the server's default) wants match scores.
+	showScore                 bool
+	total, decode, transcribe time.Duration
+}
+
+// text is what was said, in one line.
+func (t *transcript) text() string {
+	texts := make([]string, len(t.segments))
+	for i, sg := range t.segments {
+		texts[i] = sg.Text
+	}
+	return strings.Join(texts, " ")
+}
+
+// transcribeUpload receives a media file and transcribes it. When that fails it
+// has answered the request and returns nil. inspect, when set, sees the received
+// upload before any work is spent on it; its error is a 400.
+func (s *Server) transcribeUpload(w http.ResponseWriter, r *http.Request, inspect func(context.Context, *stagedUpload) error) *transcript {
 	if r.Method != http.MethodPost {
 		writeError(w, http.StatusMethodNotAllowed, "only POST is supported")
-		return
+		return nil
 	}
 	if !s.authorized(r) {
 		writeError(w, http.StatusUnauthorized, "invalid or missing token")
-		return
+		return nil
 	}
 
 	// S4 honest fail-fast: if the (cached) dependency probe says ffmpeg is
@@ -788,13 +818,13 @@ func (s *Server) handleConvert(w http.ResponseWriter, r *http.Request) {
 	// A replaced decoder (SetDecoder) needs no ffmpeg, so it skips the gate.
 	if s.decode == nil && !s.dependencies(r.Context())["ffmpeg"].OK {
 		writeDependencyMissing(w)
-		return
+		return nil
 	}
 
 	up, status, err := s.receiveUpload(w, r)
 	if err != nil {
 		writeError(w, status, err.Error())
-		return
+		return nil
 	}
 	defer up.remove()
 	tmpPath := up.path
@@ -815,11 +845,11 @@ func (s *Server) handleConvert(w http.ResponseWriter, r *http.Request) {
 		} else {
 			writeError(w, st, err.Error())
 		}
-		return
+		return nil
 	}
 	if status, msg := s.checkDuration(ctx, tmpPath); status != 0 {
 		writeError(w, status, msg)
-		return
+		return nil
 	}
 
 	// Optional per-request language: a form field "language" (a code such as
@@ -832,17 +862,23 @@ func (s *Server) handleConvert(w http.ResponseWriter, r *http.Request) {
 	reqLang, langErr := requestLanguage(up.value("language"))
 	if langErr != nil {
 		writeError(w, http.StatusBadRequest, langErr.Error())
-		return
+		return nil
 	}
 	showScore, scoreErr := requestSpeakerScore(up.value("speaker_score"), s.speakerScore)
 	if scoreErr != nil {
 		writeError(w, http.StatusBadRequest, scoreErr.Error())
-		return
+		return nil
 	}
 	method, methodErr := requestSpeakerMethod(up.value("speaker_method"), s.speakerMethod)
 	if methodErr != nil {
 		writeError(w, http.StatusBadRequest, methodErr.Error())
-		return
+		return nil
+	}
+	if inspect != nil {
+		if err := inspect(ctx, up); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return nil
+		}
 	}
 	usedLang := s.language
 
@@ -854,7 +890,7 @@ func (s *Server) handleConvert(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var convertStart time.Time
-	var decodeMs, transcribeMs int64
+	var decodeTime, transcribeTime time.Duration
 	var segments []core.Segment
 	// pipelined: the offline pipeline already applied the corrections (once only).
 	pipelined := s.refiner != nil
@@ -862,10 +898,10 @@ func (s *Server) handleConvert(w http.ResponseWriter, r *http.Request) {
 		// A refiner that has given up restarting would refuse every piece:
 		// say so before spending CPU on the decode.
 		if s.refinerDownNow(w) {
-			return
+			return nil
 		}
 		if !acquire(r.Context(), w, s.refineSlots) {
-			return
+			return nil
 		}
 		defer func() { <-s.refineSlots }()
 		ctx, cancel := work()
@@ -875,47 +911,47 @@ func (s *Server) handleConvert(w http.ResponseWriter, r *http.Request) {
 		// the accurate model transcribes each piece (no streaming model needed).
 		tDec := time.Now()
 		pcm, err := s.decodeUpload(ctx, tmpPath)
-		decodeMs = time.Since(tDec).Milliseconds()
+		decodeTime = time.Since(tDec)
 		if err != nil {
 			if errors.Is(err, core.ErrTooLong) {
 				s.writeTooLong(w)
-				return
+				return nil
 			}
 			if decodeStatus(err) == http.StatusServiceUnavailable {
 				writeDependencyMissing(w)
-				return
+				return nil
 			}
 			writeError(w, decodeStatus(err), fmt.Sprintf("decode: %v", err))
-			return
+			return nil
 		}
 		vad, closeVAD := audio.OpenVAD()
 		tTr := time.Now()
 		segments, err = pipeline.TranscribeFile(ctx, pcm, vad, s.refiner,
 			s.fileConfig(method))
-		transcribeMs = time.Since(tTr).Milliseconds()
+		transcribeTime = time.Since(tTr)
 		closeVAD()
 		if err != nil {
 			// The supervision refusing work is the plugin's state, not the
 			// upload's fault: 503 + Retry-After, never a 500.
 			if s.refinerRefused(w, err) {
-				return
+				return nil
 			}
 			writeError(w, http.StatusInternalServerError, fmt.Sprintf("transcription failed: %v", err))
-			return
+			return nil
 		}
 	} else {
 		// Get engine (lazy load on first request).
 		engine, err := s.getEngine()
 		if remoteBusy(w, err) {
-			return
+			return nil
 		}
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, fmt.Sprintf("load model: %v", err))
-			return
+			return nil
 		}
 		// One file at a time: an engine is not safe for concurrent use.
 		if !acquire(r.Context(), w, s.inferSlot) {
-			return
+			return nil
 		}
 		func() {
 			defer func() { <-s.inferSlot }()
@@ -925,8 +961,8 @@ func (s *Server) handleConvert(w http.ResponseWriter, r *http.Request) {
 			convertStart = time.Now()
 			ctx, report := core.WithFileReport(ctx)
 			segments, usedLang, err = s.transcribe(ctx, engine, tmpPath, reqLang, method)
-			decodeMs = report.Decode().Milliseconds()
-			transcribeMs = (time.Since(convertStart) - report.Decode()).Milliseconds()
+			decodeTime = report.Decode()
+			transcribeTime = time.Since(convertStart) - decodeTime
 			if err == nil && ctx.Err() != nil {
 				// Some engines answer a stopped run with what they had: half
 				// a transcript is not a success.
@@ -936,17 +972,17 @@ func (s *Server) handleConvert(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			if errors.Is(err, core.ErrTooLong) {
 				s.writeTooLong(w)
-				return
+				return nil
 			}
 			// A video without sound, a damaged stream: a 500 would have gleann
 			// send the file again with every sync.
 			if errors.Is(err, core.ErrUndecodable) {
 				writeError(w, http.StatusUnprocessableEntity, err.Error())
-				return
+				return nil
 			}
 			// A supervised engine whose helper died: temporary, not a 500.
 			if s.refinerRefused(w, err) || remoteBusy(w, err) {
-				return
+				return nil
 			}
 			// A language the remote model does not know is the caller's input.
 			var ule *remote.UnsupportedLanguageError
@@ -961,14 +997,43 @@ func (s *Server) handleConvert(w http.ResponseWriter, r *http.Request) {
 					// The plugin's own language setting, not the caller's input.
 					writeError(w, http.StatusInternalServerError, fmt.Sprintf("the configured language is not supported by the server (change --language or sound.json): %v", ule))
 				}
-				return
+				return nil
 			}
 			writeError(w, http.StatusInternalServerError, fmt.Sprintf("transcription failed: %v", err))
-			return
+			return nil
 		}
 	}
 
-	if len(segments) == 0 {
+	said := make([]core.Segment, 0, len(segments))
+	for _, sg := range segments {
+		sg.Text = strings.TrimSpace(sg.Text)
+		if !pipelined {
+			sg.Text = strings.TrimSpace(s.corrector.Apply(sg.Text))
+		}
+		if sg.Text != "" {
+			said = append(said, sg)
+		}
+	}
+	if strings.EqualFold(usedLang, "auto") {
+		usedLang = "" // left to the model, which did not say what it heard
+	}
+	return &transcript{
+		filename:   up.filename,
+		language:   usedLang,
+		segments:   said,
+		showScore:  showScore,
+		total:      time.Since(convertStart),
+		decode:     decodeTime,
+		transcribe: transcribeTime,
+	}
+}
+
+func (s *Server) handleConvert(w http.ResponseWriter, r *http.Request) {
+	t := s.transcribeUpload(w, r, nil)
+	if t == nil {
+		return
+	}
+	if len(t.segments) == 0 {
 		writeError(w, http.StatusUnprocessableEntity, "no speech detected")
 		return
 	}
@@ -991,52 +1056,26 @@ func (s *Server) handleConvert(w http.ResponseWriter, r *http.Request) {
 		// when scores are shown (speaker_score).
 		SpeakerLabel string `json:"speaker_label,omitempty"`
 	}
-	segs := make([]jsonSeg, 0, len(segments))
-	texts := make([]string, 0, len(segments))
-	for _, sg := range segments {
-		t := strings.TrimSpace(sg.Text)
-		if !pipelined {
-			t = strings.TrimSpace(s.corrector.Apply(t))
-		}
-		if t == "" {
-			continue
-		}
-		js := jsonSeg{Start: sg.Start.Seconds(), End: sg.End.Seconds(), Text: t,
+	segs := make([]jsonSeg, len(t.segments))
+	for i, sg := range t.segments {
+		segs[i] = jsonSeg{Start: sg.Start.Seconds(), End: sg.End.Seconds(), Text: sg.Text,
 			Speaker: sg.Speaker, SpeakerScore: sg.SpeakerScore, SpeakerBest: sg.SpeakerBest, SpeakerFit: sg.SpeakerFit}
-		if showScore {
-			js.SpeakerLabel = sg.SpeakerText(true)
+		if t.showScore {
+			segs[i].SpeakerLabel = sg.SpeakerText(true)
 		}
-		segs = append(segs, js)
-		texts = append(texts, t)
-	}
-	if len(texts) == 0 {
-		writeError(w, http.StatusUnprocessableEntity, "no speech detected")
-		return
-	}
-	corrected := make([]core.Segment, len(segs))
-	for i, sg := range segs {
-		corrected[i] = core.Segment{
-			Start: time.Duration(sg.Start * float64(time.Second)),
-			End:   time.Duration(sg.End * float64(time.Second)),
-			Text:  sg.Text, Speaker: sg.Speaker, SpeakerScore: sg.SpeakerScore, SpeakerBest: sg.SpeakerBest,
-		}
-	}
-
-	if strings.EqualFold(usedLang, "auto") {
-		usedLang = "" // left to the model, which did not say what it heard
 	}
 
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{
 		"schema_version": SchemaVersion,
-		"markdown":       formatMarkdown(up.filename, corrected, showScore),
-		"text":           strings.Join(texts, " "),
-		"language":       usedLang,
+		"markdown":       formatMarkdown(t.filename, t.segments, t.showScore),
+		"text":           t.text(),
+		"language":       t.language,
 		"segments":       segs,
 		"elapsed_ms": map[string]int64{
-			"total":      time.Since(convertStart).Milliseconds(),
-			"decode":     decodeMs,
-			"transcribe": transcribeMs,
+			"total":      t.total.Milliseconds(),
+			"decode":     t.decode.Milliseconds(),
+			"transcribe": t.transcribe.Milliseconds(),
 		},
 	})
 }

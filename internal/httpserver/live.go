@@ -186,16 +186,20 @@ func (s *Server) guard(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
+		refuse := func(status int, msg string) { writeError(w, status, msg) }
+		if strings.HasPrefix(r.URL.Path, "/v1/") {
+			refuse = func(status int, msg string) { writeOpenAIError(w, status, msg, "") }
+		}
 		if isLoopback(s.host) && !hostIsLoopback(r) && !(s.hasToken() && s.authorized(r)) {
-			writeError(w, http.StatusForbidden, "Host header is not a loopback name")
+			refuse(http.StatusForbidden, "Host header is not a loopback name")
 			return
 		}
 		if !s.authorized(r) {
-			writeError(w, http.StatusUnauthorized, "invalid or missing token")
+			refuse(http.StatusUnauthorized, "invalid or missing token")
 			return
 		}
 		if !s.hasToken() && !originAllowed(r) {
-			writeError(w, http.StatusForbidden, "Origin is not a loopback name")
+			refuse(http.StatusForbidden, "Origin is not a loopback name")
 			return
 		}
 		next.ServeHTTP(w, r)

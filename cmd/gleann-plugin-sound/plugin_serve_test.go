@@ -67,3 +67,24 @@ func TestStopGraceEnv(t *testing.T) {
 		}
 	}
 }
+
+// The name /v1/models lists is that of the model that transcribes files.
+func TestServedModel(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("GLEANN_SOUND_REMOTE_MODEL", "")
+	for _, c := range []struct{ backend, model, refine, remote, want string }{
+		{"tc", "/m/tinyasr", "", "", "tinyasr"},
+		{"tc", "/m/whisper-base-Q8_0.gguf", "", "", "whisper-base-Q8_0"},
+		{"tc", "/m/tinyasr", "/m/Qwen3-ASR-0.6B-Q8_0.gguf", "", "Qwen3-ASR-0.6B-Q8_0"},
+		{"openai", "", "", "whisper-large", "whisper-large"},
+		{"openai", "", "", "", ""},
+		{"tc", "", "", "", ""},
+	} {
+		cmd := newPluginServeCmd()
+		cmd.Flags().String("remote-url", "", "")
+		cmd.Flags().String("remote-model", c.remote, "")
+		if got := servedModel(cmd, c.backend, c.model, c.refine); got != c.want {
+			t.Errorf("%+v: %q", c, got)
+		}
+	}
+}

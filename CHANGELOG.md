@@ -42,6 +42,10 @@
   0.4 CPU cores a session instead of 0.05. Each session has a helper process of its own. Without a language, with several,
   or with an older helper the text comes after each pause as before. `/live` answers 400 for a `lang` the model does not
   have.
+- **OpenAI's transcription endpoint.** `plugin-serve` answers `POST /v1/audio/transcriptions` and `GET /v1/models`, so
+  programs that can name a server for OpenAI's API transcribe on this machine with the model, limits and speaker names of
+  `/convert`: as `json`, `text`, `srt`, `vtt` or `verbose_json`. The `openai` backend of another gleann-plugin-sound can
+  use it too.
 - **`tc` runs any transcribe.cpp model.** The backend asks `gleann-asr-helper` what a GGUF model can do: one that
   streams (Nemotron) works as before, every other one (Whisper, Qwen3-ASR, ...) gets the audio in pieces cut at pauses,
   the way the `openai` backend sends them to a server: files with speaker names and corrections, live text after each
